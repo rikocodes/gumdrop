@@ -9,7 +9,7 @@
   <Properties>
     <DisplayName>Bar</DisplayName>
     <PublisherDisplayName>New taskbar</PublisherDisplayName>
-    <Logo>logo.png</Logo>
+    <Logo>StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
   <Resources><Resource Language="en-us" /></Resources>
@@ -22,7 +22,7 @@
   <Applications>
     <Application Id="Bar" Executable="bar.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements DisplayName="Bar" Description="Taskbar of floating islands" BackgroundColor="transparent"
-        Square150x150Logo="logo.png" Square44x44Logo="logo.png" AppListEntry="none" />
+        Square150x150Logo="Square150x150Logo.png" Square44x44Logo="Square44x44Logo.png" AppListEntry="none" />
     </Application>
   </Applications>
 </Package>

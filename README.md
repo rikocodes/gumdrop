@@ -1,3 +1,5 @@
+<img src="assets/icon/png/icon-256.png" width="96" alt="The app icon: an arch with a pearl inside">
+
 # New taskbar
 
 A replacement for the Windows 11 taskbar, made of floating islands: your open apps, a pill that shows what is happening now, and the clock. Its colours follow your wallpaper and the cover of the song that is playing. The name is a working title.
