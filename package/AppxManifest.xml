@@ -5,10 +5,10 @@
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 uap10 rescap">
-  <Identity Name="NewTaskbar.Bar" Publisher="CN=NewTaskbar" Version="0.1.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="Gumdrop" Publisher="CN=Gumdrop" Version="0.1.0.0" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Bar</DisplayName>
-    <PublisherDisplayName>New taskbar</PublisherDisplayName>
+    <DisplayName>Gumdrop</DisplayName>
+    <PublisherDisplayName>Gumdrop</PublisherDisplayName>
     <Logo>StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
@@ -20,8 +20,8 @@
     <uap3:Capability Name="userNotificationListener" />
   </Capabilities>
   <Applications>
-    <Application Id="Bar" Executable="bar.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements DisplayName="Bar" Description="Taskbar of floating islands" BackgroundColor="transparent"
+    <Application Id="Gumdrop" Executable="gumdrop.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Gumdrop" Description="Taskbar of floating islands" BackgroundColor="transparent"
         Square150x150Logo="Square150x150Logo.png" Square44x44Logo="Square44x44Logo.png" AppListEntry="none" />
     </Application>
   </Applications>

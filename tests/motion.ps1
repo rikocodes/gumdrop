@@ -1,5 +1,5 @@
 # Plays every animation in front of a plain backdrop, films it, and reports how smooth it was. Settings go to a temporary folder. About 40 seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\motion", [switch]$Film, [switch]$Still)
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\motion", [switch]$Film, [switch]$Still)
 $src = Get-Content "$PSScriptRoot\step5.ps1" -Raw
 $from = $src.IndexOf('Add-Type -AssemblyName'); $to = $src.IndexOf('if ([F]::FindWindow(''BarControl''')
 . ([scriptblock]::Create($src.Substring($from, $to - $from)))
@@ -20,7 +20,7 @@ public static class Cam {
 }
 '@
 [void](New-Item -ItemType Directory -Force $Out); Remove-Item "$Out\*.jpg" -ErrorAction SilentlyContinue
-$box = Join-Path $env:TEMP "bar-motion-$PID"; New-Item -ItemType Directory $box | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path $env:TEMP "bar-motion-$PID"; New-Item -ItemType Directory $box | Out-Null; $env:GUMDROP_HOME = $box
 [IO.File]::WriteAllText("$box\settings.json", '{"todos": [{"text": "Send the invoice", "done": false}, {"text": "Buy milk", "done": false}, {"text": "Book the train", "done": true}], "clocks": ["America/New_York", "Asia/Tokyo"]}')
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $mouse = [System.Windows.Forms.Cursor]::Position; $start = [F]::GetForegroundWindow()
 $back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'Sizable'; StartPosition = 'Manual'; Text = 'Backdrop'; BackColor = [System.Drawing.Color]::FromArgb(58, 66, 92); Left = $b.Left; Top = $b.Top; Width = $b.Width; Height = $b.Height - 52 }

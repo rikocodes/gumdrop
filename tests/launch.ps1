@@ -1,5 +1,5 @@
 # Opens Calculator from search and closes it again, and checks that Win+R still reaches Windows.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe")
 Add-Type 'using System;using System.Text;using System.Runtime.InteropServices;public class L{[DllImport("user32.dll")]public static extern void keybd_event(byte v,byte s,uint f,UIntPtr e);[DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]public static extern IntPtr FindWindow(string a,string b);[DllImport("user32.dll")]public static extern bool IsWindowVisible(IntPtr h);public static void Tap(byte k){keybd_event(k,0,0,UIntPtr.Zero);keybd_event(k,0,2,UIntPtr.Zero);}public static string Front(){var s=new StringBuilder(64);GetClassName(GetForegroundWindow(),s,64);return s.ToString();}}'
 $old = @(Get-Process CalculatorApp -ErrorAction SilentlyContinue).Id
 $bar = Start-Process $Exe -PassThru

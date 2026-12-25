@@ -1640,7 +1640,7 @@ fn main() -> Result<()> {
     if args.get(1).is_some_and(|a| a == "watch") { shell::watch(args[2].parse().unwrap(), args[3].parse().unwrap()); return Ok(()) }
     if args.get(1).is_some_and(|a| a == "agent") { agent::tell(&args[2..]); return Ok(()) }
     unsafe {
-        if FindWindowW(w!("BarControl"), None).is_ok() { return Ok(()) } // already running
+        if FindWindowW(w!("BarControl"), None).is_ok() { return Ok(()) } // already running, also under its old name, Bar
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         OleInitialize(None)?; // COM, and dropping files
         let inst = GetModuleHandleW(None)?;
@@ -1660,7 +1660,7 @@ fn main() -> Result<()> {
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
-        if !settings.brought && std::env::var_os("BAR_HOME").is_none() {
+        if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
             for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
             settings.brought = true;
             settings.save();

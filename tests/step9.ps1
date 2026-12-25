@@ -1,5 +1,5 @@
 # Clicks through the Wi-Fi and sound output lists. It never joins a network or turns Wi-Fi off. Sound moves to another output for a second and back.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -51,7 +51,7 @@ function Point-At($h, $x, $y) { $r = [Q]::Rect($h); $k = [Q]::GetDpiForWindow($h
 function Click { [Q]::Mouse(2, 0); Pump 30; [Q]::Mouse(4, 0); Pump 350 }
 function Size($h) { $r = [Q]::Rect($h); [int](($r.B - $r.T) * 96 / [Q]::GetDpiForWindow($h)) }
 function Key($v) { [Q]::keybd_event($v, 0, 0, [UIntPtr]::Zero); [Q]::keybd_event($v, 0, 2, [UIntPtr]::Zero); Pump 450 }
-if (Get-Process bar -ErrorAction SilentlyContinue) { 'a bar is already running, not touching it'; exit 1 }
+if (Get-Process gumdrop, bar -ErrorAction SilentlyContinue) { 'a bar is already running, not touching it'; exit 1 }
 $mouse = [System.Windows.Forms.Cursor]::Position; $was = [Q]::Output(1); $calls = [Q]::Output(2)
 $bar = Start-Process $Exe -PassThru
 try {

@@ -1,6 +1,6 @@
 # Starts the bar, photographs only the strip it occupies on each monitor, and measures idle cost.
 # Then kills it to check that the watchdog puts the Windows taskbar back.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [int]$Idle = 20, [string]$Out = "$PSScriptRoot\..\target\snap", [switch]$Top)
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [int]$Idle = 20, [string]$Out = "$PSScriptRoot\..\target\snap", [switch]$Top)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;

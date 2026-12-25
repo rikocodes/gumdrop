@@ -1,5 +1,5 @@
 # Checks search and Alt+Tab with simulated keys, on windows this script opens itself. Takes about 30 seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Diagnostics; using System.Runtime.InteropServices; using System.Threading;

@@ -193,7 +193,7 @@ fn get(url: &str) -> Result<String> {
     impl Drop for Handle { fn drop(&mut self) { unsafe { let _ = WinHttpCloseHandle(self.0); } } }
     let open = |h: *mut core::ffi::c_void| if h.is_null() { Err(Error::from_thread()) } else { Ok(Handle(h)) };
     unsafe {
-        let session = open(WinHttpOpen(w!("Bar/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        let session = open(WinHttpOpen(w!("Gumdrop/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 20_000)?;
         let server = open(WinHttpConnect(session.0, &HSTRING::from(host), port, 0))?;
         let ask = open(WinHttpOpenRequest(server.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
@@ -231,7 +231,7 @@ fn sky(code: u32, day: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// A widget someone wrote: a JSON file in %APPDATA%\Bar\widgets. It names a source and what to show, and cannot run anything.
+/// A widget someone wrote: a JSON file in %APPDATA%\Gumdrop\widgets. It names a source and what to show, and cannot run anything.
 #[derive(Clone, Debug)]
 struct Own { key: String, title: String, url: String, file: String, show: String, note: String, every: Duration, last: Card }
 fn own_files() -> Vec<Own> {

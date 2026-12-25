@@ -1,5 +1,5 @@
 # Drives the real bar with its own silent test song and its own full-screen window. Moves the mouse for a few seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Runtime.WindowsRuntime
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;

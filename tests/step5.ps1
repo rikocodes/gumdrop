@@ -1,5 +1,5 @@
 # Checks copied text, workspaces, agent news, the board and custom widgets. Settings go to a temporary folder, never the real one. About a minute.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -39,7 +39,7 @@ function Start-Bar { $script:bar = Start-Process $Exe -PassThru; Pump 2500; $scr
 function Stop-Bar { Stop-Process -Id $script:bar.Id -Force; Pump 1200 }
 function Saved { Get-Content "$box\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json }
 if ([F]::FindWindow('BarControl', $null) -ne [IntPtr]::Zero) { 'another bar is running, not touching it'; exit 1 }
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force "$box\widgets", $Out | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force "$box\widgets", $Out | Out-Null; $env:GUMDROP_HOME = $box
 Copy-Item "$PSScriptRoot\..\examples\widgets\github-stars.json" "$box\widgets\a.json"
 Set-Content "$box\data.json" '{"build": {"passed": 128, "failed": 0}}'
 Set-Content "$box\widgets\b.json" ('{"title": "My build", "file": ' + (ConvertTo-Json "$box\data.json") + ', "show": "{build.passed} passed", "note": "{build.failed} failed"}')

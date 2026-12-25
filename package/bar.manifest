@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?>
-<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.1.0.0" name="NewTaskbar.Bar" />
-  <msix xmlns="urn:schemas-microsoft-com:msix.v1" publisher="CN=NewTaskbar" packageName="NewTaskbar.Bar" applicationId="Bar" />
-</assembly>

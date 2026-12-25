@@ -1,5 +1,5 @@
 ﻿# Films the light around the pill and the drifting colours in the open one, and prints what both cost. About 100 seconds, because the shortest timer is a minute.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap", [switch]$Song, [switch]$Bars) # -Bars measures only the closed pill
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap", [switch]$Song, [switch]$Bars) # -Bars measures only the closed pill
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -48,7 +48,7 @@ function Start-Bar { $script:bar = Start-Process $Exe -PassThru -RedirectStandar
 function Stop-Bar { Stop-Process -Id $script:bar.Id -Force; Pump 1200 }
 function Saved { Get-Content "$box\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json }
 if ([F]::FindWindow('BarControl', $null) -ne [IntPtr]::Zero) { 'another bar is running, not touching it'; exit 1 }
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:GUMDROP_HOME = $box
 # A barely audible song with a made-up name, because silent bars never move. It is there, so the pill has something to show.
 [void][Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
 function Await($op, $type) { $m = [WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1; $t = $m.MakeGenericMethod($type).Invoke($null, @($op)); [void]$t.Wait(5000); $t.Result }

@@ -1,14 +1,14 @@
 # Tells Claude Code to report to the bar when it finishes or needs you. Undo with: agents.ps1 -Remove
 # It only adds or removes its own two entries in your Claude Code settings, and keeps a copy of the file as it was.
-# For Codex, add this line to %USERPROFILE%\.codex\config.toml yourself:  notify = ["<path to bar.exe>", "agent", "Codex"]
-param([switch]$Remove, [string]$File = "$env:USERPROFILE\.claude\settings.json", [string]$Exe = "$PSScriptRoot\..\target\release\bar.exe")
+# For Codex, add this line to %USERPROFILE%\.codex\config.toml yourself:  notify = ["<path to gumdrop.exe>", "agent", "Codex"]
+param([switch]$Remove, [string]$File = "$env:USERPROFILE\.claude\settings.json", [string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe")
 $ErrorActionPreference = 'Stop'
 $Exe = [IO.Path]::GetFullPath($Exe)
 $all = if (Test-Path $File) { Get-Content $File -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
-if (Test-Path $File) { Copy-Item $File "$File.before-bar" -Force }
+if (Test-Path $File) { Copy-Item $File "$File.before-gumdrop" -Force }
 if (-not $all.hooks) { $all | Add-Member hooks ([pscustomobject]@{}) -Force }
 foreach ($event in 'Stop', 'Notification') {
-  $keep = @($all.hooks.$event | Where-Object { $_ -and -not ($_.hooks | Where-Object { $_.command -like '*\bar.exe' -and $_.args[0] -eq 'agent' }) })
+  $keep = @($all.hooks.$event | Where-Object { $_ -and -not ($_.hooks | Where-Object { $_.command -match '\\(gumdrop|bar)\.exe$' -and $_.args[0] -eq 'agent' }) })
   if (-not $Remove) {
     $entry = [ordered]@{ hooks = @([ordered]@{ type = 'command'; command = $Exe; args = @('agent', 'Claude Code'); async = $true; timeout = 10 }) }
     if ($event -eq 'Notification') { $entry.Insert(0, 'matcher', 'permission_prompt|elicitation_dialog|agent_needs_input') }

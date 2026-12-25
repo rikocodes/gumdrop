@@ -1,5 +1,5 @@
 ﻿# Checks pinned apps, numbers in the bar, the day view, typed events and kept files. Settings go to a temporary folder, never the real one. About a minute.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -48,7 +48,7 @@ function Start-Bar { $script:bar = Start-Process $Exe -PassThru; Pump 2500; $scr
 function Stop-Bar { Stop-Process -Id $script:bar.Id -Force; Pump 1200 }
 function Saved { Get-Content "$box\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json }
 if ([F]::FindWindow('BarControl', $null) -ne [IntPtr]::Zero) { 'another bar is running, not touching it'; exit 1 }
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path ([IO.Path]::GetTempPath()) "bar-test-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:GUMDROP_HOME = $box
 foreach ($n in 'Report.txt', 'Notes.txt', 'Dropped.txt') { Set-Content "$box\$n" 'test' }
 $now = Get-Date
 @{ apps = @(@{ app = "|$env:WINDIR\System32\charmap.exe"; name = 'charmap' }); bar = @('processor', 'memory'); stash = @("$box\Report.txt", "$box\Notes.txt")

@@ -1,5 +1,5 @@
 # Checks messages, login codes, tray icons and quick controls. It never toggles Wi-Fi or Bluetooth, and puts the volume back.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
@@ -56,7 +56,7 @@ function Toast($title, $body) {
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $script:notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app); $script:n = 0
-if (Get-Process bar -ErrorAction SilentlyContinue) { 'a bar is already running, not touching it'; exit 1 }
+if (Get-Process gumdrop, bar -ErrorAction SilentlyContinue) { 'a bar is already running, not touching it'; exit 1 }
 $mouse = [System.Windows.Forms.Cursor]::Position; $clip = Get-Clipboard -Raw
 $safe = -not ([System.Windows.Forms.Clipboard]::ContainsImage() -or [System.Windows.Forms.Clipboard]::ContainsFileDropList())
 # A plain magenta square, so it can be told apart from every real icon before clicking.

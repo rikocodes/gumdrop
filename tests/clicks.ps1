@@ -1,10 +1,10 @@
 # Clicks a to-do on the board many times and counts misses, noting when someone else moved the mouse. About 40 seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [int]$Times = 60)
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [int]$Times = 60)
 $src = Get-Content "$PSScriptRoot\step5.ps1" -Raw
 $from = $src.IndexOf('Add-Type -AssemblyName'); $to = $src.IndexOf('if ([F]::FindWindow(''BarControl''')
 $Out = $env:TEMP; . ([scriptblock]::Create($src.Substring($from, $to - $from)))
 if ([F]::FindWindow('BarControl', $null) -ne [IntPtr]::Zero) { 'another bar is running, not touching it'; exit 1 }
-$box = Join-Path $env:TEMP "bar-clicks-$PID"; New-Item -ItemType Directory $box | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path $env:TEMP "bar-clicks-$PID"; New-Item -ItemType Directory $box | Out-Null; $env:GUMDROP_HOME = $box
 [IO.File]::WriteAllText("$box\settings.json", '{"todos": [{"text": "a", "done": false}]}')
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $mouse = [System.Windows.Forms.Cursor]::Position
 Start-Bar

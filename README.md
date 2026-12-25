@@ -1,8 +1,8 @@
 <img src="assets/icon/png/icon-256.png" width="96" alt="The app icon: an arch with a pearl inside">
 
-# New taskbar
+# Gumdrop
 
-A replacement for the Windows 11 taskbar, made of floating islands: your open apps, a pill that shows what is happening now, and the clock. Its colours follow your wallpaper and the cover of the song that is playing. The name is a working title.
+A replacement for the Windows 11 taskbar, made of floating islands: your open apps, a pill that shows what is happening now, and the clock. Its colours follow your wallpaper and the cover of the song that is playing.
 
 It is early software, version 0.1.0, and has to be built from source.
 
@@ -22,7 +22,7 @@ You need Windows 11 and [Rust](https://rustup.rs) with the Microsoft C++ build t
 
 ```powershell
 cargo build --release
-.\target\release\bar.exe
+.\target\release\gumdrop.exe
 ```
 
 The Windows taskbar is hidden while it runs. To get it back, right-click the bar and choose **Quit and bring back the Windows taskbar**. It also comes back if the bar stops unexpectedly.
@@ -30,11 +30,11 @@ The Windows taskbar is hidden while it runs. To get it back, right-click the bar
 Two optional scripts, each undone with `-Remove`:
 
 - `package\register.ps1` lets notifications arrive as they happen. It needs Developer Mode, because the package is not signed.
-- `package\agents.ps1` adds the bar to your Claude Code settings, and keeps a copy of the file as it was.
+- `package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was.
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Bar\settings.json`. Copied text stays in memory unless you pin it. Notifications are not stored or sent anywhere.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. Notifications are not stored or sent anywhere.
 
 The bar goes online only for these:
 

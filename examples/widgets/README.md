@@ -1,6 +1,6 @@
 # Your own widgets
 
-Put a `.json` file in `%APPDATA%\Bar\widgets` and open the board. Up to six are shown.
+Put a `.json` file in `%APPDATA%\Gumdrop\widgets` and open the board. Up to six are shown.
 
 | Name | Meaning |
 | --- | --- |

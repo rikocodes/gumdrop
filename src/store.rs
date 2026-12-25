@@ -1,6 +1,6 @@
-//! What the app remembers, in one readable file: %APPDATA%\Bar\settings.json.
+//! What the app remembers, in one readable file: %APPDATA%\Gumdrop\settings.json.
 use crate::calendar::{civil, days, DAY};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::{core::*, Data::Json::*};
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -37,9 +37,10 @@ pub struct Space { pub name: String, pub windows: Vec<Placed> }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Placed { pub app: String, pub title: String, pub show: u32, pub at: [i32; 4] }
 
-/// Tests point BAR_HOME somewhere else, so they never touch the real settings.
+fn roaming() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()) }
+/// Tests point GUMDROP_HOME somewhere else, so they never touch the real settings.
 pub fn home() -> PathBuf {
-    std::env::var_os("BAR_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Bar"))
+    std::env::var_os("GUMDROP_HOME").map(PathBuf::from).unwrap_or_else(|| roaming().join("Gumdrop"))
 }
 pub fn text(o: &JsonObject, k: &str) -> String { o.GetNamedString(&k.into()).map(|s| s.to_string()).unwrap_or_default() }
 pub fn number(o: &JsonObject, k: &str) -> f64 { o.GetNamedNumber(&k.into()).unwrap_or_default() }
@@ -47,7 +48,17 @@ pub fn list(o: &JsonObject, k: &str) -> Vec<IJsonValue> { o.GetNamedArray(&k.int
 fn strings(o: &JsonObject, k: &str) -> Vec<String> { list(o, k).iter().filter_map(|v| Some(v.GetString().ok()?.to_string())).collect() }
 fn objects(o: &JsonObject, k: &str) -> Vec<JsonObject> { list(o, k).iter().filter_map(|v| v.GetObject().ok()).collect() }
 
+/// The app was called Bar at first. Its settings are copied once, and the old folder stays as it was.
+/// The settings file goes last, because once it is there nothing is copied again.
+fn bring(old: &Path, new: &Path) -> std::io::Result<()> {
+    if new.join("settings.json").exists() || !old.join("settings.json").exists() { return Ok(()) }
+    std::fs::create_dir_all(new.join("widgets"))?;
+    for f in std::fs::read_dir(old.join("widgets")).into_iter().flatten().flatten() { if f.path().is_file() { std::fs::copy(f.path(), new.join("widgets").join(f.file_name()))?; } }
+    std::fs::copy(old.join("settings.json"), new.join("settings.new"))?;
+    std::fs::rename(new.join("settings.new"), new.join("settings.json"))
+}
 pub fn load() -> Settings {
+    if std::env::var_os("GUMDROP_HOME").is_none() { if let Err(e) = bring(&roaming().join("Bar"), &home()) { eprintln!("settings: {e}"); } }
     let path = home().join("settings.json");
     let Ok(t) = std::fs::read_to_string(&path) else { return Settings::default() };
     parse(&t).unwrap_or_else(|_| {
@@ -98,6 +109,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn settings_survive_the_new_name() {
+        let d = std::env::temp_dir().join(format!("gumdrop-name-{}", std::process::id())); let (old, new) = (d.join("Bar"), d.join("Gumdrop"));
+        bring(&old, &new).unwrap(); assert!(!new.exists());
+        std::fs::create_dir_all(old.join("widgets")).unwrap();
+        std::fs::write(old.join("settings.json"), "one").unwrap(); std::fs::write(old.join(r"widgets\a.json"), "w").unwrap();
+        bring(&old, &new).unwrap();
+        let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+        assert_eq!((read(new.join("settings.json")), read(new.join(r"widgets\a.json")), read(old.join("settings.json"))), ("one".into(), "w".into(), "one".into()));
+        std::fs::write(new.join("settings.json"), "two").unwrap(); bring(&old, &new).unwrap();
+        assert_eq!(read(new.join("settings.json")), "two");
+        std::fs::remove_dir_all(d).unwrap();
+    }
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],

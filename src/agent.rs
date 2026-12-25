@@ -1,4 +1,4 @@
-//! Coding agents call `bar.exe agent <name> [json]` when they finish or need an answer. That call passes a note to the running bar and ends.
+//! Coding agents call `gumdrop.exe agent <name> [json]` when they finish or need an answer. That call passes a note to the running bar and ends.
 use crate::{notes::Note, store};
 use std::io::Read;
 use windows::{core::*, Data::Json::JsonObject, Win32::{Foundation::*, System::{DataExchange::COPYDATASTRUCT, Diagnostics::ToolHelp::*}, UI::WindowsAndMessaging::*}};

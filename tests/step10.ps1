@@ -1,6 +1,6 @@
 # Checks the marks under the app icons on every screen, and the menu switch that shows open apps on all of them. Quits a running bar only with -Quit.
 # Does not use the mouse. The menu part waits until nobody types. Settings go to a temporary folder. Needs two screens. About 25 seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\bar.exe", [string]$Out = "$PSScriptRoot\..\target\snap\marks", [switch]$Quit)
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap\marks", [switch]$Quit)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Collections.Generic; using System.Text; using System.Runtime.InteropServices;
@@ -29,7 +29,7 @@ function Shot($name) { foreach ($h in [M]::Islands()) { $r = New-Object M+RECT; 
 function Quit-Bar { $h = [M]::FindWindow('BarControl', $null); if ($h -ne [IntPtr]::Zero) { $p = 0; $t = [M]::GetWindowThreadProcessId($h, [ref]$p); [void][M]::PostThreadMessage($t, 0x12, [IntPtr]0, [IntPtr]0); [void](Get-Process -Id $p).WaitForExit(5000); Pump 1000 } }
 function Start-Bar { $script:bar = Start-Process $Exe -PassThru; Pump 2500 }
 if ([M]::FindWindow('BarControl', $null) -ne [IntPtr]::Zero) { if ($Quit) { Quit-Bar } else { 'another bar is running, not touching it'; exit 1 } }
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-marks-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:BAR_HOME = $box
+$box = Join-Path ([IO.Path]::GetTempPath()) "bar-marks-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:GUMDROP_HOME = $box
 $left, $right = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { $_.Bounds.X } | Select-Object -First 2
 # This script's own program is pinned, so its windows on one screen have a pin on the other.
 $me = (Get-Process -Id $PID).Path.Replace('\', '\\')

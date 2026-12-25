@@ -1,8 +1,10 @@
 [package]
-name = "bar"
+name = "gumdrop"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
+description = "A Windows 11 taskbar made of floating islands"
+repository = "https://github.com/rikocodes/gumdrop"
 
 [dependencies]
 windows-core = "0.62"
