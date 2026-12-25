@@ -6,6 +6,8 @@ A replacement for the Windows 11 taskbar, made of floating islands: your open ap
 
 It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/releases/latest)** for Windows 11.
 
+![The board open above the clock, with the calendar, weather, PC load, world clocks and to-dos. The pill beside it shows a song.](docs/board.png)
+
 ## What it does
 
 - **Apps:** open and pinned apps, and the icons that apps leave in the tray.
@@ -15,6 +17,8 @@ It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/
 - **Quick controls:** sound, brightness, Wi-Fi and Bluetooth.
 - **Win key and Alt+Tab:** open its own search and window switcher.
 - **Coding agents:** Claude Code and Codex can tell the pill when they finish or need you.
+
+<img src="docs/pill.png" width="360" alt="The pill opened, with a song, timer, focus, notifications, the week and to-dos">
 
 ## Install
 
