@@ -1,4 +1,4 @@
-<img src="assets/icon/png/icon-256.png" width="96" alt="The app icon: an arch with a pearl inside">
+<img src="assets/icon/png/icon-256.png" width="96" alt="The Gumdrop icon: three nested gumdrops">
 
 # Gumdrop
 
