@@ -1,0 +1,111 @@
+//! What the app remembers, in one readable file: %APPDATA%\Bar\settings.json.
+use crate::calendar::{civil, days, DAY};
+use std::path::PathBuf;
+use windows::{core::*, Data::Json::*};
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Settings {
+    pub city: String, pub calendars: Vec<String>, pub clocks: Vec<String>, pub todos: Vec<(String, bool)>,
+    pub pins: Vec<String>, pub spaces: Vec<Space>,
+    /// Apps pinned to the bar, cards kept in the bar, events typed in search, files dropped on the pill.
+    pub apps: Vec<Pin>, pub bar: Vec<String>, pub events: Vec<Typed>, pub stash: Vec<String>,
+    /// Where battery saver started before we turned it on. 0 when we did not.
+    pub saver: u32,
+    /// How big everything is drawn, in percent. 0 when never chosen.
+    pub size: u32,
+    /// The apps pinned to the Windows taskbar were brought over once. After that this list is its own.
+    pub brought: bool,
+    /// Every open app is on the bar of every screen, not only on its own.
+    pub everywhere: bool,
+}
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Pin { pub app: String, pub name: String }
+/// `at` is in minutes since 1970 on the local clock.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Typed { pub title: String, pub at: i64, pub all_day: bool }
+impl Typed {
+    fn when(&self) -> String { let ((y, m, d), t) = (civil(self.at.div_euclid(DAY)), self.at.rem_euclid(DAY)); if self.all_day { format!("{y:04}-{m:02}-{d:02}") } else { format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", t / 60, t % 60) } }
+    fn read(title: String, when: &str) -> Option<Self> {
+        let n = |a: usize, b: usize| when.get(a..b)?.parse::<i64>().ok();
+        let day = days(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY;
+        Some(match (n(11, 13), n(14, 16)) { (Some(h), Some(m)) => Self { title, at: day + h * 60 + m, all_day: false }, _ => Self { title, at: day, all_day: true } })
+    }
+}
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Space { pub name: String, pub windows: Vec<Placed> }
+/// A window as it was saved. `show` is Windows' own number for normal, minimised or maximised.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Placed { pub app: String, pub title: String, pub show: u32, pub at: [i32; 4] }
+
+/// Tests point BAR_HOME somewhere else, so they never touch the real settings.
+pub fn home() -> PathBuf {
+    std::env::var_os("BAR_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("Bar"))
+}
+pub fn text(o: &JsonObject, k: &str) -> String { o.GetNamedString(&k.into()).map(|s| s.to_string()).unwrap_or_default() }
+pub fn number(o: &JsonObject, k: &str) -> f64 { o.GetNamedNumber(&k.into()).unwrap_or_default() }
+pub fn list(o: &JsonObject, k: &str) -> Vec<IJsonValue> { o.GetNamedArray(&k.into()).map(|a| a.into_iter().collect()).unwrap_or_default() }
+fn strings(o: &JsonObject, k: &str) -> Vec<String> { list(o, k).iter().filter_map(|v| Some(v.GetString().ok()?.to_string())).collect() }
+fn objects(o: &JsonObject, k: &str) -> Vec<JsonObject> { list(o, k).iter().filter_map(|v| v.GetObject().ok()).collect() }
+
+pub fn load() -> Settings {
+    let path = home().join("settings.json");
+    let Ok(t) = std::fs::read_to_string(&path) else { return Settings::default() };
+    parse(&t).unwrap_or_else(|_| {
+        // Keep a file we cannot read, because the next save would replace it.
+        let _ = std::fs::rename(&path, path.with_extension("broken.json"));
+        Settings::default()
+    })
+}
+fn parse(t: &str) -> Result<Settings> {
+    let o = JsonObject::Parse(&t.into())?;
+    Ok(Settings {
+        city: text(&o, "city"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
+        bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false),
+        apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name") }).collect(),
+        events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
+        todos: objects(&o, "todos").iter().map(|t| (text(t, "text"), t.GetNamedBoolean(h!("done")).unwrap_or(false))).collect(),
+        spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
+            let n: Vec<i32> = list(w, "at").iter().filter_map(|v| Some(v.GetNumber().ok()? as i32)).collect();
+            Placed { app: text(w, "app"), title: text(w, "title"), show: number(w, "show") as u32, at: n.try_into().unwrap_or_default() }
+        }).collect() }).collect(),
+    })
+}
+impl Settings {
+    /// The file can be edited by hand, so a wild number still gives a bar you can click.
+    pub fn size(&self) -> u32 { if self.size == 0 { 100 } else { self.size.clamp(75, 200) } }
+    pub fn save(&self) {
+        let dir = home();
+        let t = self.json();
+        let new = dir.join("settings.new");
+        // Written beside the old file first, so a crash never leaves half a file.
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&new, t)).and_then(|_| std::fs::rename(&new, dir.join("settings.json"))) { eprintln!("settings: {e}"); }
+    }
+    fn json(&self) -> String {
+        let q = |s: &str| JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into());
+        let all = |v: &[String]| v.iter().map(|s| format!("\n    {}", q(s))).collect::<Vec<_>>().join(",");
+        let todos: Vec<_> = self.todos.iter().map(|t| format!("\n    {{\"text\": {}, \"done\": {}}}", q(&t.0), t.1)).collect();
+        let spaces: Vec<_> = self.spaces.iter().map(|s| {
+            let w: Vec<_> = s.windows.iter().map(|w| format!("\n      {{\"app\": {}, \"title\": {}, \"show\": {}, \"at\": {:?}}}", q(&w.app), q(&w.title), w.show, w.at)).collect();
+            format!("\n    {{\"name\": {}, \"windows\": [{}]}}", q(&s.name), w.join(","))
+        }).collect();
+        let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}}}", q(&a.app), q(&a.name))).collect();
+        let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
+        format!("{{\n  \"apps\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn round_trip() {
+        let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
+            spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
+            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true,
+            events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
+        assert_eq!(parse(&s.json()).unwrap(), s);
+        assert_eq!(parse("{}").unwrap(), Settings::default());
+        assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));
+        assert!(parse("{\"city\":").is_err());
+    }
+}

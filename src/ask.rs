@@ -1,0 +1,175 @@
+//! Understands typed sums ("18% of 240") and timers ("timer 10 min", "focus 25") and events ("Gym Fri 7am").
+use crate::{board::{DAYS, MONTHS}, calendar::{civil, days, month_length, weekday, DAY}};
+use std::time::Duration;
+
+pub fn timer(q: &str) -> Option<Duration> {
+    let q = q.trim().to_lowercase();
+    let rest = q.strip_prefix("timer ").or_else(|| q.strip_prefix("focus ")).or_else(|| q.strip_suffix(" timer"))?;
+    let (mut secs, mut number, mut unit) = (0f64, String::new(), String::new());
+    let mut any = false;
+    // The trailing space flushes the last number.
+    for c in rest.chars().chain(" 0".chars()) {
+        if c.is_ascii_digit() || c == '.' {
+            if !unit.is_empty() || (c == '0' && number.ends_with(' ')) {
+                let n: f64 = number.trim().parse().ok()?;
+                secs += n * match unit.as_str() { "h" | "hr" | "hour" | "hours" => 3600., "" | "m" | "min" | "mins" | "minute" | "minutes" => 60., "s" | "sec" | "secs" | "second" | "seconds" => 1., _ => return None };
+                (number, unit, any) = (String::new(), String::new(), true);
+            }
+            number.push(c);
+        } else if c.is_whitespace() { if unit.is_empty() && !number.is_empty() && !number.ends_with(' ') { number.push(' '); } }
+        else if number.is_empty() { return None } else { unit.push(c) }
+    }
+    (any && (1. ..=86_400.).contains(&secs)).then(|| Duration::from_secs_f64(secs))
+}
+
+/// "Gym Fri 7am": the title, when it starts (minutes since 1970) and whether it takes the whole day. `now` is the local clock.
+// shortcut: English words only; add other languages' day names when someone asks.
+pub fn event(q: &str, now: i64) -> Option<(String, i64, bool)> {
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let low: Vec<String> = words.iter().map(|w| w.trim_end_matches(',').to_lowercase()).collect();
+    let is = |i: usize, w: &str| low.get(i).is_some_and(|x| x == w);
+    let today = now.div_euclid(DAY);
+    let (mut title, mut day, mut time, mut sure) = (vec![], None, None, false);
+    let mut i = 0;
+    while i < low.len() {
+        let joined = (is(i, "at") || is(i, "on")) as usize;
+        let next = joined == 0 && is(i, "next");
+        let at = i + joined + next as usize;
+        if day.is_none() {
+            if let Some((d, n, full)) = low.get(at).and_then(|_| date(&low[at..], today, next)) { day = Some(d); sure |= full; i = at + n; continue }
+        }
+        if time.is_none() && !next {
+            if let Some((t, n)) = low.get(at).and_then(|_| hour(&low[at..], is(i, "at"))) { time = Some(t); i = at + n; continue }
+        }
+        title.push(words[i]);
+        i += 1;
+    }
+    if title.is_empty() || time.is_none() && !sure { return None }
+    let start = match (day, time) {
+        (Some((d, weekly)), Some(t)) => { let s = d * DAY + t; if weekly && s <= now { s + 7 * DAY } else { s } }
+        (Some((d, _)), None) => d * DAY,
+        (None, t) => { let s = today * DAY + t?; if s <= now { s + DAY } else { s } }
+    };
+    Some((title.join(" "), start, time.is_none()))
+}
+/// "Fri 1 January at 07:00".
+pub fn when(at: i64, all_day: bool) -> String {
+    let day = at.div_euclid(DAY);
+    let (_, m, d) = civil(day);
+    let date = format!("{} {d} {}", &DAYS[weekday(day) as usize][..3], MONTHS[m as usize - 1]);
+    if all_day { format!("{date}, all day") } else { format!("{date} at {:02}:{:02}", at.rem_euclid(DAY) / 60, at.rem_euclid(60)) }
+}
+/// A day at the start of `w`: which one (and whether it comes back every week), how many words it took, and whether it can only mean a day.
+#[allow(clippy::type_complexity)]
+fn date(w: &[String], today: i64, next: bool) -> Option<((i64, bool), usize, bool)> {
+    let a = w[0].as_str();
+    if a == "today" { return Some(((today, false), 1, true)) }
+    if a == "tomorrow" { return Some(((today + 1, false), 1, true)) }
+    if let Some(n) = DAYS.iter().position(|d| { let d = d.to_lowercase(); a == d || a.len() >= 3 && a.len() <= 5 && d.starts_with(a) }) {
+        let ahead = (n as i64 - weekday(today)).rem_euclid(7);
+        // "next Friday" is never the one in this week.
+        let extra = if next && weekday(today) + ahead < 7 { 7 } else { 0 };
+        return Some(((today + ahead + extra, extra == 0), 1, a.len() > 5 || next))
+    }
+    let month = |s: &str| MONTHS.iter().position(|m| { let m = m.to_lowercase(); s == m || s.len() == 3 && m.starts_with(s) || s == "sept" && m == "september" }).map(|m| m as i64 + 1);
+    let number = |s: &str| s.trim_end_matches(|c: char| c.is_alphabetic()).parse::<i64>().ok().filter(|n| (1..=31).contains(n));
+    let b = w.get(1)?;
+    let (d, m) = number(a).zip(month(b)).or_else(|| number(b).zip(month(a)))?;
+    let (y, ..) = civil(today);
+    let y = if days(y, m, d) < today { y + 1 } else { y };
+    (d <= month_length(y, m)).then(|| ((days(y, m, d), false), 2, true))
+}
+/// "7am", "7 am", "7:30pm", "19:00", "noon", and a bare "7" only after "at", where 1 to 6 mean the afternoon.
+fn hour(w: &[String], bare: bool) -> Option<(i64, usize)> {
+    let a = w[0].as_str();
+    if a == "noon" { return Some((720, 1)) }
+    let digits = a.trim_end_matches(|c: char| c.is_alphabetic());
+    let (mut tail, mut n) = (&a[digits.len()..], 1);
+    if tail.is_empty() && w.get(1).is_some_and(|x| x == "am" || x == "pm") { (tail, n) = (&w[1], 2); }
+    let (h, m) = match digits.split_once(':') { Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?), Some(_) => return None, None => (digits.parse().ok()?, 0) };
+    let h = match tail { "am" | "pm" if (1..=12).contains(&h) => h % 12 + if tail == "pm" { 12 } else { 0 }, "" if bare && !digits.contains(':') && (1..=6).contains(&h) => h + 12, "" if digits.contains(':') || bare => h, _ => return None };
+    (h < 24 && m < 60).then_some((h * 60 + m, n))
+}
+
+/// The answer, or None when the text is not a complete sum.
+pub fn sum(q: &str) -> Option<String> {
+    let q = q.to_lowercase().replace(" of ", " * ").replace(['×', 'x'], "*").replace('÷', "/");
+    let b: Vec<char> = q.chars().collect();
+    let mut s: Vec<char> = vec![];
+    for (i, c) in b.iter().enumerate() {
+        if *c == ',' {
+            // "1,200" groups thousands, "1,5" is a decimal comma.
+            if b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count() != 3 { s.push('.'); }
+        } else if !c.is_whitespace() { s.push(*c) }
+    }
+    if !s.iter().skip(1).any(|c| "+-*/^%".contains(*c)) { return None }
+    let mut p = Sum { s, i: 0 };
+    let v = p.add()?.0;
+    if p.i != p.s.len() || !v.is_finite() { return None }
+    let digits = (11 - v.abs().max(1.).log10() as i32).clamp(0, 10) as usize;
+    let t = format!("{v:.digits$}");
+    let t = if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.') } else { &t };
+    Some(if t == "-0" { "0".into() } else { t.into() })
+}
+struct Sum { s: Vec<char>, i: usize }
+/// A value, and whether it was written as a percentage.
+type Value = Option<(f64, bool)>;
+impl Sum {
+    fn eat(&mut self, any: &str) -> Option<char> { let c = *self.s.get(self.i).filter(|c| any.contains(**c))?; self.i += 1; Some(c) }
+    fn add(&mut self) -> Value {
+        let mut a = self.mul()?;
+        while let Some(o) = self.eat("+-") {
+            let b = self.mul()?;
+            let n = if b.1 && !a.1 { a.0 * b.0 } else { b.0 }; // "240 + 10%" adds a tenth of 240
+            a = (if o == '+' { a.0 + n } else { a.0 - n }, a.1 && b.1);
+        }
+        Some(a)
+    }
+    fn mul(&mut self) -> Value {
+        let mut a = self.sign()?;
+        while let Some(o) = self.eat("*/") { let b = self.sign()?; a = (if o == '*' { a.0 * b.0 } else { a.0 / b.0 }, false); }
+        Some(a)
+    }
+    fn sign(&mut self) -> Value {
+        if self.eat("-").is_some() { let a = self.sign()?; return Some((-a.0, a.1)) }
+        let a = self.atom()?;
+        if self.eat("^").is_some() { return Some((a.0.powf(self.sign()?.0), false)) }
+        Some(a)
+    }
+    fn atom(&mut self) -> Value {
+        let v = if self.eat("(").is_some() { let v = self.add()?.0; self.eat(")")?; v } else {
+            let from = self.i;
+            while self.eat("0123456789.").is_some() {}
+            self.s[from..self.i].iter().collect::<String>().parse().ok()?
+        };
+        Some(if self.eat("%").is_some() { (v / 100., true) } else { (v, false) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn sums() {
+        for (q, a) in [("18% of 240", "43.2"), ("240 × 18%", "43.2"), ("2+3*4", "14"), ("(2+3)*4", "20"), ("-2^2", "-4"), ("2^-1", "0.5"), ("0.1+0.2", "0.3"),
+            ("240 + 10%", "264"), ("1,200/4", "300"), ("1,5*2", "3"), ("10/4", "2.5"), ("3 x 7", "21"), ("5-5", "0"), ("2^40", "1099511627776")] {
+            assert_eq!(sum(q).as_deref(), Some(a), "{q}");
+        }
+        for q in ["", "42", "-5", "2+", "hello", "1/0", "3 apples + 2", "xbox", "c++", "(1+2", "7-zip"] { assert_eq!(sum(q), None, "{q}"); }
+    }
+    #[test] fn timers() {
+        for (q, s) in [("timer 10 min", 600), ("timer 5", 300), ("focus 25", 1500), ("timer 90s", 90), ("timer 1h 30m", 5400), ("10 min timer", 600), ("Timer 1.5 hours", 5400)] {
+            assert_eq!(timer(q), Some(Duration::from_secs(s)), "{q}");
+        }
+        for q in ["timer", "timer ", "timer ten", "timer 5 bananas", "focus", "timer 0", "timer 48h"] { assert_eq!(timer(q), None, "{q}"); }
+    }
+    #[test] fn events() {
+        let now = days(2026, 12, 25) * DAY + 12 * 60; // a Friday, at noon
+        let at = |m, d, h: i64, min| days(if m == 12 { 2026 } else { 2027 }, m, d) * DAY + h * 60 + min;
+        for (q, title, start) in [("Gym Fri 7am", "Gym", at(1, 1, 7, 0)), ("gym fri 7pm", "gym", at(12, 25, 19, 0)), ("Lunch with Ana tomorrow at 1", "Lunch with Ana", at(12, 26, 13, 0)), ("Call 15:30", "Call", at(12, 25, 15, 30)),
+            ("call 9 am", "call", at(12, 26, 9, 0)), ("Dentist on 3 jan at 10:15", "Dentist", at(1, 3, 10, 15)), ("Dentist Jan 3, noon", "Dentist", at(1, 3, 12, 0)), ("Review next monday 9am", "Review", at(12, 28, 9, 0)), ("Review next fri 9pm", "Review", at(1, 1, 21, 0)), ("Review monday 9am", "Review", at(12, 28, 9, 0))] {
+            assert_eq!(event(q, now), Some((title.into(), start, false)), "{q}");
+        }
+        assert_eq!(event("Holiday tomorrow", now), Some(("Holiday".into(), at(12, 26, 0, 0), true)));
+        for q in ["fri 7am", "sat nav", "microsoft sun", "left 4 dead", "gym", "windows 11", "call 25:00", "x 31 feb", "7pm"] { assert_eq!(event(q, now), None, "{q}"); }
+    }
+}

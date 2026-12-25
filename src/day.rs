@@ -1,0 +1,293 @@
+//! What the pill shows when you rest on it: what is next, what is left to do, and the files you kept.
+use crate::{board::{Card, DAYS, MONTHS}, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::Settings};
+use std::collections::HashMap;
+use windows::core::Result;
+
+const PAD: f32 = 12.;
+const LINE: f32 = 28.;
+const CELL: f32 = 44.;
+const PER_ROW: usize = 8;
+const MOST: usize = 3; // events, and to-dos
+const NOTES: usize = 6;
+const GAP: f32 = 8.;
+const TILE: f32 = 54.;
+const WEEK: f32 = 50.;
+pub const HEAD: f32 = 50.; // the greeting and the clock
+const QUICK: [u32; 3] = [5, 15, 30]; // minutes
+const WHITE: [f32; 3] = [1.; 3];
+// Names for the things that move. The pill's own end at 24.
+const HOVER: u32 = 30; const TICK: u32 = 31; const STRIKE: u32 = 32; const RISE: u32 = 33; const TIP: u32 = 34; const CLOCK: u32 = 35; const CHIP: u32 = 36; const CHOSEN: u32 = 37; const TYPE: u32 = 38; const SAYS: u32 = 40;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Row { Head, Timer(u32), Stop, Focus, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Note(usize), Todo(usize), File(usize), Tip, Back(u8) }
+impl Row { pub fn clicks(self) -> bool { !matches!(self, Row::Head | Row::Event(_) | Row::More | Row::Empty | Row::Tip | Row::Back(_)) } }
+/// Read once when the pill opens, so a to-do that is ticked does not jump away from under the mouse.
+#[derive(Default)]
+pub struct Day {
+    events: Vec<(String, String)>, more: usize, dots: [usize; 7], todos: Vec<usize>, pub weather: Card,
+    /// The day picked in the week, the first day of that week, and today.
+    pub day: i64, week: i64, today: i64,
+    /// The list of messages instead of the calendar, and what is being typed.
+    pub list: bool, pub typing: Option<String>,
+}
+/// What the rows depend on besides the day itself. `song` is where the music ends, or 0.
+#[derive(Clone, Copy, Default)]
+pub struct Shape { pub files: usize, pub song: f32, pub notes: usize, pub counting: bool, pub focus: bool, pub tight: bool }
+/// Everything drawing needs. `left` is the countdown and how much of it is left, from 1 to 0.
+pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool }
+impl Day {
+    pub fn new(events: &[Event], s: &Settings, now: i64) -> Self {
+        let today = now.div_euclid(DAY);
+        let mut d = Self { day: today, today, week: today - weekday(today), ..Default::default() };
+        d.left(s);
+        d.next(events, now);
+        d
+    }
+    pub fn left(&mut self, s: &Settings) { self.todos = (0..s.todos.len()).filter(|i| !s.todos[*i].1).take(MOST).collect(); }
+    /// Today shows the next few events of the coming days, any other day its own.
+    pub fn next(&mut self, events: &[Event], now: i64) {
+        let (today, day) = (now.div_euclid(DAY), self.day);
+        let on = |e: &Event, d: i64| e.start < (d + 1) * DAY && e.end > d * DAY;
+        self.today = today;
+        self.dots = std::array::from_fn(|i| events.iter().filter(|e| on(e, self.week + i as i64)).count());
+        let shown: Vec<&Event> = events.iter().filter(|e| if day == today { e.end > now && e.start < (today + 7) * DAY } else { on(e, day) }).collect();
+        self.more = shown.iter().filter(|e| on(e, day)).count().saturating_sub(MOST);
+        self.events = shown.into_iter().take(MOST).map(|e| {
+            let start = e.start.div_euclid(DAY);
+            let name = &DAYS[weekday(start) as usize][..3];
+            let time = format!("{:02}:{:02}", e.start.rem_euclid(DAY) / 60, e.start.rem_euclid(60));
+            let when = if day != today { if start < day && e.end < (day + 1) * DAY { format!("to {:02}:{:02}", e.end.rem_euclid(DAY) / 60, e.end.rem_euclid(60)) } else if e.all_day || start < day { "All day".into() } else { time } }
+                else { match (e.all_day, start <= today) { (true, true) => "Today".into(), (true, false) => name.into(), _ if e.start <= now => "Now".into(), (_, true) => time, _ => format!("{name} {time}") } };
+            (when, e.title.clone())
+        }).collect();
+    }
+    /// Where everything goes in a pill `w` wide, and how tall that is. Things to click come before what they lie on.
+    pub fn rows(&self, s: Shape, w: f32) -> (Vec<(Row, Rect)>, f32) {
+        let wide = w - PAD * 2.;
+        let (half, mut v, mut y) = ((wide - GAP) / 2., vec![(Row::Head, rect(PAD, 8., wide, HEAD - 8.))], if s.song > 0. { s.song } else { HEAD + 4. });
+        let right = PAD + half + GAP;
+        let (counting, focus) = (s.counting && !s.focus, s.counting && s.focus);
+        if !counting { v.extend(QUICK.iter().enumerate().map(|(i, m)| (Row::Timer(*m), rect(PAD + 10. + i as f32 * 52., y + 26., 48., 22.)))); }
+        v.push((if counting { Row::Stop } else { Row::Back(0) }, rect(PAD, y, half, TILE)));
+        v.push((if focus { Row::Stop } else { Row::Focus }, rect(right, y, half, TILE)));
+        y += TILE + GAP;
+        if !s.tight {
+            v.push((Row::Notes, rect(PAD, y, half, TILE)));
+            v.push((Row::Layouts, rect(right, y, half, TILE)));
+            y += TILE + GAP;
+        }
+        let (top, x, inner) = (y, PAD + 6., wide - 12.);
+        y += 6.;
+        if self.list {
+            for i in 0..s.notes.min(NOTES) { v.push((Row::Note(i), rect(x, y, inner, 32.))); y += 32.; }
+            if s.notes == 0 { v.push((Row::Empty, rect(x, y, inner, 32.))); y += 32.; }
+        } else {
+            if !s.tight {
+                v.extend((0..7).map(|i| (Row::WeekDay(self.week + i as i64), rect(x + i as f32 * inner / 7., y, inner / 7., WEEK))));
+                y += WEEK + 4.;
+            }
+            for i in 0..self.events.len() { v.push((Row::Event(i), rect(x, y, inner, LINE))); y += LINE; }
+            if self.events.is_empty() { v.push((Row::Empty, rect(x, y, inner, LINE))); y += LINE; }
+            if self.more > 0 { v.push((Row::More, rect(x, y, inner, 20.))); y += 20.; }
+            v.push((Row::Add, rect(x, y + 4., inner, 30.)));
+            y += 34.;
+        }
+        y += 6.;
+        v.push((Row::Back(1), rect(PAD, top, wide, y - top)));
+        if !self.todos.is_empty() { y += 6.; }
+        for i in &self.todos { v.push((Row::Todo(*i), rect(PAD, y, wide, LINE))); y += LINE; }
+        if s.files > 0 {
+            y += 6.;
+            let side = (wide - CELL * PER_ROW as f32) / 2.;
+            v.extend((0..s.files).map(|i| (Row::File(i), rect(PAD + side + (i % PER_ROW) as f32 * CELL, y + (i / PER_ROW) as f32 * CELL, CELL, CELL))));
+            y += s.files.div_ceil(PER_ROW) as f32 * CELL;
+            v.push((Row::Tip, rect(PAD, y, wide, 20.)));
+            y += 20.;
+        }
+        (v, y + if s.files > 0 { 8. } else { PAD })
+    }
+    pub fn draw(&self, c: &mut Canvas, v: &View, rows: &[(Row, Rect)]) -> Result<()> {
+        let shown = |r: &Row| matches!(r, Row::Back(_) | Row::Stop | Row::Focus | Row::Notes | Row::Layouts);
+        // Each line follows the one before it, but a long list does not keep you waiting.
+        let come = |r: &Rect| { let n = (r.top / 60.).min(7.); let a = ease_out((v.open - 0.22 - n * 0.055) / 0.38); (a, 10. * (1. - a)) };
+        for (row, r) in rows.iter().filter(|r| shown(&r.0)) {
+            let (a, by) = come(r);
+            if a > 0. { c.moved(1., (0., 0.), (0., by), a, |c| c.fill(*r, 12., WHITE, if *row == Row::Back(1) { 0.05 } else { 0.075 }))?; }
+        }
+        let over = rows.iter().find(|r| Some(r.0) == v.hover).map(|r| r.1);
+        c.glow(HOVER, over, if over.is_some_and(|r| r.bottom - r.top > 40. && r.right - r.left > 100.) { 12. } else { 9. }, WHITE, 0.09)?;
+        for (row, r) in rows {
+            let (a, by) = come(r);
+            if a > 0. { c.moved(1., (0., 0.), (0., by), a, |c| self.row(c, v, *row, *r))?; }
+        }
+        Ok(())
+    }
+    /// A small sign and a name, with what it says below.
+    fn tile(c: &mut Canvas, r: Rect, sign: &str, name: &str, side: &str, says: Option<(u32, &str, f32)>, accent: [f32; 3]) -> Result<()> {
+        let small = Font { size: 12., ..TEXT };
+        c.text(sign, rect(r.left + 10., r.top + 5., 16., 20.), Font { size: 12., icons: true, centre: true, bold: false }, accent, 0.95)?;
+        c.text(name, rect(r.left + 32., r.top + 5., r.right - r.left - 40., 20.), small, WHITE, 0.7)?;
+        let w = c.width(side, small);
+        c.text(side, rect(r.right - w - 12., r.top + 5., w + 4., 20.), small, WHITE, 0.5)?;
+        if let Some((id, t, a)) = says { c.roll(id, t, rect(r.left + 12., r.top + 25., r.right - r.left - 22., 22.), Font { bold: true, ..TEXT }, WHITE, a)?; }
+        Ok(())
+    }
+    fn row(&self, c: &mut Canvas, v: &View, row: Row, r: Rect) -> Result<()> {
+        let (small, w, pal, s) = (Font { size: 12., ..TEXT }, r.right - r.left, v.pal, v.set);
+        let centre = Font { centre: true, ..small };
+        match row {
+            Row::Head => {
+                let (minute, (_, m, d)) = (v.now.rem_euclid(DAY), civil(self.today));
+                let hello = match minute / 60 { 5..=11 => "Good morning", 12..=17 => "Good afternoon", _ => "Good evening" };
+                c.text(hello, rect(r.left + 6., r.top, w - 110., 22.), Font { size: 15., bold: true, ..TEXT }, WHITE, 1.)?;
+                let mut says = format!("{} {d} {}", &DAYS[weekday(self.today) as usize][..3], MONTHS[m as usize - 1]);
+                if !self.weather.text.is_empty() { says += &format!("  \u{2022}  {}", self.weather.text); }
+                c.text(&says, rect(r.left + 6., r.top + 20., w - 110., 18.), small, WHITE, 0.65)?;
+                c.roll(CLOCK, &format!("{:02}:{:02}", minute / 60, minute % 60), rect(r.right - 96., r.top, 96., 38.), Font { size: 28., bold: true, icons: false, centre: true }, WHITE, 1.)
+            }
+            Row::Back(0) => Self::tile(c, r, "\u{E916}", "Timer", "min", None, pal.accent),
+            Row::Back(_) => Ok(()),
+            Row::Timer(m) => {
+                let on = c.motion.to(CHIP, m as isize, (v.hover == Some(row)) as u8 as f32, TOUCH);
+                c.fill(r, 7., pal.accent, 0.16 + 0.22 * on)?;
+                c.text(&m.to_string(), r, Font { bold: true, ..centre }, WHITE, 0.95)
+            }
+            Row::Stop => {
+                let Some((left, k)) = &v.left else { return Ok(()) };
+                Self::tile(c, r, if v.focus { "\u{E708}" } else { "\u{E916}" }, if v.focus { "Focus" } else { "Timer" }, if v.hover == Some(row) { "Stop" } else { "" }, None, pal.accent)?;
+                c.ring(r.left + 20., r.top + 36., 7., *k, pal.accent)?;
+                c.text(left, rect(r.left + 36., r.top + 25., w - 44., 22.), Font { bold: true, ..TEXT }, WHITE, 1.)
+            }
+            Row::Focus => Self::tile(c, r, "\u{E708}", "Focus", "", Some((SAYS, "Start 25 minutes", 0.95)), pal.accent),
+            Row::Notes => {
+                let n = v.notes.len();
+                Self::tile(c, r, if self.list { "\u{E787}" } else { "\u{EA8F}" }, if self.list { "Calendar" } else { "Notifications" }, &if n > 0 && !self.list { n.to_string() } else { String::new() },
+                    Some((SAYS + 1, if self.list { "Back to the week" } else { v.notes.last().map_or("Nothing new", |n| &n.title) }, 0.95)), pal.accent)
+            }
+            Row::Layouts => Self::tile(c, r, "\u{E737}", "Workspaces", &if s.spaces.is_empty() { String::new() } else { s.spaces.len().to_string() }, Some((SAYS + 2, if s.spaces.is_empty() { "Save these windows" } else { "Open or save" }, 0.95)), pal.accent),
+            Row::WeekDay(day) => {
+                let (mid, on) = ((r.left + r.right) / 2., day == self.today);
+                let k = c.motion.to(CHOSEN, day as isize, (day == self.day) as u8 as f32, GLIDE);
+                if k > 0.02 { c.moved(0.8 + 0.2 * k, (mid, r.top + 25.), (0., 0.), k, |c| c.fill(rect(r.left + 3., r.top + 1., w - 6., WEEK - 2.), 10., WHITE, 0.10))?; }
+                c.text(&DAYS[weekday(day) as usize][..3], rect(r.left, r.top + 3., w, 14.), Font { size: 11., ..centre }, WHITE, 0.55)?;
+                if on { c.fill(rect(mid - 11., r.top + 18., 22., 22.), 11., pal.accent, 1.)?; }
+                c.text(&civil(day).2.to_string(), rect(r.left, r.top + 18., w, 22.), Font { bold: true, ..centre }, if on { pal.back } else { WHITE }, if day < self.today { 0.5 } else { 1. })?;
+                let n = self.dots[(day - self.week).clamp(0, 6) as usize].min(3);
+                for i in 0..n { c.fill(rect(mid - n as f32 * 2.5 + i as f32 * 5. + 1., r.top + 43., 3., 3.), 1.5, pal.accent, 0.9)?; }
+                Ok(())
+            }
+            Row::Event(i) => {
+                let Some((when, title)) = self.events.get(i) else { return Ok(()) };
+                c.fill(rect(r.left + 6., r.top + 6., 3., 16.), 1.5, pal.accent, 1.)?;
+                c.text(when, rect(r.left + 18., r.top, 66., LINE), small, WHITE, 0.7)?;
+                c.text(title, rect(r.left + 86., r.top, w - 92., LINE), TEXT, WHITE, 1.)
+            }
+            Row::More => c.text(&format!("{} more", self.more), rect(r.left + 18., r.top, w, 20.), small, WHITE, 0.55),
+            Row::Empty => c.text(if self.list { "No messages since the bar started" } else { "Nothing planned" }, rect(r.left + 6., r.top, w - 6., r.bottom - r.top), small, WHITE, 0.55),
+            Row::Add => {
+                let on = c.motion.to(TYPE, 0, self.typing.is_some() as u8 as f32, TOUCH);
+                c.fill(r, 9., WHITE, 0.05 + 0.05 * on)?;
+                let typed = self.typing.as_deref().unwrap_or("");
+                if typed.is_empty() { c.text("Add: \u{201C}Dentist 3pm\u{201D}, or something to do", rect(r.left + 12. + 6. * on, r.top, w - 26., 30.), small, WHITE, 0.45)?; }
+                // A long text keeps its end in view, where you are typing.
+                let end = c.width(typed, TEXT);
+                let shift = (end - (w - 28.)).max(0.);
+                c.clip(rect(r.left + 10., r.top, w - 18., 30.), |c| c.text(typed, rect(r.left + 12. - shift, r.top, end + 8., 30.), TEXT, WHITE, 1.))?;
+                if on > 0.05 { c.fill(rect(r.left + 12. + end - shift, r.top + 7., 1.5, 16.), 0.5, pal.accent, on)?; }
+                Ok(())
+            }
+            Row::Note(i) => {
+                let Some(n) = v.notes.iter().rev().nth(i) else { return Ok(()) };
+                c.text(if n.sign.is_empty() { "\u{EA8F}" } else { n.sign }, rect(r.left + 6., r.top, 18., 32.), Font { size: 12., icons: true, centre: true, bold: false }, pal.accent, 0.95)?;
+                let bold = Font { bold: true, ..TEXT };
+                let at = c.width(&n.title, bold).min(w * 0.45);
+                c.text(&n.title, rect(r.left + 32., r.top, at + 4., 32.), bold, WHITE, 1.)?;
+                c.text(&n.body, rect(r.left + 42. + at, r.top, w - 50. - at, 32.), small, WHITE, 0.65)
+            }
+            Row::Todo(i) => {
+                let Some((t, done)) = s.todos.get(i) else { return Ok(()) };
+                let (n, b) = (i as isize, rect(r.left + 6., r.top + 6., 16., 16.));
+                let k = c.motion.to(TICK, n, *done as u8 as f32, if *done { POP } else { TOUCH });
+                c.fill(b, 5., WHITE, 0.16)?;
+                if k > 0.02 { c.moved(k, (b.left + 8., b.top + 8.), (0., 0.), 1., |c| { c.fill(b, 5., pal.accent, 1.)?; c.text("\u{E73E}", b, Font { size: 10., icons: true, centre: true, bold: false }, pal.back, 1.) })?; }
+                let line = c.motion.to(STRIKE, n, *done as u8 as f32, FOLD);
+                c.text(t, rect(r.left + 34., r.top, w - 40., LINE), TEXT, WHITE, 1. - 0.55 * line)?;
+                if line > 0.01 { let w = c.width(t, TEXT).min(w - 40.); c.fill(rect(r.left + 34., r.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
+                Ok(())
+            }
+            Row::File(i) => {
+                let Some(p) = s.stash.get(i) else { return Ok(()) };
+                let up = c.motion.to(RISE, i as isize, (v.hover == Some(row)) as u8 as f32, GLIDE);
+                let r = rect(r.left + 8., r.top + 8. - up * 2., 28., 28.);
+                match v.icons.get(&format!("|{p}")) { Some(Some(b)) => c.picture(b, r, 0., 1.), _ => c.text("\u{E7C3}", r, Font { size: 20., icons: true, centre: true, bold: false }, WHITE, 0.9) }
+            }
+            Row::Tip => {
+                let tip = match v.hover { Some(Row::File(i)) => s.stash.get(i).map_or(String::new(), |p| name(p).into()), _ => count(s.stash.len()) };
+                c.roll(TIP, &tip, r, centre, WHITE, 0.65)
+            }
+        }
+    }
+}
+pub fn name(path: &str) -> &str { path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path) }
+pub fn count(n: usize) -> String { format!("{n} file{} kept", if n == 1 { "" } else { "s" }) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calendar::days;
+    #[test] fn what_is_next() {
+        let today = days(2026, 12, 25) * DAY;
+        let e = |start: i64, long: i64, t: &str| Event { start: today + start, end: today + start + long, title: t.into(), all_day: long == DAY };
+        let all = [e(0, DAY, "Holiday"), e(8 * 60, 60, "over"), e(11 * 60 + 30, 60, "Call"), e(15 * 60, 60, "Gym"), e(DAY + 60, 60, "Late")];
+        let mut d = Day::new(&all, &Settings { todos: vec![("a".into(), true), ("b".into(), false)], ..Default::default() }, today + 720);
+        assert_eq!(d.events, [("Today".into(), "Holiday".into()), ("Now".into(), "Call".into()), ("15:00".into(), "Gym".into())]);
+        assert_eq!(d.todos, [1]);
+        d.next(&all[4..], today + 720);
+        assert_eq!(d.events, [("Sat 01:00".into(), "Late".into())]);
+    }
+    #[test] fn another_day_of_the_week() {
+        let today = days(2026, 12, 25) * DAY;
+        let e = |start: i64, long: i64, t: &str| Event { start: today + start, end: today + start + long, title: t.into(), all_day: long == DAY };
+        let all = [e(600, 60, "Call"), e(DAY, DAY, "Boxing day"), e(DAY + 600, 60, "Walk"), e(DAY + 700, 60, "Lunch"), e(DAY + 900, 60, "Film")];
+        let mut d = Day::new(&all, &Settings::default(), today);
+        assert_eq!((d.dots, d.more), ([0, 0, 0, 0, 1, 4, 0], 0));
+        d.day += 1;
+        d.next(&all, today);
+        assert_eq!((d.events[0].clone(), d.events[1].clone(), d.more), (("All day".into(), "Boxing day".into()), ("10:00".into(), "Walk".into()), 1));
+    }
+    /// Prints what opening the panel costs, frame by frame. Run it with: cargo test --release opening -- --ignored --nocapture
+    #[test] #[ignore] fn opening_costs() {
+        let set = Settings { todos: vec![("Buy milk".into(), false), ("Send the invoice".into(), false)], ..Default::default() };
+        let today = days(2026, 12, 25) * DAY;
+        let all: Vec<Event> = (1..4).map(|i| Event { start: today + DAY + i * 90, end: today + DAY + i * 90 + 60, title: "Dentist".into(), all_day: false }).collect();
+        let d = Day::new(&all, &set, today + 700);
+        let (rows, h) = d.rows(Shape { song: 172., ..Default::default() }, 380.);
+        let icons = HashMap::new();
+        for (name, sized) in [("canvas grows", false), ("canvas ready", true)] {
+            let mut c = Canvas::new(1200, 60).unwrap();
+            (c.hold, c.motion.on) = (true, true);
+            if sized { c.resize(1200, 700).unwrap(); }
+            for (part, from, to) in [("coming in", 0, 60), ("settling", 60, 140)] {
+                let t = std::time::Instant::now();
+                for i in from..to {
+                    let open = (i as f32 / 60.).min(1.);
+                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false };
+                    c.motion.step(1. / 179.);
+                    c.paint(windows::Win32::Foundation::HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: 380, bottom: 44 + ((h - 44.) * open) as i32 }, 6., 1., |c| if open > 0.2 { d.draw(c, &v, &rows) } else { Ok(()) }).unwrap();
+                }
+                println!("{name}, {part}: {:.2} ms a frame", t.elapsed().as_secs_f32() * 1000. / (to - from) as f32);
+            }
+        }
+    }
+    #[test] fn nothing_overlaps() {
+        let mut d = Day { events: vec![Default::default(); 2], todos: vec![0], ..Default::default() };
+        for (files, song, list, counting) in [(0, 0., false, false), (9, 0., true, false), (16, 172., false, true), (1, 172., true, true)] {
+            d.list = list;
+            for tight in [false, true] {
+                let (v, h) = d.rows(Shape { files, song, notes: 3, counting, focus: false, tight }, 380.);
+                let v: Vec<_> = v.into_iter().filter(|r| !matches!(r.0, Row::Back(_))).collect();
+                for (i, a) in v.iter().enumerate() { assert!(a.1.bottom <= h && a.1.right <= 380. && (a.0 == Row::Head || a.1.top >= song)); for b in &v[i + 1..] { assert!(!(a.1.left < b.1.right - 0.01 && b.1.left < a.1.right - 0.01 && a.1.top < b.1.bottom && b.1.top < a.1.bottom), "{a:?} {b:?}"); } }
+            }
+        }
+    }
+}

@@ -1,0 +1,526 @@
+//! The board that opens from the clock: calendar, weather, PC load, to-dos and your own widgets.
+//! Nothing on it updates while it is closed. Only calendars are read then, to announce meetings.
+use crate::{motion::{FOLD, POP, TOUCH}, calendar::{self, civil, days, weekday, Event, DAY}, draw::*, image::Palette, notes::{Inbox, Note}, search::clock, store::{self, Settings}};
+use std::{collections::{HashMap, HashSet}, sync::{mpsc::*, Arc, Mutex}, time::{Duration, Instant}};
+use windows::{core::*, Data::Json::*, Foundation::Uri, Win32::{Foundation::*, NetworkManagement::IpHelper::*, Networking::WinHttp::*, Storage::FileSystem::GetDiskFreeSpaceExW,
+    System::{Com::*, SystemInformation::*, Threading::GetSystemTimes}, UI::WindowsAndMessaging::PostMessageW}};
+
+pub const WIDTH: f32 = 700.;
+const PAD: f32 = 12.;
+const LEFT: f32 = 292.;
+const HALF: f32 = 184.;
+const TALL: f32 = 84.;
+const SPACE: f32 = 8.;
+const TODOS: usize = 8;
+const OWN: usize = 6; // custom widgets
+const POINTS: usize = 40;
+const WHITE: [f32; 3] = [1.; 3];
+const TIMERS: [u32; 3] = [5, 15, 25];
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Card { pub title: String, pub text: String, pub note: String }
+#[derive(Clone, Default)]
+pub struct Data {
+    cpu: Vec<f32>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
+    weather: Card, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
+}
+/// The cards that also fit in the bar, by the name the settings use, with their sign.
+pub const BRIEF: [(&str, &str); 7] = [("processor", "\u{EEA1}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}")];
+/// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Brief { pub sign: &'static str, pub text: String, pub widest: &'static str, pub more: String, pub part: Option<f32>, pub past: Vec<f32> }
+pub const PAST: usize = 10;
+impl Data {
+    pub fn events(&self) -> &[Event] { &self.events }
+    pub fn weather(&self) -> &Card { &self.weather }
+    /// A card as a few characters.
+    pub fn brief(&self, name: &str) -> Option<Brief> {
+        let text = |t: &str| t.chars().take(14).collect::<String>();
+        let part = |v: (u64, u64)| { let k = v.0 as f32 / v.1.max(1) as f32; Brief { text: if v.1 == 0 { "\u{2026}".into() } else { format!("{:.0}%", k * 100.) }, widest: "99%", more: format!("{:.0} of {:.0} GB", gb(v.0), gb(v.1)), part: Some(k), ..Default::default() } };
+        let b = match name {
+            "processor" => {
+                let past = (0..PAST).map(|i| (self.cpu.len() + i).checked_sub(PAST).map_or(0., |i| self.cpu[i])).collect();
+                Brief { text: self.cpu.last().map_or("\u{2026}".into(), |v| format!("{:.0}%", v * 100.)), widest: "99%", more: "Processor".into(), past, ..Default::default() }
+            }
+            "memory" => part(self.memory),
+            "disk" => part(self.disk),
+            "network" => Brief { text: speed(self.net.0), widest: "99.9 MB/s", more: format!("{} up", speed(self.net.1)), ..Default::default() },
+            "weather" => Brief { text: self.weather.text.clone(), more: self.weather.note.clone(), ..Default::default() },
+            _ => { let o = self.own.iter().find(|o| o.title == name)?; Brief { text: text(&o.text), more: name.into(), ..Default::default() } }
+        };
+        Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1), ..b })
+    }
+}
+/// `Look` asks for the weather once. `Seen` is false while a game covers every screen.
+pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Card), Calendars(Vec<String>, usize), Own(usize, Card) }
+pub type Shared = Arc<Mutex<Data>>;
+
+// ---- Where the numbers come from ----
+
+pub fn start(hub: HWND, msg: u32, inbox: Inbox, note_msg: u32, settings: Settings) -> (Sender<Cmd>, Shared) {
+    let (tx, rx) = channel();
+    let shared: Shared = Default::default();
+    let (out, send, to) = (shared.clone(), tx.clone(), hub.0 as usize);
+    std::thread::spawn(move || {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let post = |m| unsafe { let _ = PostMessageW(Some(HWND(to as _)), m, WPARAM(0), LPARAM(0)); };
+        run(rx, send, &out, settings, || post(msg), |n| { inbox.lock().unwrap().push(n); post(note_msg); });
+    });
+    (tx, shared)
+}
+/// Runs a slow job beside the worker, so a website that does not answer never freezes the numbers.
+fn aside(tx: &Sender<Cmd>, f: impl FnOnce() -> Cmd + Send + 'static) {
+    let tx = tx.clone();
+    std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } let _ = tx.send(f()); });
+}
+const MINUTE: Duration = Duration::from_secs(60);
+const EARLY: i64 = 30; // minutes before a meeting
+
+fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, changed: impl Fn(), tell: impl Fn(Note)) {
+    let (mut open, mut files): (bool, Vec<Own>) = (false, vec![]);
+    let mut last: HashMap<String, Instant> = HashMap::new(); // when each source was asked
+    let mut told: HashSet<(i64, String)> = HashSet::new();
+    let (mut cpu, mut net) = (None, None);
+    let mut texts: Vec<String> = vec![];
+    let (mut read_on, mut seen, mut stale) = (0, true, true); // stale: the widget files are to be read again
+    let _ = tx.send(Cmd::Close); // gets the calendars going
+    loop {
+        // The numbers in the bar are slower than on the board: often enough for a glance.
+        let numbers = seen && set.bar.iter().any(|b| BRIEF[..4].iter().any(|n| n.0 == b));
+        let bar = if numbers { Some(Duration::from_secs(5)) } else if seen && !set.bar.is_empty() { Some(MINUTE) } else { None };
+        let meeting = if set.calendars.is_empty() && set.events.is_empty() { None } else {
+            let next = out.lock().unwrap().events.iter().filter(|e| !e.all_day && !told.contains(&(e.start, e.title.clone()))).map(|e| e.start - EARLY - calendar::now()).find(|m| *m > -EARLY);
+            Some(MINUTE * next.unwrap_or(15).clamp(0, 15) as u32 + Duration::from_secs(1))
+        };
+        let wait = if open { Some(Duration::from_secs(2)) } else { bar.into_iter().chain(meeting).min() };
+        let (mut look, mut news) = (false, false);
+        let got = match wait { Some(w) => match rx.recv_timeout(w) { Ok(c) => Some(c), Err(RecvTimeoutError::Timeout) => None, Err(_) => return }, None => match rx.recv() { Ok(c) => Some(c), Err(_) => return } };
+        let tick = got.is_none();
+        match got {
+            Some(Cmd::Open) => { open = true; stale = true; (cpu, net) = (None, None); }
+            Some(Cmd::Look) => look = true,
+            Some(Cmd::Seen(s)) => { seen = s; (cpu, net) = (None, None); }
+            Some(Cmd::Close) => open = false,
+            Some(Cmd::Settings(s)) => {
+                if s.city != set.city { last.remove("weather"); out.lock().unwrap().weather = Card::default(); }
+                if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
+                if s.events != set.events { read_on = 0; }
+                set = s;
+            }
+            Some(Cmd::Weather(c)) => out.lock().unwrap().weather = c,
+            Some(Cmd::Calendars(t, failed)) => {
+                // Keep the old events when nothing could be read, for example without internet.
+                if !t.is_empty() { texts = t; read_on = 0; }
+                out.lock().unwrap().calendar_note = match failed { 0 => String::new(), n => format!("{n} calendar{} could not be read", if n == 1 { "" } else { "s" }) };
+            }
+            Some(Cmd::Own(i, c)) => if let Some(f) = files.get_mut(i) { f.last = c.clone(); if let Some(o) = out.lock().unwrap().own.get_mut(i) { *o = c; } },
+            None => {}
+        }
+        if stale && (open || !set.bar.is_empty()) {
+            stale = false;
+            let old = std::mem::replace(&mut files, own_files());
+            for f in &mut files { if let Some(o) = old.iter().find(|o| o.key == f.key) { f.last = o.last.clone(); } }
+            out.lock().unwrap().own = files.iter().map(|f| f.last.clone()).collect(); }
+        let today = calendar::now().div_euclid(DAY);
+        if read_on != today {
+            read_on = today;
+            let mut e: Vec<Event> = texts.iter().flat_map(|t| calendar::read(t, today - 62, today + 400)).collect();
+            // An event typed in search has no end, so it is given an hour.
+            e.extend(set.events.iter().map(|t| Event { start: t.at, end: t.at + if t.all_day { DAY } else { 60 }, title: t.title.clone(), all_day: t.all_day }));
+            e.sort_by_key(|e| (e.start, !e.all_day));
+            out.lock().unwrap().events = e;
+            news = true;
+        }
+        let mut due = |k: &str, every: Duration| { let d = last.get(k).is_none_or(|t| t.elapsed() >= every); if d { last.insert(k.into(), Instant::now()); } d };
+        if !set.calendars.is_empty() && due("calendars", MINUTE * 30) {
+            let links = set.calendars.clone();
+            aside(&tx, move || { let t: Vec<String> = links.iter().filter_map(|l| if l.contains("://") { get(l).ok() } else { std::fs::read_to_string(l).ok() }.filter(|t| t.contains("BEGIN:VCALENDAR"))).collect(); let n = links.len() - t.len(); Cmd::Calendars(t, n) });
+        }
+        let kept = |n: &str| open || seen && set.bar.iter().any(|b| b == n);
+        if open || look || news || seen && !set.bar.is_empty() {
+            if !set.city.is_empty() && (look || kept("weather")) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or(Card { title: c, text: "\u{2014}".into(), note: "No answer".into() }))); }
+            for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
+            if (open || numbers) && (tick || cpu.is_none()) { measure(&mut out.lock().unwrap(), &mut cpu, &mut net, kept("network")); }
+            changed();
+        }
+        let now = calendar::now();
+        let soon: Vec<Event> = out.lock().unwrap().events.iter().filter(|e| !e.all_day && (0..=EARLY).contains(&(e.start - now))).cloned().collect();
+        for e in soon { if told.insert((e.start, e.title.clone())) { tell(Note { title: e.title.clone(), body: format!("starts at {}", hour(e.start)), ..Default::default() }); } }
+        told.retain(|t| t.0 > now - DAY);
+    }
+}
+fn hour(t: i64) -> String { format!("{:02}:{:02}", t.rem_euclid(DAY) / 60, t.rem_euclid(60)) }
+
+type Cpu = Option<(u64, u64)>;
+/// Asking every network adapter is slow, so `traffic` says whether anyone looks at it.
+fn measure(d: &mut Data, cpu: &mut Cpu, net: &mut Option<(u64, u64, Instant)>, traffic: bool) {
+    unsafe {
+        let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        let (mut idle, mut kernel, mut user) = Default::default();
+        if GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)).is_ok() {
+            let now = (n(idle), n(kernel) + n(user)); // kernel time includes idle time
+            if let Some(old) = cpu.replace(now) {
+                d.cpu.push(1. - (now.0 - old.0) as f32 / (now.1 - old.1).max(1) as f32);
+                if d.cpu.len() > POINTS { d.cpu.remove(0); }
+            }
+        }
+        let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        if GlobalMemoryStatusEx(&mut m).is_ok() { d.memory = (m.ullTotalPhys - m.ullAvailPhys, m.ullTotalPhys); }
+        let (mut free, mut all) = (0, 0);
+        if GetDiskFreeSpaceExW(w!("C:\\"), Some(&mut free), Some(&mut all), None).is_ok() { d.disk = (all - free, all); }
+        let mut t: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if traffic && GetIfTable2(&mut t).is_ok() && !t.is_null() {
+            let rows = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize);
+            // Real adapters only. Virtual ones repeat the same traffic. Bit 0 is "hardware interface".
+            let sum = rows.iter().filter(|r| r.InterfaceAndOperStatusFlags._bitfield & 1 != 0).fold((0, 0), |a, r| (a.0 + r.InOctets, a.1 + r.OutOctets));
+            FreeMibTable(t as _);
+            if let Some((i, o, at)) = net.replace((sum.0, sum.1, Instant::now())) {
+                let s = at.elapsed().as_secs_f64().max(0.1);
+                let speed = |a: u64, b: u64| (a.saturating_sub(b) as f64 / s) as u64;
+                d.net = (speed(sum.0, i), speed(sum.1, o));
+            }
+        }
+    }
+}
+// WinHTTP, because Windows.Web.Http cannot connect to api.open-meteo.com. Bad certificates are still refused.
+fn get(url: &str) -> Result<String> {
+    let url = url.replacen("webcal://", "https://", 1);
+    let rest = url.strip_prefix("https://").ok_or(E_ACCESSDENIED)?;
+    let (host, path) = rest.find(['/', '?']).map_or((rest, String::new()), |i| (&rest[..i], rest[i..].to_string()));
+    let path = if path.starts_with('/') { path } else { format!("/{path}") };
+    let (host, port) = host.split_once(':').map_or((host, 443), |(h, p)| (h, p.parse().unwrap_or(443)));
+    struct Handle(*mut core::ffi::c_void);
+    impl Drop for Handle { fn drop(&mut self) { unsafe { let _ = WinHttpCloseHandle(self.0); } } }
+    let open = |h: *mut core::ffi::c_void| if h.is_null() { Err(Error::from_thread()) } else { Ok(Handle(h)) };
+    unsafe {
+        let session = open(WinHttpOpen(w!("Bar/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 20_000)?;
+        let server = open(WinHttpConnect(session.0, &HSTRING::from(host), port, 0))?;
+        let ask = open(WinHttpOpenRequest(server.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        WinHttpSendRequest(ask.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(ask.0, std::ptr::null_mut())?;
+        let (mut status, mut n) = (0u32, 4);
+        WinHttpQueryHeaders(ask.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut status as *mut _ as _), &mut n, std::ptr::null_mut())?;
+        if status != 200 { return Err(E_FAIL.into()) }
+        let (mut all, mut part) = (vec![], vec![0u8; 16_384]);
+        loop {
+            WinHttpReadData(ask.0, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
+            if n == 0 { break }
+            all.extend_from_slice(&part[..n as usize]);
+            if all.len() > 20 << 20 { return Err(E_OUTOFMEMORY.into()) }
+        }
+        Ok(String::from_utf8_lossy(&all).into_owned())
+    }
+}
+/// Weather by Open-Meteo.com. The city goes there only after someone types one.
+// shortcut: Celsius only; add a setting when someone asks for Fahrenheit.
+fn weather(city: &str) -> Result<Card> {
+    let o = JsonObject::Parse(&get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=1&name={}", Uri::EscapeComponent(&city.into())?))?.into())?;
+    let Some(p) = store::list(&o, "results").first().and_then(|r| r.GetObject().ok()) else { return Ok(Card { title: city.into(), text: "\u{2014}".into(), note: "City not found".into() }) };
+    let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+        store::number(&p, "latitude"), store::number(&p, "longitude")))?.into())?;
+    let (now, day) = (o.GetNamedObject(h!("current"))?, o.GetNamedObject(h!("daily"))?);
+    let of = |k| store::list(&day, k).first().and_then(|v| v.GetNumber().ok()).unwrap_or_default().round();
+    let (icon, words) = sky(store::number(&now, "weather_code") as u32, store::number(&now, "is_day") != 0.);
+    Ok(Card { title: store::text(&p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round()), note: format!("{words}, {}\u{B0} to {}\u{B0}", of("temperature_2m_min"), of("temperature_2m_max")) })
+}
+fn sky(code: u32, day: bool) -> (&'static str, &'static str) {
+    match code {
+        0 => (if day { "\u{2600}\u{FE0F}" } else { "\u{1F319}" }, "Clear"), 1 | 2 => (if day { "\u{26C5}" } else { "\u{1F319}" }, "Some clouds"), 3 => ("\u{2601}\u{FE0F}", "Cloudy"),
+        45 | 48 => ("\u{1F32B}\u{FE0F}", "Fog"), 51..=67 | 80..=82 => ("\u{1F327}\u{FE0F}", "Rain"), 71..=77 | 85 | 86 => ("\u{1F328}\u{FE0F}", "Snow"), 95..=99 => ("\u{26C8}\u{FE0F}", "Storm"), _ => ("", "Weather"),
+    }
+}
+
+/// A widget someone wrote: a JSON file in %APPDATA%\Bar\widgets. It names a source and what to show, and cannot run anything.
+#[derive(Clone, Debug)]
+struct Own { key: String, title: String, url: String, file: String, show: String, note: String, every: Duration, last: Card }
+fn own_files() -> Vec<Own> {
+    let mut paths: Vec<_> = std::fs::read_dir(store::home().join("widgets")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    paths.sort();
+    paths.iter().take(OWN).map(|p| {
+        let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        // The key holds the text too, so an edited widget is asked again at once.
+        let t = std::fs::read_to_string(p).unwrap_or_default();
+        own(&name, &t).unwrap_or(Own { key: name.clone() + &t, title: name.clone(), url: String::new(), file: String::new(), show: String::new(), note: String::new(), every: MINUTE, last: bad(&name, "The file has a mistake in it") })
+    }).collect()
+}
+fn bad(title: &str, why: &str) -> Card { Card { title: title.into(), text: "\u{2014}".into(), note: why.into() } }
+fn own(name: &str, t: &str) -> Option<Own> {
+    let o = JsonObject::Parse(&t.trim_start_matches('\u{FEFF}').into()).ok()?;
+    let g = |k| store::text(&o, k);
+    let title = if g("title").is_empty() { name.to_string() } else { g("title") };
+    let every = store::number(&o, "every").clamp(0., 1440.).max(if g("url").is_empty() { 1. / 30. } else { 1. }); // a file at most every 2 seconds
+    Some(Own { key: format!("{name}{t}"), last: Card { title: title.clone(), ..Default::default() }, title, url: g("url"), file: g("file"), show: g("show"), note: g("note"), every: MINUTE.mul_f64(every) })
+}
+impl Own {
+    fn ask(&self) -> Card {
+        if self.show.is_empty() { return self.last.clone() }
+        let t = if self.url.is_empty() { std::fs::read_to_string(&self.file).map_err(|_| "The file could not be read") } else { get(&self.url).map_err(|_| "No answer") };
+        match t {
+            Err(e) => bad(&self.title, e),
+            Ok(t) => match JsonValue::Parse(&t.trim_start_matches('\u{FEFF}').into()) {
+                Ok(v) => Card { title: self.title.clone(), text: fill(&self.show, &v), note: fill(&self.note, &v) },
+                Err(_) => bad(&self.title, "The answer was not JSON"),
+            },
+        }
+    }
+}
+/// Replaces every {path} with that value, such as {items.0.name}.
+fn fill(s: &str, v: &JsonValue) -> String {
+    let (mut out, mut rest) = (String::new(), s);
+    while let Some((a, b)) = rest.split_once('{') {
+        let Some((path, after)) = b.split_once('}') else { break };
+        out += a;
+        out += &value(path, v).unwrap_or_else(|| "?".into());
+        rest = after;
+    }
+    out + rest
+}
+fn value(path: &str, v: &JsonValue) -> Option<String> {
+    let mut v: IJsonValue = v.cast().ok()?;
+    for k in path.split('.').filter(|k| !k.is_empty()) {
+        v = match v.ValueType().ok()? {
+            JsonValueType::Array => v.GetArray().ok()?.into_iter().nth(k.parse().ok()?)?,
+            _ => v.GetObject().ok()?.GetNamedValue(&k.into()).ok()?.cast().ok()?,
+        };
+    }
+    Some(match v.ValueType().ok()? { JsonValueType::String => v.GetString().ok()?.to_string(), JsonValueType::Number => { let n = v.GetNumber().ok()?; ((n * 100.).round() / 100.).to_string() } _ => v.Stringify().ok()?.to_string() })
+}
+
+// ---- What it looks like ----
+
+// Names for the things that move.
+const TIME: u32 = 1; const ROW: u32 = 2; const TICK: u32 = 3; const STRIKE: u32 = 4; const ARROW: u32 = 5; const PAGE: u32 = 6; const CHOSEN: u32 = 7; const DAYS_HOVER: u32 = 8;
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hit { Month(i64), Day(i64), Timer(u32), StopTimer, Todo(usize), Clock(usize), Alerts, Event(usize), Keep(Part), None }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part { Month, Agenda, Weather, Timer, Cpu, Memory, Disk, Net, Clocks, Own(usize), Todos }
+pub struct Board { pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub day: i64, pub data: Data, pub left: Option<Duration>, pub at: RECT, pub shot: Option<ID2D1Bitmap>, pub moving: Vec<Part> }
+
+impl Board {
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, day: 0, data: Data::default(), left: None, at: RECT::default(), shot: None, moving: vec![] } }
+    pub fn today(&mut self) { self.day = calendar::now().div_euclid(DAY); }
+    pub fn go(&mut self, by: i64) { self.day += by; }
+    /// Same day in another month, or its last day.
+    pub fn month(&mut self, by: i64) {
+        let (y, m, d) = civil(self.day);
+        let i = y * 12 + m - 1 + by;
+        let (y, m) = (i.div_euclid(12), i.rem_euclid(12) + 1);
+        self.day = days(y, m, d.min(calendar::month_length(y, m)));
+    }
+    fn parts(&self, s: &Settings) -> (Vec<(Part, Rect)>, f32) {
+        let mut small = vec![Part::Weather, Part::Timer, Part::Cpu, Part::Memory, Part::Disk, Part::Net];
+        if !s.clocks.is_empty() { small.push(Part::Clocks); }
+        small.extend((0..self.data.own.len()).map(Part::Own));
+        let x = PAD + LEFT + SPACE;
+        let mut v: Vec<_> = small.iter().enumerate().map(|(i, p)| (*p, rect(x + (i % 2) as f32 * (HALF + SPACE), PAD + (i / 2) as f32 * (TALL + SPACE), if i + 1 == small.len() && i % 2 == 0 { HALF * 2. + SPACE } else { HALF }, TALL))).collect(); // an odd one out fills its row
+        let y = PAD + small.len().div_ceil(2) as f32 * (TALL + SPACE);
+        let month = 268.;
+        let bottom = (y + 36. + s.todos.len().clamp(1, TODOS) as f32 * 28. + 6.).max(PAD + month + SPACE + 140.);
+        v.push((Part::Todos, rect(x, y, HALF * 2. + SPACE, bottom - y)));
+        v.push((Part::Month, rect(PAD, PAD, LEFT, month)));
+        v.push((Part::Agenda, rect(PAD, PAD + month + SPACE, LEFT, bottom - PAD - month - SPACE)));
+        (v, bottom + PAD)
+    }
+    pub fn height(&self, s: &Settings) -> f32 { self.parts(s).1 }
+    /// The cards, left column first, in the order they come in.
+    pub fn pieces(&self, s: &Settings) -> Vec<Rect> { let mut v: Vec<_> = self.parts(s).0.into_iter().map(|p| p.1).collect(); v.sort_by(|a, b| (a.top + a.left * 0.3).total_cmp(&(b.top + b.left * 0.3))); v }
+    /// The first day shown, and the box of day `i` after it.
+    // shortcut: weeks start on Monday; follow the Windows setting when someone asks.
+    fn grid(&self, r: &Rect) -> (i64, impl Fn(i64) -> Rect) {
+        let (y, m, _) = civil(self.day);
+        let first = days(y, m, 1);
+        let (x, y, w) = (r.left + 8., r.top + 66., (LEFT - 16.) / 7.);
+        (first - weekday(first), move |i| rect(x + (i % 7) as f32 * w, y + (i / 7) as f32 * 32., w, 32.))
+    }
+    fn arrows(r: &Rect) -> [(Rect, Hit, &'static str); 3] {
+        [(rect(r.right - 112., r.top + 8., 30., 28.), Hit::Alerts, "\u{EA8F}"), (rect(r.right - 74., r.top + 8., 30., 28.), Hit::Month(-1), "\u{E76B}"), (rect(r.right - 40., r.top + 8., 30., 28.), Hit::Month(1), "\u{E76C}")]
+    }
+    fn timers(&self, r: &Rect) -> Vec<(Rect, Hit, String)> {
+        let at = |i: usize, w| rect(r.left + 10. + i as f32 * 56., r.top + 42., w, 30.);
+        if self.left.is_some() { return vec![(at(0, 80.), Hit::StopTimer, "Stop".into())] }
+        TIMERS.iter().enumerate().map(|(i, m)| (at(i, 50.), Hit::Timer(*m), format!("{m} min"))).collect()
+    }
+    /// What a card is called in the settings, when it also fits in the bar.
+    pub fn name(&self, p: Part) -> Option<String> {
+        Some(match p { Part::Cpu => "processor", Part::Memory => "memory", Part::Disk => "disk", Part::Net => "network", Part::Weather => "weather", Part::Own(i) => &self.data.own.get(i)?.title, _ => return None }.into())
+    }
+    /// The events of the chosen day, and how many of them fit.
+    fn agenda(&self, r: &Rect) -> (Vec<&Event>, usize) {
+        let all: Vec<&Event> = self.on(self.day).collect();
+        let room = ((r.bottom - r.top - 40.) / 28.) as usize;
+        let n = if all.len() > room { room - 1 } else { all.len() };
+        (all, n)
+    }
+    /// The typed event in this row, as its place in the settings. Events from a calendar link cannot be changed here.
+    fn typed(s: &Settings, e: &Event) -> Option<usize> { s.events.iter().position(|t| t.at == e.start && t.title == e.title) }
+    fn row(r: &Rect, i: usize) -> Rect { rect(r.left + 6., r.top + 34. + i as f32 * 28., r.right - r.left - 12., 28.) }
+
+    pub fn hit(&self, s: &Settings, x: f32, y: f32) -> Hit {
+        let Some((p, r)) = self.parts(s).0.into_iter().find(|p| inside(&p.1, x, y)) else { return Hit::None };
+        match p {
+            Part::Month => {
+                if let Some(a) = Self::arrows(&r).iter().find(|a| inside(&a.0, x, y)) { return a.1 }
+                let (first, at) = self.grid(&r);
+                (0..42).find(|i| inside(&at(*i), x, y)).map_or(Hit::None, |i| Hit::Day(first + i))
+            }
+            Part::Timer => self.timers(&r).iter().find(|t| inside(&t.0, x, y)).map_or(Hit::None, |t| t.1),
+            Part::Todos => (0..s.todos.len().min(TODOS)).find(|i| inside(&Self::row(&r, *i), x, y)).map_or(Hit::None, Hit::Todo),
+            Part::Clocks => (0..s.clocks.len().min(3)).find(|i| inside(&zone_row(&r, *i), x, y)).map_or(Hit::None, Hit::Clock),
+            Part::Agenda => { let (all, n) = self.agenda(&r); (0..n).find(|i| inside(&Self::row(&r, *i), x, y)).and_then(|i| Self::typed(s, all[i])).map_or(Hit::None, Hit::Event) }
+            Part::Weather if s.city.is_empty() => Hit::None,
+            p => if self.name(p).is_some() { Hit::Keep(p) } else { Hit::None },
+        }
+    }
+    /// Notes which cards hold the things that move.
+    pub fn touch(&mut self, what: &[u32]) {
+        for w in what { let p = match *w { TIME => Part::Timer, ROW | TICK | STRIKE => Part::Todos, _ => Part::Month }; if !self.moving.contains(&p) { self.moving.push(p); } }
+    }
+    /// Draws everything, or `only` some cards over what is there.
+    pub fn draw(&self, c: &mut Canvas, s: &Settings, pal: Palette, h: f32, only: Option<&[Part]>) -> Result<()> {
+        if only.is_none() { c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal)?; }
+        let small = Font { size: 12., ..TEXT };
+        let d = &self.data;
+        for (p, r) in self.parts(s).0 {
+            let kept = self.name(p).is_some_and(|n| s.bar.contains(&n));
+            if only.is_some_and(|o| !o.contains(&p)) { continue }
+            if only.is_some() { c.clip(r, |c| c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal))?; }
+            c.fill(r, 12., WHITE, 0.055)?;
+            let w = r.right - r.left - 24.;
+            let line = |y: f32, h: f32| rect(r.left + 12., r.top + y, w, h);
+            let card = |c: &mut Canvas, title: &str, text: &str, note: &str| -> Result<()> {
+                c.text(title, line(8., 18.), small, WHITE, 0.65)?;
+                c.text(text, line(27., 28.), Font { size: 20., bold: true, ..TEXT }, WHITE, 1.)?;
+                c.text(note, line(57., 18.), small, WHITE, 0.65)
+            };
+            if kept || self.hover == Hit::Keep(p) { c.text(if kept { "\u{E840}" } else { "\u{E718}" }, rect(r.right - 30., r.top + 6., 22., 22.), icons(12.), if kept { pal.accent } else { WHITE }, if self.hover == Hit::Keep(p) { 1. } else { 0.7 })?; }
+            let bar = |c: &mut Canvas, v: (u64, u64)| { let k = v.0 as f32 / v.1.max(1) as f32; let b = line(62., 5.); c.fill(b, 2.5, WHITE, 0.15)?; c.fill(rect(b.left, b.top, w * k, 5.), 2.5, pal.accent, 1.) };
+            match p {
+                Part::Weather if s.city.is_empty() => card(c, "Weather", "\u{2014}", "Search \u{201C}weather Rome\u{201D}")?,
+                Part::Weather if d.weather.title.is_empty() => card(c, &s.city, "\u{2026}", "")?,
+                Part::Weather => card(c, &format!("{}  \u{2022}  Open-Meteo", d.weather.title), &d.weather.text, &d.weather.note)?,
+                Part::Cpu => {
+                    card(c, "Processor", &d.cpu.last().map_or("\u{2026}".into(), |v| format!("{:.0}%", v * 100.)), "")?;
+                    let step = w / POINTS as f32;
+                    for (i, v) in d.cpu.iter().enumerate() { let t = (v * 22.).max(1.5); c.fill(rect(r.left + 12. + (POINTS - d.cpu.len() + i) as f32 * step, r.bottom - 10. - t, step - 1., t), 1., pal.accent, 0.9)?; }
+                }
+                Part::Memory => { card(c, "Memory", &if d.memory.1 == 0 { "\u{2026}".into() } else { format!("{:.1} of {:.0} GB", gb(d.memory.0), gb(d.memory.1)) }, "")?; bar(c, d.memory)? }
+                Part::Disk => { card(c, "Disk C:", &if d.disk.1 == 0 { "\u{2026}".into() } else { format!("{:.0} GB free", gb(d.disk.1 - d.disk.0)) }, "")?; bar(c, d.disk)? }
+                Part::Net => card(c, "Network", &format!("\u{2193} {}", speed(d.net.0)), &format!("\u{2191} {}", speed(d.net.1)))?,
+                Part::Own(i) => { let o = &d.own[i]; card(c, &o.title, if o.text.is_empty() { "\u{2026}" } else { &o.text }, &o.note)? }
+                Part::Timer => {
+                    c.text(&self.left.map_or("Timer".into(), |l| format!("Timer  \u{2022}  {}", clock(l))), line(8., 22.), if self.left.is_some() { Font { bold: true, ..TEXT } } else { small }, WHITE, if self.left.is_some() { 1. } else { 0.65 })?;
+                    for (b, _, _) in self.timers(&r) { c.fill(b, 8., WHITE, 0.09)?; }
+                    c.glow(TIME, self.timers(&r).iter().find(|t| t.1 == self.hover).map(|t| t.0), 8., pal.accent, 0.35)?;
+                    for (b, _, t) in self.timers(&r) { c.text(&t, b, Font { centre: true, ..small }, WHITE, 1.)?; }
+                }
+                Part::Clocks => for (i, z) in s.clocks.iter().take(3).enumerate() {
+                    let b = zone_row(&r, i);
+                    if self.hover == Hit::Clock(i) { c.fill(b, 8., WHITE, 0.1)?; }
+                    c.text(&city(z), rect(b.left + 6., b.top, 100., 24.), small, WHITE, 0.8)?;
+                    if let Some((h, m, day)) = calendar::time_in(z) { c.text(&format!("{h:02}:{m:02}{}", match day { 0 => "", d if d > 0 => " +1", _ => " \u{2212}1" }), rect(b.right - 66., b.top, 64., 24.), Font { bold: true, ..TEXT }, WHITE, 1.)?; }
+                },
+                Part::Todos => {
+                    c.text("To-dos", line(8., 20.), Font { bold: true, ..TEXT }, WHITE, 1.)?;
+                    if s.todos.is_empty() { c.text("Search \u{201C}todo buy milk\u{201D} to add one", line(36., 24.), small, WHITE, 0.65)?; }
+                    let more = s.todos.len().saturating_sub(TODOS);
+                    let hint = if more > 0 { format!("{more} more") } else if matches!(self.hover, Hit::Todo(_)) { "Right-click removes".into() } else { String::new() };
+                    c.text(&hint, rect(r.right - 132., r.top + 8., 124., 20.), small, WHITE, 0.6)?;
+                    c.glow(ROW, match self.hover { Hit::Todo(i) if i < s.todos.len() => Some(Self::row(&r, i)), _ => None }, 8., WHITE, 0.08)?;
+                    for (i, (t, done)) in s.todos.iter().take(TODOS).enumerate() {
+                        let b = Self::row(&r, i);
+                        // The tick springs in, then a line runs through the words.
+                        let k = c.motion.to(TICK, t.as_ptr() as isize, *done as u8 as f32, if *done { POP } else { TOUCH });
+                        let mid = (b.left + 16., b.top + 14.);
+                        c.fill(rect(b.left + 8., b.top + 6., 16., 16.), 5., WHITE, 0.16)?;
+                        if k > 0.02 { c.moved(k, mid, (0., 0.), 1., |c| { c.fill(rect(b.left + 8., b.top + 6., 16., 16.), 5., pal.accent, 1.)?; c.text("\u{E73E}", rect(b.left + 8., b.top + 6., 16., 16.), icons(10.), pal.back, 1.) })?; }
+                        let line = c.motion.to(STRIKE, t.as_ptr() as isize, *done as u8 as f32, FOLD);
+                        c.text(t, rect(b.left + 34., b.top, b.right - b.left - 40., 28.), TEXT, WHITE, 1. - 0.55 * line)?;
+                        if line > 0.01 { let w = c.width(t, TEXT).min(b.right - b.left - 40.); c.fill(rect(b.left + 34., b.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
+                    }
+                }
+                Part::Month => {
+                    let (y, m, _) = civil(self.day);
+                    c.text(&format!("{} {y}", MONTHS[m as usize - 1]), line(8., 28.), Font { size: 15., bold: true, ..TEXT }, WHITE, 1.)?;
+                    c.glow(ARROW, Self::arrows(&r).iter().find(|a| a.1 == self.hover).map(|a| a.0), 8., WHITE, 0.12)?;
+                    for (b, _, g) in Self::arrows(&r) { c.text(g, b, icons(13.), WHITE, 0.9)?; }
+                    let (first, at) = self.grid(&r);
+                    for (i, n) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() { let b = at(i as i64); c.text(n, rect(b.left, b.top - 24., b.right - b.left, 22.), Font { centre: true, ..small }, WHITE, 0.5)?; }
+                    let today = calendar::now().div_euclid(DAY);
+                    // A new month slides in from the side it lies on, and the ring glides to the chosen day.
+                    let month = (y * 12 + m) as f32;
+                    let slide = (month - c.motion.to(PAGE, 0, month, FOLD)).clamp(-1., 1.);
+                    let shown = (self.day - first, today - first);
+                    let round = |i: i64| { let b = at(i); rect((b.left + b.right) / 2. - 14., b.top + 2., 28., 28.) };
+                    c.glow(CHOSEN, (shown.0 != shown.1).then(|| round(shown.0)), 14., pal.accent, 0.30)?;
+                    c.glow(DAYS_HOVER, match self.hover { Hit::Day(d) if d != self.day && d != today => Some(round(d - first)), _ => None }, 14., WHITE, 0.10)?;
+                    c.clip(r, |c| c.moved(1., (0., 0.), (slide * 26., 0.), 1. - slide.abs() * 0.8, |c| { for i in 0..42 {
+                        let (day, b) = (first + i, at(i));
+                        let (_, dm, dd) = civil(day);
+                        let k = rect((b.left + b.right) / 2. - 14., b.top + 2., 28., 28.);
+                        if day == today { c.fill(k, 14., pal.accent, 0.9)?; }
+                        c.text(&dd.to_string(), k, Font { centre: true, bold: day == today, ..TEXT }, if day == today { pal.back } else { WHITE }, if dm == m { 1. } else { 0.35 })?;
+                        if day != today && self.on(day).next().is_some() { c.fill(rect((b.left + b.right) / 2. - 2., b.bottom - 6., 4., 4.), 2., pal.accent, 1.)?; }
+                    } Ok::<(), Error>(()) }))?;
+                }
+                Part::Agenda => {
+                    let (_, m, day) = civil(self.day);
+                    c.text(&format!("{}, {day} {}", DAYS[weekday(self.day) as usize], MONTHS[m as usize - 1]), line(8., 20.), Font { bold: true, ..TEXT }, WHITE, 1.)?;
+                    let (all, n) = self.agenda(&r);
+                    if matches!(self.hover, Hit::Event(_)) { c.text("Right-click removes", rect(r.right - 118., r.top + 8., 112., 20.), small, WHITE, 0.6)?; }
+                    for (i, e) in all.iter().take(n).enumerate() {
+                        let b = Self::row(&r, i);
+                        if Self::typed(s, e).is_some_and(|t| self.hover == Hit::Event(t)) { c.fill(b, 8., WHITE, 0.08)?; }
+                        c.fill(rect(b.left + 6., b.top + 6., 3., 16.), 1.5, pal.accent, 1.)?;
+                        c.text(&if e.all_day { "All day".into() } else if e.start < self.day * DAY { "\u{2026}".into() } else { hour(e.start) }, rect(b.left + 16., b.top, 48., 28.), small, WHITE, 0.7)?;
+                        c.text(&e.title, rect(b.left + 66., b.top, b.right - b.left - 70., 28.), TEXT, WHITE, 1.)?;
+                    }
+                    if all.len() > n { c.text(&format!("{} more", all.len() - n), Self::row(&r, n), small, WHITE, 0.6)?; }
+                    let empty = if !d.calendar_note.is_empty() { &d.calendar_note } else if s.calendars.is_empty() { "Search \u{201C}Gym Fri 7am\u{201D}, or paste a calendar link" } else { "Nothing planned" };
+                    if all.is_empty() { c.text(empty, line(36., 24.), small, WHITE, 0.65)?; }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn on(&self, day: i64) -> impl Iterator<Item = &Event> { self.data.events.iter().filter(move |e| e.start < (day + 1) * DAY && e.start + (e.end - e.start).max(1) > day * DAY) }
+}
+fn zone_row(r: &Rect, i: usize) -> Rect { rect(r.left + 6., r.top + 6. + i as f32 * 24., r.right - r.left - 12., 24.) }
+pub fn city(zone: &str) -> String { zone.rsplit('/').next().unwrap_or(zone).replace('_', " ") }
+fn icons(size: f32) -> Font { Font { size, icons: true, centre: true, bold: false } }
+fn gb(n: u64) -> f64 { n as f64 / (1u64 << 30) as f64 }
+fn speed(n: u64) -> String { let k = n as f64 / 1000.; if k >= 1000. { format!("{:.1} MB/s", k / 1000.) } else { format!("{k:.0} KB/s") } }
+pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn own_widget() {
+        let v = JsonValue::Parse(h!(r#"{"n": 12.345, "items": [{"name": "a"}, {"name": "b"}], "ok": true}"#)).unwrap();
+        assert_eq!(fill("{n} of {items.1.name} {ok} {nope.x} {", &v), "12.35 of b true ? {");
+        let o = own("file", r#"{"url": "https://a", "show": "{n}", "every": 0}"#).unwrap();
+        assert_eq!((o.title.as_str(), o.every), ("file", MINUTE)); // never asks a website more than once a minute
+        assert_eq!(own("f", r#"{"file": "x", "show": "{n}"}"#).unwrap().every, Duration::from_secs(2)); // zero would ask again without a pause
+        assert!(own("x", "{oops").is_none());
+        assert!(get("http://example.com").is_err());
+    }
+    /// Asks the real service, so it only runs when wanted: cargo test -- --ignored
+    #[test] #[ignore] fn weather_answers() { let c = weather("Rome").unwrap(); assert!(c.text.contains('\u{B0}'), "{c:?}"); assert!(get("https://expired.badssl.com/").is_err()); }
+    #[test] fn months_and_hits() {
+        let mut b = Board::new(HWND::default());
+        b.day = days(2026, 1, 31);
+        b.month(1);
+        assert_eq!(civil(b.day), (2026, 2, 28));
+        b.month(-14);
+        assert_eq!(civil(b.day), (2024, 12, 28));
+        let s = Settings { todos: vec![("a".into(), false)], ..Default::default() };
+        let (parts, _) = b.parts(&s);
+        let r = parts.iter().find(|p| p.0 == Part::Month).unwrap().1;
+        let (first, at) = b.grid(&r);
+        assert_eq!((weekday(first), civil(first)), (0, (2024, 11, 25)));
+        assert_eq!(b.hit(&s, at(8).left + 5., at(8).top + 5.), Hit::Day(first + 8));
+        let t = parts.iter().find(|p| p.0 == Part::Todos).unwrap().1;
+        assert_eq!((b.hit(&s, t.left + 20., t.top + 40.), b.hit(&s, t.left + 20., t.top + 70.)), (Hit::Todo(0), Hit::None));
+    }
+}

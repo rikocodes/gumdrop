@@ -1,0 +1,424 @@
+//! The search box: apps, files, settings, sums and timers. Before you type it is the start panel: pinned apps, every app, and turning the PC off.
+use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::Pin};
+use std::{collections::HashMap, sync::{mpsc::*, Arc, Mutex}, time::Duration};
+use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspendState, Shutdown::LockWorkStation, Variant::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
+
+pub const WIDTH: f32 = 600.;
+const INPUT: f32 = 52.;
+const ROW: f32 = 44.;
+const ROWS: usize = 7;
+const FILES: usize = 4;
+const ACROSS: usize = 6; // pinned apps in a line
+const CELL: (f32, f32) = (96., 86.);
+const FOOT: f32 = 52.;
+const WHITE: [f32; 3] = [1.; 3];
+// Names for the things that move.
+const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u32 = 6; const LABEL: u32 = 7;
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Action {
+    Open(String), Copy(String), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
+    Todo(String), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power),
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Power { Lock, Sleep, Restart, Off }
+#[derive(Clone, Debug)]
+pub struct Found { pub title: String, pub note: String, pub action: Action, icon: Picture }
+#[derive(Clone, PartialEq, Debug)]
+enum Picture { App(String), Glyph(&'static str) }
+
+type Apps = Arc<Mutex<Vec<(String, String)>>>; // name, id
+type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
+
+pub struct Search {
+    pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
+    apps: Apps, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
+    top: usize, pub clips: Vec<(String, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub sure: bool, // sure: the next press really restarts or turns off
+}
+
+impl Search {
+    /// `msg` is posted to `hub` when apps, files or icons are ready.
+    pub fn new(window: HWND, hub: HWND, msg: u32) -> Self {
+        let (ask_files, rx) = channel();
+        let files: Files = Default::default();
+        let (out, to) = (files.clone(), hub.0 as usize);
+        std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], sure: false };
+        s.load_apps();
+        s
+    }
+    /// Runs in the background each time the box opens, so new apps appear without a restart.
+    fn load_apps(&self) {
+        let (out, to, msg) = (self.apps.clone(), self.hub.0 as usize, self.msg);
+        std::thread::spawn(move || {
+            unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+            if let Ok(a) = installed() { *out.lock().unwrap() = a; unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); } }
+        });
+    }
+    pub fn open(&mut self) { self.query.clear(); self.at = 0; self.update(); self.load_apps(); }
+    pub fn close(&mut self) { self.found.clear(); self.icons.clear(); self.clips.clear(); self.zones.clear(); }
+    fn home(&self) -> bool { self.query.trim().is_empty() }
+    fn lines(&self) -> f32 { self.pins.len().div_ceil(ACROSS) as f32 }
+    pub fn height(&self) -> f32 {
+        if self.home() { return INPUT + self.lines() * CELL.1 + FOOT }
+        INPUT + if self.found.is_empty() { 0. } else { self.found.len().min(ROWS) as f32 * ROW + 8. }
+    }
+    /// Where item `i` of the start panel is: pinned apps, then All apps, then the four buttons.
+    fn seat(&self, i: usize) -> Rect {
+        let y = INPUT + self.lines() * CELL.1 + 8.;
+        match i.checked_sub(self.pins.len()) {
+            None => rect(12. + (i % ACROSS) as f32 * CELL.0, INPUT + (i / ACROSS) as f32 * CELL.1, CELL.0, CELL.1),
+            Some(0) => rect(12., y, 104., 36.),
+            Some(n) => rect(WIDTH - 12. - (5 - n) as f32 * 40. + 4., y, 36., 36.),
+        }
+    }
+    pub fn row(&self, x: f32, y: f32) -> Option<usize> {
+        if self.home() { return (0..self.found.len()).find(|i| inside(&self.seat(*i), x, y)) }
+        let n = ((y - INPUT) / ROW).floor();
+        (n >= 0. && (n as usize) < self.found.len().min(ROWS)).then_some(n as usize + self.top)
+    }
+    pub fn step(&mut self, across: isize, down: isize) {
+        self.sure = false;
+        let (n, pins) = (self.found.len(), self.pins.len());
+        if n == 0 { return }
+        if !self.home() { self.at = (self.at as isize + down).rem_euclid(n as isize) as usize; return self.follow() }
+        self.at = if self.at >= n { 0 } else if down > 0 && self.at < pins { (self.at + ACROSS).min(pins) } else if down < 0 && self.at >= pins { pins.saturating_sub(1) } else if down < 0 { self.at.checked_sub(ACROSS).unwrap_or(self.at) } else { self.at.saturating_add_signed(across).min(n - 1) };
+    }
+    /// Scrolls so the chosen row is visible.
+    fn follow(&mut self) { self.top = self.top.clamp((self.at + 1).saturating_sub(ROWS), self.at); }
+    /// Only for a long list, such as copied text.
+    pub fn wheel(&mut self, by: isize) { if self.found.len() > ROWS { self.at = self.at.saturating_add_signed(by).min(self.found.len() - 1); self.follow(); } }
+    pub fn ask(&mut self, q: &str) { self.query = q.into(); self.at = 0; self.update(); }
+
+    pub fn typed(&mut self, c: u16) {
+        type_in(&mut self.query, c);
+        self.sure = false;
+        self.at = 0;
+        if self.query.trim().chars().count() >= 2 { let _ = self.ask_files.send(self.query.trim().to_lowercase()); }
+        self.update();
+    }
+    /// Rebuilds the list from what is known now. Files join it when the Windows index answers.
+    pub fn update(&mut self) {
+        let q = self.query.trim().to_lowercase();
+        let keep = self.found.get(self.at).filter(|_| self.at > 0).map(|f| f.action.clone());
+        let before = self.found.len();
+        self.found.clear();
+        self.top = 0;
+        if q.is_empty() {
+            let one = |title: &str, action, g| Found { title: title.into(), note: String::new(), action, icon: Picture::Glyph(g) };
+            self.found.extend(self.pins.iter().map(|p| Found { title: p.name.clone(), note: String::new(), action: Action::Launch(p.app.clone()), icon: Picture::App(format!("*{}", p.app)) }));
+            self.found.extend([one("All apps", Action::Type("apps "), "\u{E71D}"), one("Lock", Action::Power(Power::Lock), "\u{E72E}"), one("Sleep", Action::Power(Power::Sleep), "\u{E708}"),
+                one("Restart", Action::Power(Power::Restart), "\u{E72C}"), one("Shut down", Action::Power(Power::Off), "\u{E7E8}")]);
+            // Nothing is chosen at first, so Enter in an empty box does nothing.
+            if before != self.found.len() { self.at = self.found.len(); }
+            return
+        }
+        if self.command() { self.at = keep.and_then(|k| self.found.iter().position(|f| f.action == k)).unwrap_or(0); self.follow(); return }
+        let glyph = |title: String, note: &str, action, g| Found { title, note: note.into(), action, icon: Picture::Glyph(g) };
+        let sum = ask::sum(&q);
+        let plain = sum.is_none() && ask::timer(&q).is_none(); // sums and timers are not file names
+        if let Some(a) = sum { self.found.push(glyph(a.clone(), "Enter copies the answer", Action::Copy(a), "\u{E8EF}")); }
+        if let Some(d) = ask::timer(&q) { self.found.push(if q.starts_with("focus") { glyph(format!("Focus for {}", clock(d)), "Messages wait until it is over", Action::Focus(d), "\u{E708}") } else { glyph(format!("Start a timer for {}", clock(d)), "Shows in the pill", Action::Timer(d), "\u{E916}") }); }
+        if q == "stop timer" || q == "timer stop" || q == "cancel timer" { self.found.push(glyph("Stop the timer".into(), "", Action::StopTimer, "\u{E71A}")); }
+
+        let files = self.files.lock().unwrap();
+        // While a new answer is on its way, keep showing the old files that still match.
+        let files: Vec<_> = files.1.iter().filter(|p| plain && (files.0 == q || name(p).to_lowercase().contains(&q))).take(FILES).cloned().collect();
+        let mut hits: Vec<(u32, Found)> = self.apps.lock().unwrap().iter()
+            .filter_map(|(n, id)| Some((rank(n, &q)?, Found { title: n.clone(), note: "App  \u{2022}  Ctrl+P pins it to the bar".into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }))).collect();
+        hits.extend(SETTINGS.iter().filter_map(|(n, extra, uri)| {
+            let r = rank(n, &q).or_else(|| (q.len() >= 3).then(|| rank(extra, &q)).flatten().map(|r| r + 2))?;
+            Some((r * 2 + 1, glyph(n.to_string(), "Settings", Action::Open(format!("ms-settings:{uri}")), "\u{E713}")))
+        }));
+        hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(format!("Open {n}"), "Workspace", Action::OpenSpace(n.clone()), "\u{E737}")))));
+        hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
+        // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.
+        let event = ask::event(self.query.trim(), calendar::now()).map(|(t, at, all_day)| (all_day, glyph(format!("Add {t}"), &ask::when(at, all_day), Action::Event(t, at, all_day), "\u{E787}")));
+        if let Some((all_day, e)) = event { if all_day { hits.push((9, e)); hits.truncate(ROWS); } else { self.found.push(e); } }
+        let room = (ROWS - 1).saturating_sub(self.found.len());
+        self.found.extend(hits.into_iter().map(|h| h.1).take(room - files.len().min(room)));
+        self.found.extend(files.into_iter().map(|p| Found { title: name(&p).into(), note: p.rsplit_once('\\').map_or("", |x| x.0).into(), icon: Picture::App(format!("|{p}")), action: Action::Open(p) }).take(room));
+        self.found.truncate(ROWS - 1);
+        let typed = self.query.trim();
+        self.found.push(glyph(format!("Search the web for \u{201C}{typed}\u{201D}"), "Google, in your browser", Action::Open(web(typed)), "\u{E774}"));
+        self.at = keep.and_then(|k| self.found.iter().position(|f| f.action == k)).unwrap_or(0);
+    }
+
+    /// Requests that start with a word of their own. True when this is one, so nothing else is searched.
+    fn command(&mut self) -> bool {
+        let q = self.query.trim().to_string();
+        let row = |title: String, note: &str, action, g| Found { title, note: note.into(), action, icon: Picture::Glyph(g) };
+        let mut v = vec![];
+        if q == "?" || q.eq_ignore_ascii_case("help") {
+            v = HELP.iter().map(|(t, n, a, g)| row(t.to_string(), n, Action::Type(a), g)).collect();
+        } else if let Some(f) = after(&q, "clip").or(after(&q, "clipboard")) {
+            let f = f.to_lowercase();
+            v.extend(self.clips.iter().filter(|c| c.0.to_lowercase().contains(&f)).map(|(t, pin)| row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { "Pinned" } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" })));
+            if v.is_empty() { v.push(row(if f.is_empty() { "Nothing copied yet" } else { "No copied text matches" }.into(), "Enter copies, Ctrl+P pins", Action::Nothing, "\u{E8C8}")); }
+        } else if let Some(t) = after(&q, "todo").filter(|t| !t.is_empty()) {
+            v.push(row(format!("Add to-do: {t}"), "Shows on the board", Action::Todo(t.into()), "\u{E73A}"));
+        } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
+            if c.eq_ignore_ascii_case("off") { v.push(row("Turn the weather off".into(), "", Action::Weather(String::new()), "\u{E753}")); }
+            else { v.push(row(format!("Show the weather for {c}"), "Sends the city to Open-Meteo.com", Action::Weather(c.into()), "\u{E753}")); }
+        } else if let Some(l) = after(&q, "calendar").filter(|t| !t.is_empty()) {
+            if l.eq_ignore_ascii_case("off") { v.push(row("Remove all calendars".into(), "", Action::Calendar(String::new()), "\u{E787}")); }
+            else if l.starts_with("https://") || l.starts_with("webcal://") || l.to_lowercase().ends_with(".ics") { v.push(row("Add this calendar".into(), l, Action::Calendar(l.into()), "\u{E787}")); }
+            else { v.push(row("Paste a calendar link".into(), "It starts with https://. The path of an .ics file works too", Action::Nothing, "\u{E787}")); }
+        } else if let Some(c) = after(&q, "clock").filter(|t| !t.is_empty()) {
+            if self.zones.is_empty() { self.zones = calendar::zones(); }
+            let c = c.to_lowercase();
+            let mut z: Vec<_> = self.zones.iter().filter_map(|z| Some((rank(&board::city(z), &c)?, z))).collect();
+            z.sort();
+            v.extend(z.iter().take(ROWS).map(|(_, z)| row(format!("Add a clock for {}", board::city(z)), z, Action::Clock(z.to_string()), "\u{E917}")));
+            if v.is_empty() { v.push(row("No place by that name".into(), "Try the biggest city nearby", Action::Nothing, "\u{E917}")); }
+        } else if let Some(f) = after(&q, "apps") {
+            let f = f.to_lowercase();
+            let mut a: Vec<_> = self.apps.lock().unwrap().iter().filter(|a| f.is_empty() || rank(&a.0, &f).is_some()).cloned().collect();
+            a.sort_by_key(|a| (rank(&a.0, &f).filter(|_| !f.is_empty()), a.0.to_lowercase()));
+            v.extend(a.into_iter().map(|(n, id)| Found { title: n, note: "Ctrl+P pins it to the bar".into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }));
+        } else if let Some(f) = after(&q, "bar").filter(|f| board::BRIEF.iter().any(|b| b.0.starts_with(&f.to_lowercase()))) {
+            v.extend(board::BRIEF.iter().filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+        } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
+            let old = self.spaces.iter().any(|s| s.eq_ignore_ascii_case(n));
+            v.push(row(format!("{} workspace {n}", if old { "Replace" } else { "Save" }), "Remembers which windows are open, and where", Action::SaveSpace(n.into()), "\u{E74E}"));
+        } else if let Some(n) = after(&q, "delete workspace") {
+            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(format!("Delete workspace {s}"), "Windows stay open", Action::DeleteSpace(s.clone()), "\u{E74D}")));
+        } else if let Some(n) = after(&q, "workspace").or(after(&q, "workspaces")) {
+            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(format!("Open {s}"), "Workspace", Action::OpenSpace(s.clone()), "\u{E737}")));
+            if v.is_empty() { v.push(row("Save the open windows".into(), "Type a name after \u{201C}save workspace\u{201D}", Action::Type("save workspace "), "\u{E74E}")); }
+        }
+        self.found = v;
+        !self.found.is_empty()
+    }
+
+    pub fn draw(&self, c: &mut Canvas, pal: Palette, h: f32) -> Result<()> {
+        c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal)?;
+        c.text("\u{E721}", rect(16., 0., 24., INPUT), icons(16.), pal.accent, 1.)?;
+        let big = Font { size: 16., ..TEXT };
+        let hint = self.query.is_empty();
+        c.text(if hint { "Search apps, files and the web, or type ? for more" } else { &self.query }, rect(50., 0., WIDTH - 70., INPUT), big, WHITE, if hint { 0.5 } else { 1. })?;
+        let x = if hint { 50. } else { 51. + c.width(&self.query, big) };
+        let x = c.motion.to(CARET, 0, x, (0.09, 0.));
+        if x < WIDTH - 20. { c.fill(rect(x - 1., 16., 1.5, 20.), 0.5, pal.accent, 1.)?; }
+        c.clip(rect(0., 0., WIDTH, h - 4.), |c| if self.home() { self.start(c, pal) } else { self.rows(c, pal) })
+    }
+    fn start(&self, c: &mut Canvas, pal: Palette) -> Result<()> {
+        c.glow(CHOSEN, (self.at < self.found.len()).then(|| self.seat(self.at)), 14., pal.accent, 0.18)?;
+        let small = Font { size: 12., ..TEXT };
+        for (i, f) in self.found.iter().enumerate() {
+            let (r, on) = (self.seat(i), i == self.at);
+            let mid = ((r.left + r.right) / 2., (r.top + r.bottom) / 2.);
+            let up = c.motion.to(RISE, i as isize, on as u8 as f32, GLIDE);
+            match &f.icon {
+                Picture::App(a) => {
+                    if let Some(Some(b)) = self.icons.get(a) { c.moved(1. + 0.08 * up, (mid.0, r.top + 30.), (0., -1.5 * up), 1., |c| c.picture(b, rect(mid.0 - 16., r.top + 14., 32., 32.), 0., 1.))?; }
+                    else if self.icons.contains_key(a) { c.text("\u{E737}", rect(mid.0 - 16., r.top + 14., 32., 32.), icons(24.), WHITE, 0.7)?; }
+                    c.text(&f.title, rect(r.left + 6., r.top + 54., CELL.0 - 12., 20.), Font { centre: true, ..small }, WHITE, 0.85)?;
+                }
+                Picture::Glyph(g) if f.title == "All apps" => { c.text(g, rect(r.left + 10., r.top, 20., 36.), icons(14.), pal.accent, 1.)?; c.text(&f.title, rect(r.left + 38., r.top, 62., 36.), TEXT, WHITE, 0.9)?; }
+                Picture::Glyph(g) => c.moved(1. + 0.1 * up, mid, (0., 0.), 1., |c| c.text(g, r, icons(15.), WHITE, 0.75 + 0.25 * up))?,
+            }
+        }
+        // The buttons have no words of their own, so the chosen one is named beside them.
+        let named = self.found.get(self.at).filter(|f| matches!(f.action, Action::Power(_)));
+        let shown = c.motion.to(LABEL, 0, named.is_some() as u8 as f32, TOUCH);
+        if let Some(f) = named {
+            let t = if self.sure { format!("Press again to {}", f.title.to_lowercase()) } else { f.title.clone() };
+            let (w, x) = (c.width(&t, small), self.seat(self.pins.len() + 1));
+            c.text(&t, rect(x.left - w - 12. + 4. * (1. - shown), x.top, w + 4., 36.), small, if self.sure { [1., 0.62, 0.2] } else { WHITE }, 0.8 * shown)?;
+        }
+        Ok(())
+    }
+    fn rows(&self, c: &mut Canvas, pal: Palette) -> Result<()> {
+        c.glow(CHOSEN, (!self.found.is_empty()).then(|| rect(8., INPUT + self.at.saturating_sub(self.top) as f32 * ROW, WIDTH - 16., ROW)), 14., pal.accent, 0.18)?;
+        for (i, f) in self.found.iter().enumerate().skip(self.top).take(ROWS) {
+            let y = INPUT + (i - self.top) as f32 * ROW;
+            let r = rect(20., y + 10., 24., 24.);
+            let on = c.motion.to(NUDGE, (i - self.top) as isize, (i == self.at) as u8 as f32, TOUCH);
+            match &f.icon {
+                Picture::App(a) => if let Some(Some(b)) = self.icons.get(a) { c.picture(b, r, 0., 1.)? },
+                Picture::Glyph(g) => c.text(g, r, icons(18.), pal.accent, 1.)?,
+            }
+            let w = c.width(&f.title, TEXT).min(WIDTH * 0.55);
+            c.text(&f.title, rect(56., y, w + 4., ROW), TEXT, WHITE, 1.)?;
+            c.text(&f.note, rect(56. + w + 14., y, WIDTH - w - 118., ROW), Font { size: 12., ..TEXT }, WHITE, if f.note.starts_with("Ctrl") { 0.55 * on } else { 0.55 })?; // the same tip on every line would be noise
+            if on > 0.01 { c.text("\u{E751}", rect(WIDTH - 42. - 4. * (1. - on), y, 24., ROW), icons(12.), WHITE, 0.6 * on)?; }
+        }
+        Ok(())
+    }
+    /// Loads one missing icon, so typing never waits for a slow one. True when there was one to load.
+    pub fn load_icon(&mut self, c: &Canvas, scale: f32) -> bool {
+        let Some(a) = self.found.iter().skip(self.top).take(if self.home() { 60 } else { ROWS }).find_map(|f| match &f.icon { Picture::App(a) if !self.icons.contains_key(a) => Some(a.clone()), _ => None }) else { return false };
+        // A star marks the bigger icon of the start panel.
+        let b = shell::icon(a.trim_start_matches('*'), (if a.starts_with('*') { 32. } else { 24. } * scale) as i32).and_then(|i: Image| c.bitmap(&i).ok());
+        self.icons.insert(a, b);
+        true
+    }
+}
+/// What follows a command word, or None when `q` is not that command.
+fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
+    let (a, b) = q.split_at_checked(word.len())?;
+    (a.eq_ignore_ascii_case(word) && (b.is_empty() || b.starts_with(' '))).then(|| b.trim())
+}
+const HELP: &[(&str, &str, &str, &str)] = &[
+    ("apps", "Every app on this PC, by name", "apps ", "\u{E71D}"),
+    ("clip", "Text you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
+    ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
+    ("todo buy milk", "Adds a to-do to the board", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
+];
+/// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.
+fn web(q: &str) -> String { format!("https://www.google.com/search?q={}", q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()) }
+fn icons(size: f32) -> Font { Font { size, icons: true, centre: true, bold: false } }
+fn name(p: &str) -> &str { p.rsplit('\\').next().unwrap_or(p) }
+pub fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+/// One key press in a line of text.
+pub fn type_in(t: &mut String, c: u16) {
+    match c {
+        8 => { t.pop(); }
+        127 => { let s = t.trim_end(); let n = s.rfind(' ').map_or(0, |i| i + 1); t.truncate(n); } // Ctrl+Backspace
+        22 => t.push_str(&clip::paste().unwrap_or_default().chars().filter(|c| !c.is_control()).take(1000).collect::<String>()), // Ctrl+V
+        // shortcut: characters outside the basic plane (emoji) are ignored, join surrogate pairs if anyone searches with them.
+        _ => if let Some(c) = char::from_u32(c as u32).filter(|c| !c.is_control()) { t.push(c) },
+    }
+}
+/// Lower is better: whole name, start of the name, start of a word, anywhere. `q` is lower case.
+pub fn rank(name: &str, q: &str) -> Option<u32> {
+    let n = name.to_lowercase();
+    if n == q { return Some(0) }
+    if n.starts_with(q) { return Some(1) }
+    let words: Vec<&str> = n.split(|c: char| !c.is_alphanumeric()).collect();
+    if q.split_whitespace().all(|p| words.iter().any(|w| w.starts_with(p))) { return Some(2) }
+    (q.chars().count() >= 2 && n.contains(q)).then_some(3)
+}
+
+pub fn run(a: &Action) {
+    unsafe {
+        match a {
+            Action::Open(p) => { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_str()), None, None, SW_SHOWNORMAL); }
+            Action::Copy(t) => clip::copy(t),
+            Action::Power(Power::Lock) => { let _ = LockWorkStation(); }
+            Action::Power(Power::Sleep) => { std::thread::spawn(|| SetSuspendState(false, false, false)); } // returns when the PC wakes up
+            // Windows' own command. It asks programs with unsaved work first.
+            Action::Power(p) => { ShellExecuteW(None, None, w!("shutdown.exe"), if *p == Power::Off { w!("/s /t 0") } else { w!("/r /t 0") }, None, SW_HIDE); }
+            _ => {} // the bar itself does the rest
+        }
+    }
+}
+/// Everything in the Start menu's app list.
+fn installed() -> Result<Vec<(String, String)>> {
+    unsafe {
+        let folder: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
+        let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
+        let mut v = vec![];
+        loop {
+            let mut one = [None];
+            if all.Next(&mut one, None).is_err() { break }
+            let Some(i) = one[0].take() else { break };
+            let get = |k| i.GetDisplayName(k).map(|p| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s });
+            if let (Ok(n), Ok(id)) = (get(SIGDN_NORMALDISPLAY), get(SIGDN_PARENTRELATIVEPARSING)) { v.push((n, id)); }
+        }
+        Ok(v)
+    }
+}
+
+/// Asks the Windows Search index. It runs on its own thread and always answers the newest question.
+fn find_files(rx: Receiver<String>, out: &Files, hub: HWND, msg: u32) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+    let mut db: Option<IDispatch> = None;
+    while let Ok(mut q) = rx.recv() {
+        while let Ok(newer) = rx.try_recv() { q = newer; }
+        let r = (|| {
+            if db.is_none() { db = Some(connect()?); }
+            query(db.as_ref().unwrap(), &q)
+        })();
+        // The index service can restart. Connect again next time.
+        if r.is_err() { db = None; }
+        *out.lock().unwrap() = (q, r.unwrap_or_default());
+        unsafe { let _ = PostMessageW(Some(hub), msg, WPARAM(0), LPARAM(0)); }
+    }
+}
+fn connect() -> Result<IDispatch> {
+    unsafe {
+        let d: IDispatch = CoCreateInstance(&CLSIDFromProgID(w!("ADODB.Connection"))?, None, CLSCTX_INPROC_SERVER)?;
+        call(&d, w!("Open"), DISPATCH_METHOD, &["Provider=Search.CollatorDSO;Extended Properties='Application=Windows';".into()])?;
+        Ok(d)
+    }
+}
+fn query(db: &IDispatch, q: &str) -> Result<Vec<String>> {
+    // Only letters and digits reach the query, so what is typed can never change its meaning.
+    let words: Vec<String> = q.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| format!("\"{w}*\"")).collect();
+    if words.is_empty() { return Ok(vec![]) }
+    let sql = format!("SELECT TOP 100 System.ItemUrl FROM SYSTEMINDEX WHERE SCOPE='file:' AND CONTAINS(System.FileName,'{}') ORDER BY System.DateModified DESC", words.join(" AND "));
+    let rows = object(call(db, w!("Execute"), DISPATCH_METHOD, &[sql.as_str().into()])?)?;
+    let mut v = vec![];
+    while !bool::try_from(&call(&rows, w!("EOF"), DISPATCH_PROPERTYGET, &[])?)? {
+        let fields = object(call(&rows, w!("Fields"), DISPATCH_PROPERTYGET, &[])?)?;
+        let field = object(call(&fields, w!("Item"), DISPATCH_PROPERTYGET, &[0i32.into()])?)?;
+        // The address, because the display path is translated ("C:\Utilisateurs") and cannot be opened.
+        let url = BSTR::try_from(&call(&field, w!("Value"), DISPATCH_PROPERTYGET, &[])?)?.to_string();
+        if let Some(p) = url.strip_prefix("file:").map(|p| p.replace('/', "\\")).filter(|p| wanted(p)) { v.push(p); }
+        call(&rows, w!("MoveNext"), DISPATCH_METHOD, &[])?;
+    }
+    // Newest first already; a better match on the name comes before a newer file.
+    v.sort_by_key(|p| rank(name(p), q).unwrap_or(4));
+    v.truncate(FILES);
+    Ok(v)
+}
+/// Leaves out what programs write for themselves: hidden folders, caches and build output.
+fn wanted(p: &str) -> bool {
+    !p.split('\\').any(|f| f.starts_with(['.', '$']) || ["appdata", "node_modules", "__pycache__", "target", "obj", "library", "intermediate", "programdata", "windows"].contains(&f.to_lowercase().as_str()))
+}
+fn object(v: VARIANT) -> Result<IDispatch> { IDispatch::try_from(&v) }
+fn call(d: &IDispatch, name: PCWSTR, kind: DISPATCH_FLAGS, args: &[VARIANT]) -> Result<VARIANT> {
+    unsafe {
+        let mut id = 0;
+        d.GetIDsOfNames(&GUID::zeroed(), &name, 1, 0, &mut id)?;
+        let mut args = args.to_vec();
+        let p = DISPPARAMS { rgvarg: args.as_mut_ptr(), cArgs: args.len() as u32, ..Default::default() };
+        let mut out = VARIANT::default();
+        d.Invoke(id, &GUID::zeroed(), 0, kind, &p, Some(&mut out), None, None)?;
+        Ok(out)
+    }
+}
+
+/// Name, other words people try, and the page in Windows Settings.
+const SETTINGS: &[(&str, &str, &str)] = &[
+    ("Display", "screen resolution brightness scale monitor", "display"), ("Night light", "blue light", "nightlight"), ("Sound", "volume audio speaker microphone", "sound"),
+    ("Volume mixer", "app sound", "apps-volume"), ("Notifications", "alerts focus do not disturb", "notifications"), ("Power and battery", "sleep energy", "powersleep"),
+    ("Storage", "disk space drive", "storagesense"), ("Multitasking", "snap desktops", "multitasking"), ("Clipboard", "copy history", "clipboard"), ("About this PC", "specs name version", "about"),
+    ("Bluetooth and devices", "headphones pair", "bluetooth"), ("Printers and scanners", "print", "printers"), ("Mouse", "pointer cursor", "mousetouchpad"), ("Touchpad", "trackpad gestures", "devices-touchpad"),
+    ("Typing", "keyboard autocorrect", "typing"), ("Network and internet", "connection", "network-status"), ("Wi-Fi", "wifi wireless", "network-wifi"), ("Ethernet", "cable lan ip", "network-ethernet"),
+    ("VPN", "network", "network-vpn"), ("Mobile hotspot", "share internet", "network-mobilehotspot"), ("Proxy", "network", "network-proxy"), ("Background", "wallpaper picture", "personalization-background"),
+    ("Colours", "colors dark mode light accent", "personalization-colors"), ("Themes", "look icons", "themes"), ("Lock screen", "personalise", "lockscreen"), ("Taskbar", "tray", "taskbar"), ("Fonts", "text", "fonts"),
+    ("Installed apps", "uninstall remove programs", "appsfeatures"), ("Default apps", "browser open with", "defaultapps"), ("Startup apps", "autostart boot", "startupapps"), ("Your account", "user profile", "yourinfo"),
+    ("Sign-in options", "password pin fingerprint face", "signinoptions"), ("Date and time", "clock timezone", "dateandtime"), ("Language and region", "keyboard layout", "regionlanguage"), ("Game Mode", "gaming fps", "gaming-gamemode"),
+    ("Accessibility text size", "bigger font", "easeofaccess-display"), ("Magnifier", "zoom", "easeofaccess-magnifier"), ("Narrator", "screen reader", "easeofaccess-narrator"), ("Privacy and security", "permissions", "privacy"),
+    ("Camera privacy", "webcam permission", "privacy-webcam"), ("Microphone privacy", "permission", "privacy-microphone"), ("Windows Update", "upgrade patch", "windowsupdate"), ("Recovery", "reset restore", "recovery"),
+    ("Troubleshoot", "fix problem", "troubleshoot"), ("For developers", "developer mode", "developers"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn ranking() {
+        assert_eq!(rank("Discord", "discord"), Some(0));
+        assert_eq!(rank("Discord", "dis"), Some(1));
+        assert_eq!(rank("Visual Studio Code", "code"), Some(2));
+        assert_eq!(rank("Visual Studio Code", "vis co"), Some(2));
+        assert_eq!(rank("Visual Studio Code", "tudio"), Some(3));
+        assert_eq!(rank("Discord", "zoom"), None);
+        assert_eq!(rank("Discord", "o"), None);
+    }
+    #[test] fn file_noise() {
+        assert!(wanted(r"C:\Users\me\Documents\budget.xlsx"));
+        for p in [r"C:\Users\me\AppData\Local\x.txt", r"C:\code\app\target\debug\x.o", r"C:\code\.git\config"] { assert!(!wanted(p), "{p}"); }
+    }
+    #[test] fn web_addresses() { assert_eq!(web("a&b=\u{E9} c"), "https://www.google.com/search?q=a%26b%3D%C3%A9%20c"); }
+    #[test] fn commands() { assert_eq!((after("Todo  buy Milk", "todo"), after("clip", "clip"), after("clipper", "clip"), after("\u{E9}", "clip")), (Some("buy Milk"), Some(""), None, None)); }
+    #[test] fn clocks() { assert_eq!((clock(Duration::from_secs(65)), clock(Duration::from_secs(3601))), ("1:05".into(), "1:00:01".into())); }
+}

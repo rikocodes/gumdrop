@@ -1,0 +1,7 @@
+{
+  "title": "Rust on GitHub",
+  "url": "https://api.github.com/repos/rust-lang/rust",
+  "every": 30,
+  "show": "{stargazers_count} stars",
+  "note": "{open_issues_count} open issues"
+}
