@@ -1,7 +1,7 @@
 # Tells Claude Code to report to the bar when it finishes or needs you. Undo with: agents.ps1 -Remove
 # It only adds or removes its own two entries in your Claude Code settings, and keeps a copy of the file as it was.
 # For Codex, add this line to %USERPROFILE%\.codex\config.toml yourself:  notify = ["<path to gumdrop.exe>", "agent", "Codex"]
-param([switch]$Remove, [string]$File = "$env:USERPROFILE\.claude\settings.json", [string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe")
+param([switch]$Remove, [string]$File = "$env:USERPROFILE\.claude\settings.json", [string]$Exe = $(if (Test-Path "$PSScriptRoot\..\gumdrop.exe") { "$PSScriptRoot\..\gumdrop.exe" } else { "$PSScriptRoot\..\target\release\gumdrop.exe" }))
 $ErrorActionPreference = 'Stop'
 $Exe = [IO.Path]::GetFullPath($Exe)
 $all = if (Test-Path $File) { Get-Content $File -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }

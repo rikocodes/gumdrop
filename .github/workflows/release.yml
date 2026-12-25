@@ -1,0 +1,50 @@
+# Builds the download. A tag such as v0.1.0 also publishes it, with the notes in docs/releases. A branch named release-test only tries it.
+name: Release
+on:
+  push:
+    tags: ['v*']
+    branches: [release-test]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      REF: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the code
+        run: |
+          git clone --depth 1 --branch $env:REF "https://github.com/$env:GITHUB_REPOSITORY" .
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Pack
+        run: |
+          $name = "gumdrop-$env:REF-windows-x64"; $to = "out\$name"
+          New-Item -ItemType Directory $to, "$to\licenses" | Out-Null
+          Copy-Item target\release\gumdrop.exe, LICENSE, README.md $to
+          Copy-Item package, examples $to -Recurse
+          Remove-Item "$to\package\gumdrop.manifest"
+          $crate = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src\*\windows-0.62*" -Directory | Select-Object -First 1
+          Copy-Item "$crate\license-mit" "$to\licenses\windows-rs-MIT.txt"
+          Compress-Archive $to "out\$name.zip"
+          "$((Get-FileHash "out\$name.zip").Hash.ToLower())  $name.zip" | Set-Content "out\$name.zip.sha256"
+      - name: Start it on a clean PC
+        run: |
+          Expand-Archive (Get-Item out\*.zip) try
+          $exe = (Get-ChildItem try -Recurse -Filter gumdrop.exe).FullName
+          if ((Get-Content $exe -Raw -Encoding latin1) -match 'VCRUNTIME') { '::error::needs the Visual C++ package'; exit 1 }
+          $p = Start-Process $exe -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { "::error::it stopped with code $($p.ExitCode)"; exit 1 }
+          "::notice::still running after 8 seconds, settings saved: $(Test-Path "$env:APPDATA\Gumdrop\settings.json"), $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+          Stop-Process -Id $p.Id -Force
+      - name: Publish
+        if: github.ref_type == 'tag'
+        run: gh release create $env:REF (Get-Item out\*.zip, out\*.sha256) --repo $env:GITHUB_REPOSITORY --title "Gumdrop $env:REF" --notes-file "docs/releases/$env:REF.md" --verify-tag

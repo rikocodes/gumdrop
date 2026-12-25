@@ -4,7 +4,7 @@
 
 A replacement for the Windows 11 taskbar, made of floating islands: your open apps, a pill that shows what is happening now, and the clock. Its colours follow your wallpaper and the cover of the song that is playing.
 
-It is early software, version 0.1.0, and has to be built from source.
+It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/releases/latest)** for Windows 11.
 
 ## What it does
 
@@ -16,7 +16,21 @@ It is early software, version 0.1.0, and has to be built from source.
 - **Win key and Alt+Tab:** open its own search and window switcher.
 - **Coding agents:** Claude Code and Codex can tell the pill when they finish or need you.
 
-## Build and run
+## Install
+
+1. Download the zip from the [latest release](https://github.com/rikocodes/gumdrop/releases/latest) and unpack it to a folder where it can stay.
+2. Start `gumdrop.exe`. Windows may warn you about an unknown publisher, because the app is not signed. **More info**, then **Run anyway**, starts it. With Smart App Control on, Windows blocks it.
+3. To start it with Windows, press Win+R, enter `shell:startup`, and put a shortcut to `gumdrop.exe` in the folder that opens.
+
+Notifications from other apps, and the login codes in them, only show up after one more step. Turn on Developer Mode in Windows settings, then run this in the unpacked folder and start Gumdrop again:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\package\register.ps1
+```
+
+To remove Gumdrop, quit it, run the same line with `-Remove` at the end if you used it, and delete the folder and `%APPDATA%\Gumdrop`.
+
+## Build it yourself
 
 You need Windows 11 and [Rust](https://rustup.rs) with the Microsoft C++ build tools.
 
@@ -27,10 +41,7 @@ cargo build --release
 
 The Windows taskbar is hidden while it runs. To get it back, right-click the bar and choose **Quit and bring back the Windows taskbar**. It also comes back if the bar stops unexpectedly.
 
-Two optional scripts, each undone with `-Remove`:
-
-- `package\register.ps1` lets notifications arrive as they happen. It needs Developer Mode, because the package is not signed.
-- `package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was.
+`package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was. Undo it with `-Remove`.
 
 ## Your data
 
