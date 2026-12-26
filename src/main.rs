@@ -680,7 +680,8 @@ impl App {
                     // Only while the bars stand still themselves; on their way in or out they are drawn below.
                     let bars = (lead == Lead::Song && rest >= 1. && !side && motif.is_none()).then_some((w - 32., top + MID, pal.accent));
                     let motif = motif.map(|m| skin::Motif { colour: pal.accent, ..m });
-                    if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare: (art.0, art.1 * c.round), field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
+                    let spare = if track.is_some() && seen > 0. { (art.0, art.1 * c.round) } else { (rect(-99., -99., 0., 0.), 0.) }; // no cover, nothing to leave free
+                    if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare, field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
                     if let (Some(_), true) = (track, seen > 0.) {
                         let (r, round) = art;
                         match cover {
