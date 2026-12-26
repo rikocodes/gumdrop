@@ -274,7 +274,7 @@ fn pill(c: &mut Canvas, k: &Skin, own: Option<&(ID2D1Bitmap, bool)>, p: Palette,
     let (pale, round) = (look::ink(p.back) != WHITE, c.round);
     let b = c.bitmap(&Image { w, h: t, bgra: skin::sample(k, w as usize, t as usize, scale * 0.6, p.back, p.accent, round, pale) })?;
     c.picture(&b, at, 0., 1.)?;
-    if let Some(b) = own { c.backdrop(b, at, 13., k.fit, k.show as f32 / 100.)?; }
+    if let Some(b) = own { c.backdrop(b, at, 13., k.fit, k.show as f32 / 100.)?; c.shadow = false; }
     c.fill(rect(at.left + 9., at.top + 11.5, 26., 3.), 1.5, if pale { look::ink(p.back) } else { PEARL }, 0.9)
 }
 /// A small desktop with a bar in that look.

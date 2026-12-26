@@ -167,15 +167,22 @@ pub fn arrival(p: &mut Pixels, s: Shape, scale: f32, how: Arrive, at: f32, colou
     } }
 }
 
-/// Tames a picture of your own, in premultiplied BGRA, so words on it can be read: no part gets brighter than this, or darker on a `pale` plate.
-pub fn tame(bgra: &mut [u8], pale: bool) {
-    const MOST: f32 = 105.;
-    for px in bgra.chunks_exact_mut(4).filter(|p| p[3] > 0) {
-        let full = px[3] as f32 / 255.;
-        let lum = (px[0] as f32 * 0.11 + px[1] as f32 * 0.59 + px[2] as f32 * 0.3) / full;
-        if pale { let least = 255. - MOST * 0.7; if lum < least { let k = (least - lum) / (255. - lum); for v in &mut px[..3] { *v = (*v as f32 + (255. * full - *v as f32) * k) as u8; } } }
-        else if lum > MOST { let k = MOST / lum; for v in &mut px[..3] { *v = (*v as f32 * k) as u8; } }
+/// How far a picture of your own, or all frames of one, must go towards black for white words with a shadow on it to be read, or towards white on a `pale` plate. It is one amount for all of it, so its colours stay what they are.
+pub fn veil<'a>(frames: impl IntoIterator<Item = &'a [u8]>, pale: bool) -> f32 {
+    const MOST: f32 = 170.;
+    let mut count = [0u32; 256];
+    for px in frames.into_iter().flat_map(|f| f.chunks_exact(4)).filter(|p| p[3] > 31) {
+        let lum = (px[0] as f32 * 0.11 + px[1] as f32 * 0.59 + px[2] as f32 * 0.3) * 255. / px[3] as f32;
+        count[if pale { 255. - lum } else { lum }.clamp(0., 255.) as usize] += 1;
     }
+    // A few bright specks do not darken the rest.
+    let (few, mut seen) = (count.iter().sum::<u32>() / 100, 0);
+    let top = (0..256).rev().find(|n| { seen += count[*n]; seen > few }).unwrap_or(0) as f32;
+    1. - (if pale { MOST * 0.7 } else { MOST } / top.max(1.)).min(1.)
+}
+/// Lays that over a picture in premultiplied BGRA.
+pub fn dim(bgra: &mut [u8], veil: f32, pale: bool) {
+    for px in bgra.chunks_exact_mut(4) { let to = if pale { px[3] as f32 } else { 0. }; for v in &mut px[..3] { *v = (*v as f32 + (to - *v as f32) * veil + 0.5) as u8; } }
 }
 /// The same picture with a clear line around it, so it ends where it ends when it does not fill the pill.
 pub fn framed(bgra: &[u8], w: usize) -> Vec<u8> {
@@ -243,14 +250,25 @@ mod tests {
         assert_eq!(v.len(), 4 * 5 * 4);
         assert!(v.chunks(4).enumerate().all(|(n, p)| (p[0] == 9) == ((1..3).contains(&(n % 4)) && (1..4).contains(&(n / 4)))));
     }
+    #[test] fn a_picture_keeps_its_own_colours() {
+        // White, yellow, blue and grey, each many times over, and one frame that is darker than the other.
+        let (bright, dark) = ([[255u8, 255, 255, 255], [0, 220, 255, 255], [255, 0, 0, 255], [90, 90, 90, 255]].concat().repeat(50), [40u8, 20, 10, 255].repeat(200));
+        let k = veil([&bright[..], &dark[..]], false);
+        let mut b = bright.clone();
+        dim(&mut b, k, false);
+        assert!(b.iter().zip(&bright).enumerate().all(|(n, (now, was))| n % 4 == 3 || (*now as f32 - *was as f32 * (1. - k)).abs() < 1.), "all of it by the same amount");
+        assert_eq!(veil([&dark[..]], false), 0.);
+        assert_eq!(veil([&[0u8; 8][..]], true), 0.);
+    }
     #[test] fn words_can_be_read_on_any_picture() {
         for pale in [false, true] { for c in [[255u8, 255, 255, 255], [0, 0, 0, 255], [0, 255, 255, 255], [60, 60, 60, 60], [0; 4]] {
             let mut p = c.to_vec();
-            tame(&mut p, pale);
+            let k = veil([&p[..]], pale);
+            dim(&mut p, k, pale);
             let lum = |p: &[u8]| (p[0] as f32 * 0.11 + p[1] as f32 * 0.59 + p[2] as f32 * 0.3) / (p[3] as f32 / 255.);
             assert_eq!(p[3], c[3]);
             assert!(p[..3].iter().all(|v| *v <= p[3]), "stays premultiplied: {p:?}");
-            if c[3] > 0 { assert!(if pale { lum(&p) > 172. } else { lum(&p) < 110. }, "{c:?} {p:?}"); }
+            if c[3] > 0 { assert!(if pale { lum(&p) > 134. } else { lum(&p) < 173. }, "{c:?} {p:?}"); }
         } }
     }
 }
