@@ -4,10 +4,12 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Devices {}
-[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevices { void Skip(); void Default(int flow, int role, out IDevice d); }
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevices { void All(int flow, int state, out ICount a); void Default(int flow, int role, out IDevice d); }
+[ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface ICount { void Count(out int n); }
 [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IDevice { void Activate(ref Guid id, int ctx, IntPtr p, out IVolume v); void Skip(); void GetId([MarshalAs(UnmanagedType.LPWStr)] out string s); }
 [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IVolume { void A(); void B(); void C(); void D(); void Set(float v, IntPtr c); void E(); void Get(out float v); void F(); void G(); void H(); void I(); void SetMute(int m, IntPtr c); void GetMute(out int m); }
 public class Q {
+  public static int Outputs() { ICount a; int n; ((IDevices)new Devices()).All(0, 1, out a); a.Count(out n); return n; }
   public static string Output(int role) { IDevice d; string s; ((IDevices)new Devices()).Default(0, role, out d); d.GetId(out s); return s; }
   public static IVolume Volume() { IDevice d; IVolume v; ((IDevices)new Devices()).Default(0, 1, out d); var id = typeof(IVolume).GUID; d.Activate(ref id, 23, IntPtr.Zero, out v); return v; }
   public static int Level() { float f; Volume().Get(out f); return (int)Math.Round(f * 100); }
@@ -65,7 +67,7 @@ try {
   "Wi-Fi list opened: $((Size $panel) -ne $main), panel $main then $(Size $panel) high"; Pump 5000; Shot 'lists-wifi' $panel
   Point-At $panel 160 200; for ($i = 0; $i -lt 3; $i++) { [Q]::Mouse(0x800, -120); Pump 60 }; Pump 500; Shot 'lists-scrolled' $panel
   Key 27; "escape goes back: $((Size $panel) -eq $main -and [Q]::IsWindowVisible($panel))"
-  Point-At $panel 301 96; Click; Pump 400; Shot 'lists-sound' $panel; $n = [int](((Size $panel) - 64) / 50); "outputs listed: $n"
+  Point-At $panel 301 96; Click; Pump 400; Shot 'lists-sound' $panel; $n = [Q]::Outputs(); "outputs listed: $n"
   # From the last row to the first, until the sound is somewhere else, and then back.
   for ($i = $n - 1; $i -ge 0 -and [Q]::Output(1) -eq $was; $i--) { Point-At $panel 120 (54 + 50 * $i + 25); Click; Pump 500 }
   "sound moved: $([Q]::Output(1) -ne $was), calls moved with it: $([Q]::Output(2) -eq [Q]::Output(1))"; Shot 'lists-sound-moved' $panel

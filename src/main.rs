@@ -19,6 +19,7 @@ mod keys;
 mod lang;
 mod look;
 mod media;
+mod mixer;
 mod motion;
 mod notes;
 mod panel;
@@ -1593,6 +1594,12 @@ impl App {
         }
         self.panel.more = v;
     }
+    /// The icons of the apps in the mixer.
+    fn fill_faces(&mut self) {
+        let Some(s) = self.panel.open.and_then(|b| self.bars.get(b)).filter(|_| self.panel.page == panel::Page::Outputs).map(|b| b.scale) else { return };
+        let all: Vec<_> = self.panel.status.voices.iter().filter(|v| !v.app.is_empty()).map(|v| (v.key, v.app.clone())).collect();
+        for (key, app) in all { self.load_icon(app.clone(), s); if let Some(Some(b)) = self.icons.get(&app) { self.panel.faces.insert(key, b.clone()); } }
+    }
     fn close_panel(&mut self) {
         if self.panel.open.is_none() { return }
         let from = self.panel_from();
@@ -1600,9 +1607,9 @@ impl App {
         self.panel_looks(panel::Page::Main);
         self.panel.close();
     }
-    /// Networks and devices are only looked for while their page is open.
+    /// Networks, devices and apps with sound are only looked for while their page is open.
     fn panel_looks(&self, next: panel::Page) {
-        for (page, look) in [(panel::Page::Networks, status::Cmd::Look as fn(bool) -> status::Cmd), (panel::Page::Devices, status::Cmd::LookBlue)] {
+        for (page, look) in [(panel::Page::Networks, status::Cmd::Look as fn(bool) -> status::Cmd), (panel::Page::Devices, status::Cmd::LookBlue), (panel::Page::Outputs, status::Cmd::Voices)] {
             if (next == page) != (self.panel.page == page) { let _ = self.control_status.send(look(next == page)); }
         }
     }
@@ -1665,12 +1672,14 @@ impl App {
         let _ = self.control_status.send(status::Cmd::Join(n, key));
         self.draw_panel();
     }
+    fn voice(&mut self, key: isize) -> Option<&mut mixer::Voice> { self.panel.status.voices.iter_mut().find(|v| v.key == key) }
     fn draw_panel(&mut self) {
         if self.busy(self.panel.window) { return }
         let Some(b) = self.panel.open.and_then(|i| self.bars.get(i)) else { return };
         let (s, area, pal) = (b.scale, b.area, b.palette);
         self.panel.icons = self.shown_icons();
         self.fill_more();
+        self.fill_faces();
         self.panel.load(&self.canvas);
         self.canvas.motion.window = self.panel.window.0 as isize;
         let ht = self.canvas.motion.to(panel::TALL, 0, self.panel.height(), FOLD);
@@ -1694,6 +1703,8 @@ impl App {
             panel::Hit::Volume(v) => { self.panel.status.volume = Some(v); self.panel.status.muted = v <= 0.; Volume(v) }
             panel::Hit::Brightness(v) => { self.panel.status.brightness.insert(m, v); Brightness(m, v) }
             panel::Hit::Mute => Mute,
+            panel::Hit::Level(k, v) => { if let Some(a) = self.voice(k) { (a.volume, a.muted) = (v, v <= 0.); } Level(k, v) }
+            panel::Hit::Quiet(k) => { let Some(a) = self.voice(k) else { return }; a.muted = !a.muted; Quiet(k, a.muted) }
             panel::Hit::Bluetooth => return self.panel_page(panel::Page::Devices),
             panel::Hit::Saver => {
                 let now = self.panel.status.saver.unwrap_or(0);
@@ -2465,13 +2476,13 @@ unsafe extern "system" fn panel_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             with(|a| { if let Some(b) = a.panel.open { let at = local(l, a.bars[b].scale, SHADE); a.aim(h, Some(at)); } let n = hit(a); if a.panel.drag != panel::Hit::None { a.use_panel(n) } else if n != a.panel.hover { a.panel.hover = n; a.draw_panel() } });
         }
         WM_MOUSELEAVE => { with(|a| { a.aim(h, None); a.panel.hover = panel::Hit::None; a.draw_panel(); }); }
-        WM_LBUTTONDOWN => { with(|a| { let n = hit(a); if matches!(n, panel::Hit::Volume(_) | panel::Hit::Brightness(_)) { a.panel.drag = n; SetCapture(h); a.use_panel(n); } else { a.panel.down = n; a.draw_panel(); } }); }
+        WM_LBUTTONDOWN => { with(|a| { let n = hit(a); if matches!(n, panel::Hit::Volume(_) | panel::Hit::Brightness(_) | panel::Hit::Level(..)) { a.panel.drag = n; SetCapture(h); a.use_panel(n); } else { a.panel.down = n; a.draw_panel(); } }); }
         WM_LBUTTONUP => {
             let down = with(|a| { let d = std::mem::replace(&mut a.panel.down, panel::Hit::None); a.draw_panel(); d });
             let dragged = with(|a| std::mem::replace(&mut a.panel.drag, panel::Hit::None)).is_some_and(|d| d != panel::Hit::None);
             if dragged { let _ = ReleaseCapture(); } else if let Some(i) = icon() { i.left() } else {
-                // A row counts only when it was also pressed, so a double click on the way in joins nothing.
-                with(|a| { let n = hit(a); if !matches!(n, panel::Hit::Line(_)) || down == Some(n) { a.use_panel(n) } });
+                // A row or an app's line counts only when it was also pressed, so a double click on the way in joins nothing and makes nothing loud.
+                with(|a| { let n = hit(a); if !matches!(n, panel::Hit::Line(_) | panel::Hit::Level(..)) || down == Some(n) { a.use_panel(n) } });
             }
         }
         WM_LBUTTONDBLCLK => if let Some(i) = icon() { i.double() },

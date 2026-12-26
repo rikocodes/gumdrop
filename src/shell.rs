@@ -51,7 +51,7 @@ fn app_id(h: HWND) -> String {
 }
 pub fn program(h: HWND) -> String { program_of(process(h)) }
 fn process(h: HWND) -> u32 { let mut pid = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
-fn program_of(pid: u32) -> String {
+pub fn program_of(pid: u32) -> String {
     unsafe {
         let (mut b, mut n) = ([0u16; 520], 520);
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };

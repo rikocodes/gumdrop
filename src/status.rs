@@ -1,6 +1,6 @@
 //! Sound, brightness, network and radios. One thread that sleeps until Windows or a click wakes it.
 use std::{collections::HashMap, mem::discriminant, sync::{mpsc::*, Arc, Mutex}};
-use crate::{blue::{self, Blue, Paired}, wifi::{Near, Network, News, Wlan}};
+use crate::{blue::{self, Blue, Paired}, mixer::{Mixer, Voice}, wifi::{Near, Network, News, Wlan}};
 use windows::{core::*, Devices::Radios::*, Foundation::TypedEventHandler, Networking::Connectivity::*,
     Win32::{Devices::{Display::*, FunctionDiscovery::{PKEY_DeviceInterface_FriendlyName, PKEY_Device_DeviceDesc}}, Foundation::{PROPERTYKEY, *}, Graphics::Gdi::HMONITOR, Media::Audio::{Endpoints::*, *}, System::{Com::*, Power::*, SystemServices::{GUID_ENERGY_SAVER_BATTERY_THRESHOLD, GUID_ENERGY_SAVER_SUBGROUP}}, UI::WindowsAndMessaging::PostMessageW}};
 
@@ -17,14 +17,16 @@ pub struct Status {
     pub brightness: HashMap<isize, f32>,
     /// The battery level at which saving starts, or None on a desktop PC.
     pub saver: Option<u32>,
-    /// Everything sound can come out of now, and the networks seen when the list was last open.
-    pub outputs: Vec<Output>, pub near: Near, pub paired: Paired,
+    /// Everything sound can come out of now, the apps that play and the networks seen when the list was last open.
+    pub outputs: Vec<Output>, pub voices: Vec<Voice>, pub near: Near, pub paired: Paired,
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Output { pub id: String, pub name: String, pub note: String, pub sign: &'static str, pub on: bool }
 #[derive(Clone, PartialEq)] // no Debug: it can hold a password
 pub enum Cmd { Sound, SoundDevice, Network, Radios, Volume(f32), Mute, Wifi, Bluetooth, ReadBrightness(isize), Brightness(isize, f32), Saver(u32),
-    Output(String), Look(bool), Wlan(News), Join(Network, String), LookBlue(bool), Blue(blue::News), Connect(blue::Device, bool) }
+    Output(String), Look(bool), Wlan(News), Join(Network, String), LookBlue(bool), Blue(blue::News), Connect(blue::Device, bool),
+    /// The apps in the mixer: whether to look for them, and the level or silence of the one with this key.
+    Voices(bool), Level(isize, f32), Quiet(isize, bool) }
 pub type Shared = Arc<Mutex<Status>>;
 
 /// `tell` hears about headphones that connect.
@@ -53,6 +55,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
     let mut sound: Option<IAudioEndpointVolume> = None;
     let (mut wlan, mut looking): (Option<Wlan>, bool) = (None, false);
     let (mut blue, mut looking_blue) = (Blue::new(tx.clone()), false);
+    let mut mixer: Option<Mixer> = None; // only while its page is open
     let t = tx.clone();
     let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| { let _ = t.send(Cmd::Network); Ok(()) }));
     let radios: Vec<(RadioKind, Radio)> = (|| -> Result<_> {
@@ -64,11 +67,15 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
     let is_on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
     for c in [Cmd::SoundDevice, Cmd::Network, Cmd::Radios] { let _ = tx.send(c); }
 
-    while let Ok(first) = rx.recv() {
-        let batch: Vec<Cmd> = std::iter::once(first).chain(rx.try_iter()).collect();
+    loop {
+        // Apps come and go, and change their own level. Once a second is enough for a page that is rarely open, and needs nothing from Windows that must be undone.
+        let first = if mixer.is_some() { rx.recv_timeout(std::time::Duration::from_secs(1)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        if first == Err(RecvTimeoutError::Disconnected) { break }
+        let batch: Vec<Cmd> = first.into_iter().chain(rx.try_iter()).collect();
         for (i, c) in batch.iter().enumerate() {
             // A dragged slider sends many values. Only the last one matters, and monitors are slow to obey.
             if matches!(c, Cmd::Volume(_) | Cmd::Brightness(..)) && batch[i + 1..].iter().any(|l| discriminant(l) == discriminant(c)) { continue }
+            if matches!(c, Cmd::Level(k, _) if batch[i + 1..].iter().any(|l| matches!(l, Cmd::Level(n, _) if n == k))) { continue }
             match c.clone() {
                 Cmd::SoundDevice => unsafe {
                     if let Some(v) = sound.take() { let _ = v.UnregisterControlChangeNotify(&heard); }
@@ -97,6 +104,9 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
                 Cmd::Network => { (s.net, s.net_name) = network(); }
                 Cmd::Saver(v) => { saver(Some(v)); }
                 Cmd::Radios => { if let Some(w) = wlan.as_mut().filter(|_| looking) { w.scan() } if looking_blue { blue.read() } }
+                Cmd::Voices(on) => if on != mixer.is_some() { mixer = on.then(Mixer::default); },
+                Cmd::Level(k, v) => if let Some(m) = &mixer { m.level(k, v) },
+                Cmd::Quiet(k, on) => if let Some(m) = &mixer { m.mute(k, on) },
                 Cmd::Sound => {}
             }
         }
@@ -105,6 +115,11 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
             if s.near != w.near { s.near = w.near.clone(); }
         }
         if s.paired != blue.paired { s.paired = blue.paired.clone(); }
+        if let (Some(m), Some(d)) = (&mut mixer, &devices) {
+            // While a slider moves, the ones we have will do.
+            if !batch.iter().any(|c| matches!(c, Cmd::Level(..) | Cmd::Quiet(..))) { m.read(d); }
+            s.voices = m.voices();
+        }
         s.volume = sound.as_ref().and_then(|e| unsafe { e.GetMasterVolumeLevelScalar().ok() });
         s.muted = sound.as_ref().is_some_and(|e| unsafe { e.GetMute().is_ok_and(|m| m.as_bool()) });
         (s.wifi, s.bluetooth) = (is_on(RadioKind::WiFi), is_on(RadioKind::Bluetooth));

@@ -75,7 +75,7 @@ Press the Win key and type.
 | Part | What you get |
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Right-click for recent files, a new window, or to close it. The far corner shows the desktop. |
-| **Quick controls** | Sound, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
+| **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |

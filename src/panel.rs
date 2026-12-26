@@ -1,5 +1,5 @@
-//! The quick controls that open from the right-hand island, with pages for Wi-Fi networks, Bluetooth devices, sound outputs and keyboard languages.
-use crate::{draw::*, icon as sign, image::Palette, lang::Layout, motion::{FOLD, GLIDE, POP, TOUCH}, status::{Net, Status}, tray::Icon, wifi::{self, Lock}};
+//! The quick controls that open from the right-hand island, with pages for Wi-Fi networks, Bluetooth devices, sound with a mixer for the apps, and keyboard languages.
+use crate::{draw::*, icon as sign, image::Palette, lang::Layout, mixer::Voice, motion::{FOLD, GLIDE, POP, TOUCH}, status::{Net, Status}, tray::Icon, wifi::{self, Lock}};
 use std::collections::HashMap;
 use windows::{core::Result, Win32::Foundation::HWND};
 
@@ -7,7 +7,7 @@ pub const WIDTH: f32 = 328.;
 const PAD: f32 = 12.;
 // Names for the things that move.
 const HOVER: u32 = 1; const PRESS: u32 = 2; const ON: u32 = 3; const SIGN: u32 = 4; const NOTE: u32 = 10; const FILL: u32 = 5; const KNOB: u32 = 6; const TIP: u32 = 7;
-pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: u32 = 21; const LIT: u32 = 22; const SCROLL: u32 = 23; const OVER: u32 = 24; const SAYS: u32 = 25; const END: u32 = 26; const SWITCH: u32 = 27; const ASK: u32 = 28;
+pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: u32 = 21; const LIT: u32 = 22; const SCROLL: u32 = 23; const OVER: u32 = 24; const SAYS: u32 = 25; const END: u32 = 26; const SWITCH: u32 = 27; const ASK: u32 = 28; const QUIET: u32 = 29;
 const TILE: f32 = 56.;
 const SMALL: f32 = 54.; // the four buttons that open a page of Windows
 /// Windows has no public way to change these, so each opens the page that does.
@@ -18,11 +18,11 @@ const PER_ROW: usize = 8;
 const HEAD: f32 = 54.; // above a list
 const LINE: f32 = 50.;
 const FIELD: f32 = 46.; // the password, under its network
-const VIEW: f32 = LINE * 6.; // the most a list shows at once
+const TITLE: f32 = 30.; // above the apps in the mixer
 const WHITE: [f32; 3] = [1.; 3];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Reveal, Join, None }
+pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Reveal, Join, Level(isize, f32), Quiet(isize), None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page { Main, Networks, Devices, Outputs, Languages, Apps }
 /// An app that has no room in the bar: a window, or a pinned app that is closed.
@@ -34,22 +34,25 @@ pub struct Panel {
     pub page: Page, last: Page, top: f32, // the list slides away while the main page is back already
     pub ask: Option<String>, pub typed: String, pub shown: bool, // the network that wants a password
     pub languages: Vec<Layout>, pub language: isize, pub more: Vec<More>, pub front: HWND, // the window that had the keyboard before this one
+    pub faces: HashMap<isize, ID2D1Bitmap>, // the icons of the apps in the mixer
     pictures: HashMap<usize, ID2D1Bitmap>, // by address of the icon's image
 }
 fn track() -> (f32, f32) { (PAD + 44., WIDTH - PAD - 44.) }
+/// The line of an app in the mixer.
+fn groove() -> (f32, f32) { (PAD + 52., WIDTH - PAD - 14.) }
 fn arrow(y: f32) -> Rect { rect(WIDTH - PAD - 30., y + 6., 30., SLIDER - 12.) }
 fn switch() -> Rect { rect(WIDTH - PAD - 48., PAD + 6., 40., 22.) }
 fn back() -> Rect { rect(PAD - 2., PAD, 34., 34.) }
 
 impl Panel {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, more: vec![], front: HWND::default(), pictures: HashMap::new() } }
-    pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.more.clear(); self.go(Page::Main); }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, more: vec![], front: HWND::default(), faces: HashMap::new(), pictures: HashMap::new() } }
+    pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.faces.clear(); self.more.clear(); self.go(Page::Main); }
     pub fn go(&mut self, p: Page) { self.page = p; if p != Page::Main { self.last = p; self.top = 0.; } self.ask(None); self.hover = Hit::None; }
     pub fn ask(&mut self, name: Option<String>) {
         (self.ask, self.shown) = (name, false);
         self.typed.clear();
         // The password box comes into view with its network.
-        if let Some(i) = self.asked() { self.top = self.top().max(self.line_top(i) + LINE + FIELD - VIEW); }
+        if let Some(i) = self.asked() { self.top = self.top().max(self.line_top(i) + LINE + FIELD - self.view()); }
     }
     fn rows(&self) -> (f32, f32, f32) {
         let sound = self.small() + SMALL + 6.;
@@ -98,22 +101,32 @@ impl Panel {
     fn asked(&self) -> Option<usize> { if self.last != Page::Networks || self.status.wifi != Some(true) { return None } let a = self.ask.as_ref()?; self.status.near.all.iter().position(|n| n.name == *a && n.lock == Lock::Password) }
     /// Where a row starts, before scrolling, and how long the whole list is.
     fn line_top(&self, i: usize) -> f32 { i as f32 * LINE + if self.asked().is_some_and(|a| a < i) { FIELD } else { 0. } }
-    fn length(&self) -> f32 { self.lines().len() as f32 * LINE + if self.asked().is_some() { FIELD } else { 0. } }
-    fn top(&self) -> f32 { self.top.min(self.length() - VIEW).max(0.) }
+    fn length(&self) -> f32 { let n = self.voices().len(); self.voice_top(n) - if n == 0 { TITLE } else { 0. } }
+    /// The apps in the mixer, below the outputs.
+    fn voices(&self) -> &[Voice] { if self.last == Page::Outputs { &self.status.voices } else { &[] } }
+    fn voice_top(&self, i: usize) -> f32 { self.line_top(self.lines().len()) + TITLE + i as f32 * LINE }
+    /// The most a list shows at once. The sound page holds two lists.
+    fn view(&self) -> f32 { LINE * if self.last == Page::Outputs { 8. } else { 6. } }
+    fn top(&self) -> f32 { self.top.min(self.length() - self.view()).max(0.) }
     pub fn wheel(&mut self, up: bool) { self.top = self.top() + if up { -LINE } else { LINE }; self.top = self.top(); }
     fn field(&self, i: usize) -> Rect { rect(PAD + 48., HEAD + self.line_top(i) + LINE - self.top(), WIDTH - PAD * 2. - 48. - 44., 34.) }
     fn list_hit(&self, x: f32, y: f32) -> Hit {
         if inside(&back(), x, y) { return Hit::Back }
         if matches!(self.page, Page::Networks | Page::Devices) && inside(&switch(), x, y) { return Hit::Switch }
-        if !inside(&rect(PAD, HEAD, WIDTH - PAD * 2., self.length().min(VIEW)), x, y) { return Hit::None }
+        if !inside(&rect(PAD, HEAD, WIDTH - PAD * 2., self.length().min(self.view())), x, y) { return Hit::None }
         if let Some(i) = self.asked() {
             let f = self.field(i);
             if y >= f.top && y < f.top + FIELD { return if x >= f.right { Hit::Join } else if x >= f.right - 34. { Hit::Reveal } else { Hit::None } }
         }
         let at = y - HEAD + self.top();
+        if let Some((i, v)) = self.voices().iter().enumerate().find(|(i, _)| at >= self.voice_top(*i) && at < self.voice_top(*i) + LINE) {
+            let (a, b) = groove();
+            // Beside the name a click does nothing, so nothing gets loud by accident.
+            return if x < a - 8. { Hit::Quiet(v.key) } else if at >= self.voice_top(i) + 22. { Hit::Level(v.key, ((x - a) / (b - a)).clamp(0., 1.)) } else { Hit::None }
+        }
         (0..self.lines().len()).find(|i| at >= self.line_top(*i) && at < self.line_top(*i) + LINE).map_or(Hit::None, Hit::Line)
     }
-    pub fn height(&self) -> f32 { if self.page == Page::Main { self.main_height() } else { HEAD + self.length().min(VIEW) + 10. } }
+    pub fn height(&self) -> f32 { if self.page == Page::Main { self.main_height() } else { HEAD + self.length().min(self.view()) + 10. } }
     fn main_height(&self) -> f32 { let tray = self.rows().2; if self.icons.is_empty() { tray + 6. } else { tray + self.icons.len().div_ceil(PER_ROW) as f32 * CELL + 30. } }
     fn cell(&self, i: usize) -> Rect { rect(PAD + (i % PER_ROW) as f32 * CELL, self.rows().2 + (i / PER_ROW) as f32 * CELL, CELL, CELL) }
     fn tiles() -> [Rect; 2] { let w = (WIDTH - PAD * 2. - 8.) / 2.; [rect(PAD, PAD, w, TILE), rect(PAD + w + 8., PAD, w, TILE)] }
@@ -134,7 +147,7 @@ impl Panel {
         let (a, b) = track();
         let v = ((x - a) / (b - a)).clamp(0., 1.);
         // While dragging, the mouse may wander off the line.
-        match self.drag { Hit::Volume(_) => return Hit::Volume(v), Hit::Brightness(_) => return Hit::Brightness(v), _ => {} }
+        match self.drag { Hit::Volume(_) => return Hit::Volume(v), Hit::Brightness(_) => return Hit::Brightness(v), Hit::Level(k, _) => { let (a, b) = groove(); return Hit::Level(k, ((x - a) / (b - a)).clamp(0., 1.)) } _ => {} }
         if self.page != Page::Main { return self.list_hit(x, y) }
         let (sound, bright, tray) = self.rows();
         let [n, bt] = Self::tiles();
@@ -167,14 +180,14 @@ impl Panel {
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Back) as u8 as f32, TOUCH);
         c.fill(back(), 12., WHITE, 0.12 * over)?;
         c.text("\u{E72B}", back(), Font { size: 13., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => "More apps", _ => "Sound output" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => "More apps", _ => "Sound" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
         if matches!(self.last, Page::Networks | Page::Devices) {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
             let near = c.motion.to(OVER, 1, (self.hover == Hit::Switch) as u8 as f32, TOUCH);
             toggle(c, pal, r, k, near)?;
         }
-        c.clip(rect(0., HEAD, WIDTH, self.length().min(VIEW)), |c| {
+        c.clip(rect(0., HEAD, WIDTH, self.length().min(self.view())), |c| {
             let open = c.motion.to(ASK, 1, asked.is_some() as u8 as f32, FOLD);
             let slid = c.motion.to(SCROLL, 0, top, GLIDE);
             let at = match self.hover { Hit::Line(i) if i < lines.len() => Some(rect(PAD, HEAD + self.line_top(i) - top, WIDTH - PAD * 2., LINE)), _ => None };
@@ -186,7 +199,7 @@ impl Panel {
                 let lit = c.motion.to(LIT, l.key, l.on as u8 as f32, GLIDE).clamp(0., 1.);
                 let down = self.down == Hit::Line(i);
                 let k = c.motion.to(PRESS, l.key, if down { 0.97 } else { 1. }, if down { TOUCH } else { POP });
-                if y + LINE < HEAD || y > HEAD + VIEW { continue }
+                if y + LINE < HEAD || y > HEAD + self.view() { continue }
                 c.moved(k, (WIDTH / 2., y + LINE / 2.), (0., 0.), seen, |c| {
                     let round = rect(PAD + 8., y + 10., 30., 30.);
                     let own = if self.last == Page::Apps { self.more.get(i).and_then(|m| m.picture.as_ref()) } else { None };
@@ -203,11 +216,42 @@ impl Panel {
                 })?;
                 if asked == Some(i) { c.moved(1., (0., 0.), (0., 0.), open * 2. - 1., |c| self.draw_field(c, pal, y + LINE))?; } // once the rows below have made room
             }
+            if !self.voices().is_empty() { c.text("Volume of apps", rect(PAD + 8., HEAD + self.voice_top(0) - TITLE + 6. - slid, 200., 20.), Font { size: 12., bold: true, ..TEXT }, WHITE, 0.62)?; }
+            for (i, v) in self.voices().iter().enumerate() {
+                let y = self.voice_top(i);
+                let y = HEAD + c.motion.from(ROW, v.key, y + 12., y, GLIDE) - slid;
+                let seen = c.motion.from(SEEN, v.key, 0., 1., FOLD);
+                if y + LINE < HEAD || y > HEAD + self.view() { continue }
+                c.moved(1., (0., 0.), (0., 0.), seen, |c| self.draw_voice(c, pal, v, y))?;
+            }
             // Where you are in a list that is longer than the panel.
             let all = self.length();
-            if all > VIEW { c.fill(rect(WIDTH - 7., HEAD + slid / all * VIEW, 3., VIEW / all * VIEW), 1.5, WHITE, 0.22)?; }
+            let view = self.view();
+            if all > view { c.fill(rect(WIDTH - 7., HEAD + slid / all * view, 3., view / all * view), 1.5, WHITE, 0.22)?; }
             Ok(())
         })
+    }
+    /// An app in the mixer. Its icon turns into a speaker under the mouse and stays one while the app is silent.
+    fn draw_voice(&self, c: &mut Canvas, pal: Palette, v: &Voice, y: f32) -> Result<()> {
+        let (round, over, down) = (rect(PAD + 8., y + 10., 30., 30.), self.hover == Hit::Quiet(v.key), self.down == Hit::Quiet(v.key));
+        let quiet = c.motion.to(QUIET, v.key, if v.muted || over { 1. } else { 0. }, TOUCH).clamp(0., 1.);
+        let k = c.motion.to(PRESS, v.key, if down { 0.88 } else { 1. }, if down { TOUCH } else { POP });
+        c.moved(k, (round.left + 15., round.top + 15.), (0., 0.), 1., |c| {
+            let face = self.faces.get(&v.key);
+            c.fill(round, 15., WHITE, if face.is_some() { 0.10 * quiet } else { 0.08 + 0.05 * quiet })?;
+            let own = Font { size: 14., icons: true, centre: true, bold: false };
+            match face { Some(b) => c.picture(b, rect(PAD + 11., y + 13., 24., 24.), 0., 1. - 0.8 * quiet)?, None => c.text(if v.app.is_empty() { "\u{E770}" } else { "\u{E737}" }, round, own, WHITE, 0.95 * (1. - quiet))? }
+            c.text(if v.muted { "\u{E74F}" } else { "\u{E767}" }, round, own, WHITE, quiet)
+        })?;
+        let (a, b) = groove();
+        c.text(&v.name, rect(a - 4., y + 4., b - a - 40., 20.), TEXT, WHITE, if v.muted { 0.6 } else { 1. })?;
+        let says = if v.muted { "Muted".into() } else { format!("{:.0}%", v.volume * 100.) };
+        let w = c.width(&says, Font { size: 12., ..TEXT });
+        c.text(&says, rect(b + 6. - w, y + 4., w + 6., 20.), Font { size: 12., ..TEXT }, WHITE, 0.62)?;
+        let (hover, drag) = (matches!(self.hover, Hit::Level(k, _) if k == v.key), matches!(self.drag, Hit::Level(k, _) if k == v.key));
+        let near = c.motion.to(KNOB, v.key, if drag { 1.6 } else if hover { 1. } else { 0. }, GLIDE);
+        let at = c.motion.to(FILL, v.key, if v.muted { 0. } else { v.volume }, if drag { (0.05, 0.) } else { GLIDE }).clamp(0., 1.);
+        line(c, pal, (a, b), y + 35., at, near)
     }
     fn draw_field(&self, c: &mut Canvas, pal: Palette, y: f32) -> Result<()> {
         let f = rect(PAD + 48., y, WIDTH - PAD * 2. - 48. - 44., 34.);
@@ -360,11 +404,15 @@ mod tests {
         p.language = 1;
         p
     }
+    fn voices(n: usize) -> Vec<Voice> {
+        let all = [("Discord", 0.8, false), ("Google Chrome", 1., false), ("Spotify", 0.35, false), ("A game with a very long name that does not fit", 0.6, true), ("Steam", 0.5, false), ("Teams", 0., false), ("VLC", 0.2, false), ("Zoom", 0.9, false), ("System sounds", 0.4, false)];
+        all[..n].iter().enumerate().map(|(i, (name, volume, muted))| Voice { key: i as isize, app: if *name == "System sounds" { String::new() } else { format!("|{name}.exe") }, name: (*name).into(), volume: *volume, muted: *muted }).collect()
+    }
     #[test] fn lists() {
         let mut p = example(8);
         p.go(Page::Networks);
         let row = |i: f32| HEAD + LINE * (i + 0.5);
-        assert_eq!((p.height(), p.hit(80., row(2.)), p.hit(80., row(7.))), (HEAD + VIEW + 10., Hit::Line(2), Hit::None));
+        assert_eq!((p.height(), p.hit(80., row(2.)), p.hit(80., row(7.))), (HEAD + p.view() + 10., Hit::Line(2), Hit::None));
         for _ in 0..9 { p.wheel(false); }
         assert_eq!((p.hit(80., row(5.)), p.hit(80., row(0.))), (Hit::Line(7), Hit::Line(2)));
         p.go(Page::Networks);
@@ -372,13 +420,25 @@ mod tests {
         // Asking for the last one's password brings the box into view.
         p.ask(Some("Last".into()));
         let f = p.field(7);
-        assert!(f.bottom <= HEAD + VIEW, "{f:?}");
+        assert!(f.bottom <= HEAD + p.view(), "{f:?}");
         assert_eq!((p.hit(f.right + 10., f.top + 5.), p.hit(f.right - 5., f.top + 5.), p.hit(80., f.top - 5.)), (Hit::Join, Hit::Reveal, Hit::Line(7)));
         // A network that goes away takes its box with it.
         p.status.near.all.pop();
         assert_eq!((p.asked(), p.hit(80., row(5.))), (None, Hit::Line(6)));
         p.go(Page::Outputs);
         assert_eq!((p.height(), p.hit(80., row(1.)), p.hit(switch().left + 5., switch().top + 5.)), (HEAD + LINE * 3. + 10., Hit::Line(1), Hit::None));
+        // The apps come below the outputs, each with an icon that silences it and a line.
+        p.status.voices = voices(9);
+        let ((a, b), y) = (groove(), HEAD + p.voice_top(1));
+        assert_eq!((p.height(), p.voice_top(0), p.hit(80., row(1.))), (HEAD + p.view() + 10., LINE * 3. + TITLE, Hit::Line(1)));
+        assert_eq!((p.hit(PAD + 10., y + 5.), p.hit((a + b) / 2., y + 35.), p.hit((a + b) / 2., y + 10.), p.hit(80., y - LINE - 5.)), (Hit::Quiet(1), Hit::Level(1, 0.5), Hit::None, Hit::None));
+        // A held one stays held, wherever the mouse goes and whichever apps come.
+        p.drag = Hit::Level(1, 0.5);
+        p.status.voices.remove(0);
+        assert_eq!(p.hit(9999., -50.), Hit::Level(1, 1.));
+        p.drag = Hit::None;
+        for _ in 0..19 { p.wheel(false); }
+        assert_eq!(p.hit(PAD + 10., HEAD + p.view() - 5.), Hit::Quiet(8));
         p.go(Page::Languages);
         assert_eq!((p.height(), p.hit(80., row(1.)), p.hit(switch().left + 5., switch().top + 5.)), (HEAD + LINE * 2. + 10., Hit::Line(1), Hit::None));
     }
@@ -395,6 +455,7 @@ mod tests {
         let mut p = example(8);
         take("page-main", &p);
         p.go(Page::Outputs); p.hover = Hit::Line(1); take("page-outputs", &p);
+        p.status.voices = voices(4); p.status.voices.extend(voices(9).pop()); p.hover = Hit::Level(2, 0.35); take("page-mixer", &p); p.hover = Hit::Quiet(1); take("page-mixer-hover", &p);
         p.go(Page::Languages); take("page-languages", &p);
         p.go(Page::Networks); take("page-networks", &p);
         p.status.near.joining = Some("Office".into()); p.status.near.failed = Some("Neighbours upstairs with a very long name".into());
