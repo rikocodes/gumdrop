@@ -225,21 +225,27 @@ pub fn framed(bgra: &[u8], w: usize) -> Vec<u8> {
     v
 }
 /// What lies under and over a moving picture in a finished window, each in premultiplied BGRA, how much of the picture shows at each spot, and where each column and row looks in it.
-pub struct Weave { under: Vec<u8>, over: Vec<u8>, keep: Vec<u8>, show: Vec<u8>, columns: Vec<(u32, u32)>, rows: Vec<(u32, u32)>, turn: Vec<u16>, of: (u32, u32) }
+pub struct Weave { under: Vec<u8>, over: Vec<u8>, keep: Vec<u8>, show: Vec<u8>, columns: Vec<(u32, u32)>, rows: Vec<(u32, u32)>, turn: Vec<u16>, of: (u32, u32), halves: u32 }
 impl Weave {
     /// `mask` holds in its alpha how solid a white picture came out there. `at` tells for a pixel which place of a picture of the size `of` it shows, as a start and a step for both ways.
+    /// One that is drawn much smaller than it is gets halved first, or its edges would be jagged.
     pub fn new(under: Vec<u8>, over: Vec<u8>, mask: &[u8], w: usize, of: (u32, u32), at: [(f32, f32); 2]) -> Self {
         let h = under.len() / 4 / w.max(1);
         // The first of the two pixels it lies between, and how far it is to the second, in 256ths.
         let look = |n: usize, (from, step): (f32, f32), most: u32| -> Vec<(u32, u32)> { (0..n).map(|i| { let v = (from + step * (i as f32 + 0.5) - 0.5).clamp(0., most as f32 - 1.); let a = (v as u32).min(most.saturating_sub(2)); (a, ((v - a as f32) * 256.).round() as u32) }).collect() };
         let all = |b: &[u8], flip: u8| { let mut v = vec![0; b.len()]; for (v, p) in v.chunks_exact_mut(4).zip(b.chunks_exact(4)) { v.fill(p[3] ^ flip); } v };
-        let columns = look(w, at[0], of.0);
-        Self { turn: columns.iter().flat_map(|c| [c.1 as u16; 4]).collect(), keep: all(&over, 255), show: all(mask, 0), under, over, columns, rows: look(h, at[1], of.1), of }
+        let halves = (0..8).find(|n| at[0].1 / (1 << n) as f32 <= 2. || of.0.min(of.1) >> n < 8).unwrap_or(8);
+        let at = at.map(|(from, step)| (from / (1 << halves) as f32, step / (1 << halves) as f32));
+        let columns = look(w, at[0], of.0 >> halves);
+        Self { turn: columns.iter().flat_map(|c| [c.1 as u16; 4]).collect(), keep: all(&over, 255), show: all(mask, 0), under, over, columns, rows: look(h, at[1], of.1 >> halves), of, halves }
     }
     /// Puts a picture in between. False when it is not the size this was made for.
     pub fn put(&self, p: &mut Pixels, (w, h): (u32, u32), bgra: &[u8]) -> bool {
         let line = self.columns.len() * 4;
         if (w, h) != self.of || w < 2 || h < 2 || p.w * 4 != line || p.h != self.rows.len() { return false }
+        let mut small = std::borrow::Cow::Borrowed(bgra);
+        for n in 0..self.halves { small = half(&small, (w >> n) as usize, (h >> n) as usize).into(); }
+        let (w, bgra) = (w >> self.halves, &small[..]);
         let (first, last) = (self.columns[0].0 as usize, self.columns[self.columns.len() - 1].0 as usize + 2);
         let (mut mixed, mut row, mut next, mut left) = (vec![0u8; (last - first) * 4], vec![0u8; line], vec![0u8; line], vec![0u8; line]);
         // Plain loops over slices of one length, so the processor does sixteen bytes at once.
@@ -257,6 +263,15 @@ impl Weave {
         }
         true
     }
+}
+/// A picture at half its size, each pixel the average of four.
+fn half(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut v = vec![0; (w / 2) * (h / 2) * 4];
+    for (to, two) in v.chunks_exact_mut(w / 2 * 4).zip(bgra.chunks_exact(w * 8)) {
+        let (a, b) = two.split_at(w * 4);
+        for ((t, a), b) in to.chunks_exact_mut(4).zip(a.chunks_exact(8)).zip(b.chunks_exact(8)) { for c in 0..4 { t[c] = ((a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16 + 2) / 4) as u8; } }
+    }
+    v
 }
 /// A small pill in this style, for the settings window.
 pub fn sample(k: &Skin, w: usize, h: usize, scale: f32, back: [f32; 3], accent: [f32; 3], round: f32, pale: bool) -> Vec<u8> {
@@ -358,6 +373,12 @@ mod tests {
         assert_eq!(put(0, 0, 1.), [9, 9, 9, 255].repeat(200));
         assert_eq!(put(255, 255, 1.), [255; 800]);
         assert!(put(0, 255, 0.5) != picture && put(0, 255, 9.).len() == 800); // larger, and past its end
+        // Stripes of one pixel become grey instead of flickering when they are drawn at a quarter of their size.
+        let stripes: Vec<u8> = (0..80 * 40).flat_map(|n| { let v = if n % 2 == 0 { 0 } else { 200 }; [v, v, v, 255] }).collect();
+        let v = Weave::new(vec![0; 800], vec![0; 800], &[255; 800], 20, (80, 40), [(0., 4.), (0., 4.)]);
+        let mut b = vec![0; 800];
+        assert!(v.put(&mut Pixels { bytes: &mut b, stride: 80, w: 20, h: 10 }, (80, 40), &stripes));
+        assert_eq!(b, [100, 100, 100, 255].repeat(200));
     }
     #[test] fn a_frame_is_one_clear_pixel() {
         let v = framed(&[9; 2 * 3 * 4], 2);
