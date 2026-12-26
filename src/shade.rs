@@ -122,6 +122,28 @@ pub fn edge(p: &mut Pixels, s: Shape, scale: f32, at: f32, colour: [f32; 3]) {
         }
     }
 }
+/// The rim of a plate where it catches the light of the mouse: a line just inside the outline, brightest at `at` and gone `reach` away from there. It goes from the first colour to the second.
+pub fn rim(p: &mut Pixels, s: Shape, scale: f32, at: (f32, f32), reach: (f32, f32), colours: [[f32; 3]; 2], strength: f32) {
+    let within = |a: f32, b: f32, most: usize| a.floor().max(0.) as usize..(b.ceil().max(0.) as usize).min(most);
+    let bend = s.radius + 2.;
+    for y in within(s.t.max(at.1 - reach.1), s.b.min(at.1 + reach.1), p.h) {
+        let (fy, all) = (y as f32 + 0.5, within(s.l.max(at.0 - reach.0), s.r.min(at.0 + reach.0), p.w));
+        let row = &mut p.bytes[y * p.stride..][..p.w * 4];
+        // Away from the corners only the two sides are on the line.
+        let sides = if fy > s.t + bend && fy < s.b - bend { [all.start..all.end.min((s.l + scale + 2.) as usize), all.start.max((s.r - scale - 2.).max(0.) as usize)..all.end] } else { [all, 0..0] };
+        for x in sides.into_iter().flatten() {
+            let fx = x as f32 + 0.5;
+            let on = (scale / 2. + 0.5 - (s.far(fx, fy) + scale / 2.).abs()).clamp(0., 1.);
+            if on == 0. { continue }
+            let far = ((fx - at.0) / reach.0).hypot((fy - at.1) / reach.1);
+            if far >= 1. { continue }
+            let a = on * strength * (1. - far);
+            let px = &mut row[x * 4..x * 4 + 4];
+            for c in 0..3 { let v = colours[0][2 - c] + (colours[1][2 - c] - colours[0][2 - c]) * far; px[c] = (px[c] as f32 * (1. - a) + v * 255. * a + 0.5) as u8; }
+            px[3] = (px[3] as f32 * (1. - a) + 255. * a + 0.5) as u8;
+        }
+    }
+}
 
 /// Four thin bars as high as the sound, from the left and middle at `x`, `y`.
 pub fn bars(p: &mut Pixels, scale: f32, (x, y): (f32, f32), sound: [f32; 4], colour: [f32; 3]) {
@@ -186,6 +208,14 @@ mod tests {
             };
             for i in 1..400 { let d = s.length() * i as f32 / 400.; let (x, y) = spot(d); assert!((s.along(x, y) - d).abs() < 0.5 && s.far(x, y).abs() < 0.05, "{d}: {} at {x},{y}", s.along(x, y)); }
         }
+    }
+    #[test] fn the_rim_is_lit_only_near_the_mouse() {
+        let s = Shape { l: 10., t: 10., r: 310., b: 210., radius: 20. };
+        let mut b = sheet(320, 220, [0; 4]);
+        rim(&mut Pixels { bytes: &mut b, stride: 1280, w: 320, h: 220 }, s, 1., (12., 100.), (90., 60.), [[1.; 3]; 2], 0.8);
+        let at = |x: usize, y: usize| b[(y * 320 + x) * 4 + 3];
+        assert!(at(10, 100) > 180 && at(10, 130) > 60 && at(10, 130) < at(10, 100));
+        assert_eq!([at(9, 100), at(12, 100), at(60, 100), at(309, 100), at(10, 180)], [0; 5]);
     }
     #[test] fn bars_are_as_high_as_the_sound() {
         let mut b = sheet(40, 40, [0, 0, 0, 255]);
