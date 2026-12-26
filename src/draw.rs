@@ -419,6 +419,11 @@ mod tests {
         let light = |r: Rect, field, run| Light { outline: (r, 22.), spare: (rect(16., 60., 104., 104.), 14.), field, strength: 0.3, run, bars: None, sound: [0.; 4], motif: None, arrive: Arrive::Light };
         time("panel with drifting colours", 392, 612, &|c| { c.after = Some(light(rect(6., 6., 380., 600.), field(), None)); Ok(()) });
         time("island with a light around it", 400, 52, &|c| { c.after = Some(light(rect(6., 6., 388., 40.), None, Some((0.4, [1.; 3])))); Ok(()) });
+        for (kind, name) in skin::PATTERNS.into_iter().skip(1) {
+            let motif = skin::Skin { pattern: kind, ..Default::default() }.motif([1., 0.8, 0.], 1., 0.8);
+            time(&format!("island with {name}"), 400, 52, &|c| { c.after = Some(Light { motif, ..light(rect(6., 6., 388., 40.), None, None) }); Ok(()) });
+            time(&format!("panel with {name}"), 392, 612, &|c| { c.after = Some(Light { motif, ..light(rect(6., 6., 380., 600.), None, None) }); Ok(()) });
+        }
         time("cover", 392, 612, &|c| c.picture(&glow, rect(16., 60., 104., 104.), 14., 1.));
         time("blurred line", 392, 612, &|c| c.soft(5., |c| c.text("Some words that are longer", rect(20., 6., 300., 20.), TEXT, [1.; 3], 1.)));
         time("empty board", 744, 640, &|_| Ok(()));
