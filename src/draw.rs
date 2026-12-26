@@ -130,6 +130,8 @@ impl Canvas {
     pub fn relight(&mut self, window: HWND, field: Option<(&Field, f32)>, sound: [f32; 4], motif: (f32, f32)) -> bool {
         let Some(n) = self.unlit.iter().position(|u| u.window == window) else { return false };
         let u = self.unlit.swap_remove(n);
+        // The canvas may have shrunk since, after another window closed.
+        if self.resize(self.size.cx.max(u.at.right - u.at.left), self.size.cy.max(u.at.bottom - u.at.top)).is_err() { return false }
         let mut p = self.pixels(u.at);
         for (to, from) in p.bytes.chunks_exact_mut(p.stride).zip(u.bytes.chunks_exact(p.w * 4)) { to[..from.len()].copy_from_slice(from); }
         if let Some(m) = u.motif { skin::pattern(&mut p, u.outline, u.spare, u.scale, Motif { phase: motif.0, beat: motif.1, ..m }, u.light); }
@@ -389,6 +391,16 @@ fn windows_numerics(k: f32, x: f32, y: f32) -> windows_numerics::Matrix3x2 { win
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn a_picture_moves_on_after_the_canvas_shrank() {
+        let mut c = Canvas::new(400, 52).unwrap();
+        c.hold = true;
+        let motif = skin::Skin { pattern: skin::Pattern::Dots, ..Default::default() }.motif([1.; 3], 1., 1.);
+        let r = rect(6., 6., 380., 600.);
+        c.paint(HWND::default(), RECT { left: 0, top: 0, right: 392, bottom: 612 }, 0., 1., |c| { c.after = Some(Light { outline: (r, 22.), spare: (rect(16., 60., 104., 104.), 14.), field: None, strength: 0.3, run: None, bars: None, sound: [0.; 4], motif, arrive: Arrive::Light }); Ok(()) }).unwrap();
+        c.resize(400, 52).unwrap(); // as when the search closes
+        c.relight(HWND::default(), Some((&shade::flow(&[[90., 40., 100.]; shade::CELLS * shade::CELLS], 1.), 0.3)), [0.; 4], (2., 1.));
+        assert_eq!(c.size(), (400, 612));
+    }
     /// Prints what each part of a frame costs. Run it with: cargo test --release costs -- --ignored --nocapture
     #[test] #[ignore] fn costs() {
         let mut c = Canvas::new(1200, 900).unwrap();
