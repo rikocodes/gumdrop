@@ -11,7 +11,7 @@ It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/
 ## What it does
 
 - **Apps:** open and pinned apps, with badges and progress. Rest on one for live previews, right-click it for its recent files, a new window, or to close it. A click in the far corner shows the desktop.
-- **The pill:** the current song with its lyrics, timers, notifications and login codes, your next event, and files you drop on it.
+- **The pill:** the current song with its lyrics and controls (play, skip, shuffle, repeat, and a line you drag to any point), timers, notifications and login codes, your next event, and files you drop on it.
 - **Search:** apps, files, settings, sums, timers and the web. Type `?` to see the commands.
 - **Board:** calendar, weather, PC load, to-dos, world clocks and [your own widgets](examples/widgets/README.md).
 - **Quick controls:** sound, brightness, Wi-Fi, Bluetooth and the icons that apps leave in the tray. Airplane mode, night light, casting and accessibility open their page in Windows. The wheel on the sound icon changes the volume.

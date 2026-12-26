@@ -83,6 +83,7 @@ const MSG_DESKS: u32 = WM_APP + 10;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
+const LINE_AT: (f32, f32) = (138., OPEN.0 - 156.); // where the line of the song starts, and how long it is
 const NUMBERS: usize = 6; // readings next to the clock
 const LISTED: usize = 100; // where an app's own list starts among the menu's numbers
 const KEEP: usize = 20; // notes you can scroll back through
@@ -90,7 +91,7 @@ const KEEP: usize = 20; // notes you can scroll back through
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Apps, Pill, Clock }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { Start, Desks, App(usize), More, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Row(Row), Number(usize), None }
+enum Hit { Start, Desks, App(usize), More, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
 /// One place in the apps island: a pinned app that is not running here, or a window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Slot { Pin(usize), Win(usize) }
@@ -125,7 +126,7 @@ struct App {
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
-    pressed: (HWND, Hit), drag: Option<Drag>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
+    pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
     opening: Vec<(store::Placed, Instant)>, // windows a workspace is still waiting for
 }
@@ -196,11 +197,22 @@ fn screens() -> Vec<HMONITOR> {
 fn covers(w: &RECT, m: &RECT) -> bool { w.left <= m.left && w.top <= m.top && w.right >= m.right && w.bottom >= m.bottom }
 
 impl App {
-    /// The buttons in the open pill, relative to its top left.
-    fn buttons() -> [(Rect, Hit, &'static str); 3] {
-        let y = SONG + 87.;
-        [(rect(191., y, 36., 36.), Hit::Previous, "\u{E892}"), (rect(233., y, 36., 36.), Hit::Toggle, ""), (rect(275., y, 36., 36.), Hit::Next, "\u{E893}")]
+    /// The buttons in the open pill, relative to its top left: what they look like, what they are called and whether they are on.
+    fn buttons(t: &Track) -> Vec<(Rect, Hit, &'static str, &'static str, bool)> {
+        let r = |x| rect(x, SONG + 87., 36., 36.);
+        let (play, name) = if t.playing { ("\u{E769}", "Pause") } else { ("\u{E768}", "Play") };
+        let mut v = vec![(r(191.), Hit::Previous, "\u{E892}", "Previous song", false), (r(233.), Hit::Toggle, play, name, false), (r(275.), Hit::Next, "\u{E893}", "Next song", false)];
+        if let Some(on) = t.shuffle { v.push((r(149.), Hit::Shuffle, "\u{E8B1}", if on { "Shuffle, on" } else { "Shuffle, off" }, on)); }
+        if let Some(m) = t.repeat {
+            let (glyph, name) = match m { media::Repeat::Track => ("\u{E8ED}", "Repeat, this song"), media::Repeat::List => ("\u{E8EE}", "Repeat, all"), _ => ("\u{E8EE}", "Repeat, off") };
+            v.push((r(317.), Hit::Repeat, glyph, name, m != media::Repeat::None));
+        }
+        v
     }
+    /// The part of the song that is under the mouse, from 0 to 1.
+    fn seek_at(&self, h: HWND, l: LPARAM) -> Option<f32> { let x = local(l, self.bars[self.find(h)?.0].scale, LIP).0; Some(((x - LINE_AT.0) / LINE_AT.1).clamp(0., 1.)) }
+    /// The song line follows the mouse while it is held.
+    fn drag_seek(&mut self, h: HWND, l: LPARAM) { if self.seek.is_some() { self.seek = self.seek_at(h, l); self.draw_all(Kind::Pill); } }
     fn playing(&self) -> Option<&Track> { self.track.as_ref().filter(|t| t.playing) }
     fn items(&self, b: usize) -> Vec<Item> {
         let windows: Vec<_> = self.windows.iter().map(|w| (w.app.as_str(), self.settings.everywhere || self.alone || w.monitor == self.bars[b].monitor)).collect();
@@ -473,6 +485,7 @@ impl App {
         let (quick, language, kept) = (kept_end + self.language_room(), &self.language.0, &self.kept);
         let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
+        let seek = self.seek;
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
         let (signs, badges) = (&self.signs, &self.badges);
@@ -717,7 +730,7 @@ impl App {
                     if let (Some(t), true) = (track, open > 0.3) {
                         // Each line follows the one before it.
                         let step = |n: f32| motion::ease_out((open - 0.3 - n * 0.09) / 0.42);
-                        let (left, wide) = (138., OPEN.0 - 156.);
+                        let (left, wide) = LINE_AT;
                         let slide = |c: &mut Canvas, n: f32, f: &mut dyn FnMut(&mut Canvas) -> Result<()>| { let a = step(n); c.moved(1., (0., 0.), (14. * (1. - a), 0.), a, |c| f(c)) };
                         slide(c, 0., &mut |c| c.roll(TITLE, &t.title, rect(left, SONG + 15., wide, 22.), Font { size: 15., bold: true, ..TEXT }, WHITE, 1.))?;
                         slide(c, 1., &mut |c| c.roll(ARTIST, &t.artist, rect(left, SONG + 36., wide, 20.), TEXT, WHITE, 0.66))?;
@@ -726,26 +739,32 @@ impl App {
                             let clock = |ms: u32| search::clock(Duration::from_millis(ms as u64));
                             slide(c, 2., &mut |c| {
                                 // Playing moves it a hair every frame. Gliding there too would never come to rest, so only a jump in the song glides.
-                                let to = (p as f32 / t.length as f32).min(1.);
-                                if (c.motion.at(LINE, 0) - to).abs() < 0.01 { c.motion.set(LINE, 0, to); }
+                                let to = seek.unwrap_or((p as f32 / t.length as f32).min(1.));
+                                if seek.is_some() || (c.motion.at(LINE, 0) - to).abs() < 0.01 { c.motion.set(LINE, 0, to); }
                                 let k = c.motion.from(LINE, 0, 0., to, GLIDE);
-                                c.fill(rect(left, SONG + 67., wide, 4.), 2., WHITE, 0.14)?;
-                                c.fill(rect(left, SONG + 67., (wide * k).max(4.), 4.), 2., pal.accent, 1.)?;
-                                c.text(&clock(p.min(t.length)), rect(left, SONG + 96., 50., 18.), small, WHITE, 0.55)?;
+                                // Under the mouse it grows and gets a knob, so it shows that it can be dragged.
+                                let grown = c.motion.to(LIFT, 10, (seek.is_some() || hit == Hit::Seek) as u8 as f32, TOUCH).clamp(0., 1.);
+                                let (y, thick) = (SONG + 69., 4. + 2. * grown);
+                                c.fill(rect(left, y - thick / 2., wide, thick), thick / 2., WHITE, 0.14)?;
+                                c.fill(rect(left, y - thick / 2., (wide * k).max(thick), thick), thick / 2., pal.accent, 1.)?;
+                                if grown > 0.02 { c.fill(rect(left + wide * k - 6. * grown, y - 6. * grown, 12. * grown, 12. * grown), 6. * grown, WHITE, 1.)?; }
+                                let at = seek.map_or(p.min(t.length), |s| (s * t.length as f32) as u32);
+                                c.text(&clock(at), rect(left, SONG + 74., 50., 14.), small, WHITE, 0.55)?;
                                 let end = clock(t.length);
                                 let w = c.width(&end, small);
-                                c.text(&end, rect(left + wide - w, SONG + 96., w + 2., 18.), small, WHITE, 0.55)
+                                c.text(&end, rect(left + wide - w, SONG + 74., w + 2., 14.), small, WHITE, 0.55)
                             })?;
                         }
                         slide(c, 3., &mut |c| {
-                            c.glow(HOVER, Self::buttons().iter().find(|b| b.1 == hit).map(|b| b.0), 18., WHITE, 0.12)?;
-                            for (n, (r, id, glyph)) in Self::buttons().into_iter().enumerate() {
-                                let glyph = if id != Hit::Toggle { glyph } else if t.playing { "\u{E769}" } else { "\u{E768}" };
+                            c.glow(HOVER, Self::buttons(t).iter().find(|b| b.1 == hit).map(|b| b.0), 18., WHITE, 0.12)?;
+                            for (r, id, glyph, _, on) in Self::buttons(t) {
+                                let n = [Hit::Previous, Hit::Toggle, Hit::Next, Hit::Shuffle, Hit::Repeat].iter().position(|b| *b == id).unwrap_or(0);
                                 let k = c.motion.to(PRESS, n as isize, if pressed == id { 0.8 } else { 1. }, if pressed == id { TOUCH } else { POP });
                                 // Previous and next lean the way they go.
-                                let lean = c.motion.to(LIFT, n as isize, if pressed == id { [-3., 0., 3.][n] } else { 0. }, if pressed == id { TOUCH } else { POP });
+                                let lean = c.motion.to(LIFT, n as isize, if pressed == id { [-3., 0., 3., 0., 0.][n] } else { 0. }, if pressed == id { TOUCH } else { POP });
                                 let (old, turn) = c.motion.swap(SIGN, n as isize, glyph);
-                                c.moved(k, ((r.left + r.right) / 2., (r.top + r.bottom) / 2.), (lean, 0.), 1., |c| icon(c, &old, turn, glyph, r, if id == Hit::Toggle { 19. } else { 15. }, WHITE, 1.))?;
+                                c.moved(k, ((r.left + r.right) / 2., (r.top + r.bottom) / 2.), (lean, 0.), 1., |c| icon(c, &old, turn, glyph, r, if id == Hit::Toggle { 19. } else { 15. }, if on { pal.accent } else { WHITE }, 1.))?;
+                                if on { c.fill(rect((r.left + r.right) / 2. - 2., r.bottom - 6., 4., 4.), 2., pal.accent, 1.)?; } // not by colour alone
                             }
                             Ok(())
                         })?;
@@ -870,6 +889,8 @@ impl App {
         let new = self.media.lock().unwrap().clone();
         let cover = |t: &Option<Track>| t.as_ref().and_then(|t| t.cover.as_ref().map(Arc::as_ptr));
         if cover(&new) != cover(&self.track) { let c = new.as_ref().and_then(|t| t.cover.as_ref()); self.cover = c.and_then(|c| self.canvas.bitmap(c).ok()); self.cover_colours = c.map(|c| image::palette(c)); let (old, live) = (self.melted.filter(|_| self.open.is_some() && self.canvas.motion.on), c.map(|c| image::melt(c))); self.melted = live.map(|m| (old.map_or(m, |o| o.0), m)); }
+        // Another song came while the line was held: that place meant nothing in it.
+        if !matches!((&self.track, &new), (Some(a), Some(b)) if b.seeks && b.position().is_some() && a.title == b.title && a.artist == b.artist) { self.seek = None; }
         self.track = new;
         let playing = self.playing().is_some();
         if let (false, Some(m)) = (playing, &mut self.melted) { m.0 = m.1; } // nothing would pour them in
@@ -951,7 +972,10 @@ impl App {
             // While it grows, its rows slide past the mouse, which does not point at any of them yet.
             Kind::Pill if self.open == Some(h) && self.canvas.motion.at_in(h.0 as isize, OPENED, 0) < 0.8 => Hit::None,
             Kind::Pill if self.open == Some(h) => {
-                if let Some(b) = Self::buttons().iter().find(|(r, ..)| self.track.is_some() && inside(&rect(r.left - 3., r.top - 3., 42., 42.), x, y)) { return b.1 } // they touch, so the highlight never blinks between them
+                if let Some(t) = &self.track {
+                    if let Some(b) = Self::buttons(t).iter().find(|(r, ..)| inside(&rect(r.left - 3., r.top - 3., 42., 42.), x, y)) { return b.1 } // they touch, so the highlight never blinks between them
+                    if t.seeks && t.position().is_some() && inside(&rect(LINE_AT.0 - 6., SONG + 58., LINE_AT.1 + 12., 22.), x, y) { return Hit::Seek }
+                }
                 self.rows(b).0.iter().find(|r| r.0.clicks() && inside(&r.1, x, y)).map_or(Hit::None, |r| Hit::Row(r.0))
             }
             Kind::Pill => Hit::None,
@@ -972,6 +996,7 @@ impl App {
     fn press(&mut self, h: HWND, l: LPARAM) {
         let hit = self.hit(h, l);
         self.pressed = (h, hit);
+        if hit == Hit::Seek { self.seek = self.seek_at(h, l); }
         self.close_peek();
         if let (Hit::App(n), Some((b, _))) = (hit, self.find(h)) {
             let (on, base) = (self.items(b), self.base());
@@ -1030,6 +1055,14 @@ impl App {
     }
     /// The button came up. True when that was a click and not the end of a drag.
     fn let_go(&mut self, h: HWND, l: LPARAM) -> bool {
+        if let (Some(k), Some(t)) = (self.seek.take().and_then(|_| self.seek_at(h, l)), &mut self.track) {
+            let ms = (k * t.length as f32) as u32;
+            t.jump(ms); // the line stays where it was let go until the player answers
+            let _ = self.send.send(Cmd::Seek(ms));
+            self.pressed = (HWND::default(), Hit::None);
+            self.draw_all(Kind::Pill);
+            return false
+        }
         let click = std::mem::replace(&mut self.pressed, (HWND::default(), Hit::None)) == (h, self.hit(h, l));
         let Some(d) = self.drag.take().filter(|d| d.moving) else { if let Some((b, k)) = self.find(h) { self.draw(b, k); } return click };
         self.held = None;
@@ -1055,6 +1088,9 @@ impl App {
             Hit::Previous => { let _ = self.send.send(Cmd::Previous); }
             Hit::Toggle => { let _ = self.send.send(Cmd::Toggle); }
             Hit::Next => { let _ = self.send.send(Cmd::Next); }
+            Hit::Shuffle => { let _ = self.send.send(Cmd::Shuffle); }
+            Hit::Repeat => { let _ = self.send.send(Cmd::Repeat); }
+            Hit::Seek => {} // press and let_go move it
             Hit::App(n) => {
                 let Some(i) = self.find(h).and_then(|(b, _)| self.items(b).get(n).cloned()) else { return };
                 let w = match i.slot {
@@ -1120,7 +1156,12 @@ impl App {
                 if extra > 0 { v.push((Hit::More, format!("{extra} more apps"), r(seat(base, &on, on.len()), SLOT))); }
                 v
             }
-            Kind::Pill => vec![(Hit::None, self.message(b).0, { let at = |id| self.canvas.motion.at_in(h.0 as isize, id, 0); rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)) })],
+            Kind::Pill => {
+                let at = |id| self.canvas.motion.at_in(h.0 as isize, id, 0);
+                let mut v = vec![(Hit::None, self.message(b).0, rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)))];
+                if let (true, Some(t)) = (self.open == Some(h), &self.track) { v.extend(Self::buttons(t).into_iter().map(|(r, hit, _, name, _)| (hit, name.to_string(), r))); }
+                v
+            }
             Kind::Clock => {
                 let (mut v, mut at) = (vec![], 0.);
                 for (i, n) in self.numbers.iter().enumerate() { let long = self.spread(h, n); v.push((Hit::Number(i), format!("{} {}", n.show.text, n.show.more), r(at, long))); at += long; }
@@ -2082,16 +2123,18 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             with(|a| {
                 if let Some((b, _)) = a.find(h) { let at = local(l, a.bars[b].scale, LIP); a.aim(h, Some(at)); }
                 a.carry(l);
-                let hit = a.hit(h, l);
+                a.drag_seek(h, l);
+                let hit = if a.seek.is_some() { Hit::Seek } else { a.hit(h, l) };
                 a.hovered(h, hit)
             });
             if let Some(p) = with(|a| a.pulled(h, l)).flatten() { let _ = ReleaseCapture(); stash::carry(&p); }
         }
-        WM_MOUSELEAVE => { with(|a| { if a.day.typing.is_none() { a.set_open(None); } a.aim(h, None); a.hovered(HWND::default(), Hit::None) }); }
+        WM_MOUSELEAVE => { with(|a| { if a.seek.is_some() { return } if a.day.typing.is_none() { a.set_open(None); } a.aim(h, None); a.hovered(HWND::default(), Hit::None) }); }
         WM_LBUTTONDOWN => { SetCapture(h); with(|a| a.press(h, l)); }
         WM_LBUTTONUP => {
             let click = with(|a| a.let_go(h, l)).unwrap_or(false);
             let _ = ReleaseCapture();
+            tell_leave(h); // the song line can be let go outside
             let (shift, control) = (w.0 & MK_SHIFT.0 as usize != 0, w.0 & MK_CONTROL.0 as usize != 0);
             if click { with(|a| { let hit = a.hit(h, l); if matches!(hit, Hit::App(_)) && shift { a.start_at(h, hit, control) } else { a.click(h, hit) } }); }
         }
@@ -2099,7 +2142,7 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_CHAR => { with(|a| a.typed(w.0 as u16)); }
         WM_KILLFOCUS => { with(|a| { if a.keyed.is_some_and(|k| k.0 == h) { a.keyed = None; a.hovered(HWND::default(), Hit::None); } }); with(|a| if a.day.typing.take().is_some() { if a.hover.0 != h { a.set_open(None); } a.draw_all(Kind::Pill); }); }
         // Another window took the mouse in the middle of a press.
-        WM_CAPTURECHANGED => { with(|a| { a.pressed = (HWND::default(), Hit::None); a.drag = None; a.held = None; a.draw_all(Kind::Apps); }); }
+        WM_CAPTURECHANGED => { with(|a| { a.pressed = (HWND::default(), Hit::None); a.drag = None; a.seek = None; a.held = None; a.draw_all(Kind::Apps); }); }
         WM_RBUTTONUP => { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); match with(|a| { let hit = a.hit(h, l); (hit, if let Hit::Tray(i) = hit { a.kept.get(i).map(|k| k.0.clone()) } else { None }) }) { Some((_, Some(icon))) => icon.right(), Some((hit, _)) => menu(h, hit, p), _ => {} } }
         WM_KEYDOWN => { if let Some((hit, p)) = with(|a| a.key(h, VIRTUAL_KEY(w.0 as u16))).flatten() { menu(h, hit, p) } }
         WM_GETOBJECT if l.0 as i32 == windows::Win32::UI::Accessibility::UiaRootObjectId => return access::answer(h, w, l),
@@ -2366,7 +2409,7 @@ fn main() -> Result<()> {
         let mut app = App { control: hub, canvas, bars: vec![], edge: if args.iter().any(|a| a == "--top") { Edge::Top } else { settings.edge }, alone: false, beside, desks: desks::read(), keyed: None, brink: None, calm: 0, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
-            pressed: (HWND::default(), Hit::None), drag: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
+            pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };

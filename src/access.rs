@@ -43,7 +43,7 @@ impl IRawElementProviderFragment_Impl for Root_Impl {
 impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
         let on = |r: &RECT| x >= r.left as f64 && x < r.right as f64 && y >= r.top as f64 && y < r.bottom as f64;
-        crate::parts(self.0).iter().position(|p| on(&p.at)).map_or_else(|| Ok(self.to_interface()), |n| button(self.0, n))
+        crate::parts(self.0).iter().rposition(|p| on(&p.at)).map_or_else(|| Ok(self.to_interface()), |n| button(self.0, n))
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> { crate::focused(self.0).map_or_else(nothing, |n| button(self.0, n)) }
 }
