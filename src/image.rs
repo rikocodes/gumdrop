@@ -51,7 +51,7 @@ pub fn moving(path: &HSTRING, side: u32) -> Result<Vec<(Image, u32)>> {
         if w * h == 0 || w * h > 1 << 24 { return Err(E_FAIL.into()) }
         let every = count.div_ceil(MOST);
         let short = w.min(h) as f32;
-        let side = (short * (ROOM / (w * h * 4) as f32 / count.div_ceil(every) as f32).sqrt()).min(short).min(side as f32).max(8.) as u32;
+        let side = (short * (ROOM / (w * h * 4) as f32 / count.div_ceil(every) as f32).sqrt()).max(8.).min(short).min(side as f32) as u32;
         let (mut sheet, mut v): (_, Vec<(Image, u32)>) = (vec![0u8; w * h * 4], vec![]);
         for n in 0..count {
             // A frame only holds what changes, and says what becomes of it afterwards.

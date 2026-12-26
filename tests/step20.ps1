@@ -44,7 +44,7 @@ try {
     "     closed: $(Spent) ms in 5 s"; $n = Island 'Now' $b; Move-To $n 60 20; Pump 1500; Shot "$pic-open" (Island 'Now' $b) 10; "     open: $(Spent) ms in 5 s, memory $([int]((Get-Process -Id $bar.Id).PrivateMemorySize64 / 1MB)) MB"; Leave $n; Pump 800
   }
   # A window over the whole screen hides the bar, and then nothing has to move.
-  $full = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = $b; BackColor = 'Black' }; $full.Show(); $full.Activate(); Pump 2500
+  $full = New-Object System.Windows.Forms.Form -Property @{ Text = 'Full'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = $b; BackColor = 'Black' }; $full.Show(); $full.Activate(); Pump 2500
   if ([N]::IsWindowVisible((Island 'Now' $b))) { '     not checked: the bar did not hide' } else { $c = Spent; Say "hidden: $c ms in 5 s" ($c -lt 15) }; $full.Close(); Pump 1500
   if ($bar.HasExited) { "FAIL bar closed, code $($bar.ExitCode)" }
 } finally { $back.Close(); Stop-Bar; Remove-Item -Recurse $box }
