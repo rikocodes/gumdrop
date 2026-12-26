@@ -38,8 +38,9 @@ try {
   Right $clock $m[0] $m[1]; "and a right click: $($ear.Heard -contains 0x205)"; Leave $clock
   # Notifications: the list, taking one away, taking all away.
   1..3 | ForEach-Object { Tell "Sender $_" "Message number $_, for a test" }; Pump 500; Key 14; Pump 700; Shot 'notes' $pill 6; $h3 = Tall $pill
-  Move-To $pill 100 200; Pump 300; Shot 'notes-over' $pill 6; Click $pill 346 200; Pump 700; $h2 = Tall $pill; "one less: $($h3 - $h2) units shorter"
-  Click $pill 190 ($h2 - 34); Pump 700; Shot 'notes-none' $pill 6; "all gone: $($h2 - (Tall $pill)) units shorter"; Key 14
+  # Counted from the end, because a song above the list moves it. A song that starts or ends spoils one round, never all three.
+  $less = foreach ($i in 1..3) { $h = Tall $pill; Move-To $pill 100 ($h - 66); Pump 300; Shot 'notes-over' $pill 6; Click $pill 346 ($h - 66); Pump 700; $h - (Tall $pill) }; "each one taken away makes it shorter by: $less"
+  Click $pill 190 ((Tall $pill) - 31); Pump 700; Shot 'notes-none' $pill 6; Key 14
   # The wheel on the signs next to the clock.
   $m = Middle-Of $clock 'Quick controls'; Move-To $clock $m[0] $m[1]; [N]::Send($clock, 0x20A, 7864320, 0, 0); Pump 500; $up = [Vol]::Get(); Shot 'volume' $pill 6
   [N]::Send($clock, 0x20A, -7864320, 0, 0); Pump 400; "wheel: $([math]::Round($volume * 100)) up to $([math]::Round($up * 100)) down to $([math]::Round([Vol]::Get() * 100))"; Leave $clock

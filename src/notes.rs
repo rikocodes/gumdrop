@@ -90,6 +90,21 @@ pub fn code(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Sends one notification of its own, reads it back and takes it away again. The others stay. cargo test one_of_our_own -- --ignored --nocapture
+    #[test] #[ignore] fn one_of_our_own() {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let l = UserNotificationListener::Current().unwrap();
+        let all = || -> Vec<Note> { l.GetNotificationsAsync(NotificationKinds::Toast).unwrap().join().unwrap().into_iter().filter_map(|n| read(&n).ok()).collect() };
+        let ours = |n: &&Note| n.title == "Gumdrop test";
+        let others = all().len();
+        std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tests/toast.ps1"]).status().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let n = all().iter().find(ours).cloned().expect("Windows shows it to us");
+        println!("from {}, {} others", n.app, others);
+        dismiss(Some(n.id));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert_eq!((all().iter().filter(ours).count(), all().len()), (0, others));
+    }
     #[test] fn codes() {
         for (t, c) in [("Your login code is 482913.", "482913"), ("G-482913 is your Google verification code.", "482913"), ("482 913 est votre code de vérification", "482913"),
             ("Use 123-456 as your one-time password", "123456"), ("Order 20261225 confirmed? Your code: 7741", "7741"), ("Su código es 5521", "5521")] {

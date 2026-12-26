@@ -11,7 +11,7 @@ pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: 
 const TILE: f32 = 56.;
 const SMALL: f32 = 54.; // the four buttons that open a page of Windows
 /// Windows has no public way to change these, so each opens the page that does.
-pub const PAGES: [(&str, &str, &str); 4] = [("\u{E709}", "Airplane", "ms-settings:network-airplanemode"), ("\u{E793}", "Night light", "ms-settings:nightlight"), ("\u{EC15}", "Cast", "ms-settings-connectabledevices:devicediscovery"), ("\u{E776}", "Access", "ms-settings:easeofaccess")];
+pub const PAGES: [(&str, &str, &str); 4] = [("\u{E709}", "Airplane", "ms-settings:network-airplanemode"), ("\u{E793}", "Night light", "ms-settings:nightlight"), ("\u{EC15}", "Cast", "ms-settings-connectabledevices:devicediscovery"), ("\u{E776}", "Accessibility", "ms-settings:easeofaccess")];
 const SLIDER: f32 = 44.;
 const CELL: f32 = 38.;
 const PER_ROW: usize = 8;
