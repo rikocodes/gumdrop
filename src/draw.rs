@@ -8,7 +8,7 @@ pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
-    pub motion: Motion, pub hold: bool, pub last: (RECT, f32), // `hold` draws without showing
+    pub motion: Motion, pub hold: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
 }
 /// What the shaders add to a finished picture: clouds of colour with their strength, how far a light has run around the outline, and sound bars at a place. In units.
 pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4] }
@@ -32,7 +32,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, last: Default::default() })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default() })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -81,7 +81,7 @@ impl Canvas {
         }
     }
     unsafe fn show(&self, h: HWND, r: RECT) -> Result<()> {
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (self.fade * 255.) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         UpdateLayeredWindow(h, None, Some(&POINT { x: r.left, y: r.top }), Some(&SIZE { cx: r.right - r.left, cy: r.bottom - r.top }), Some(self.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA)
     }
     /// The canvas as plain bytes, once Windows has finished drawing into it.

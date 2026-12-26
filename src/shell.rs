@@ -74,9 +74,9 @@ fn may_end(exe: &str) -> bool { let n = exe.rsplit('\\').next().unwrap_or("").to
 pub fn end(pid: u32) -> Result<()> { unsafe { let p = OpenProcess(PROCESS_TERMINATE, false, pid)?; let r = TerminateProcess(p, 1); let _ = CloseHandle(p); r } }
 /// Clears the desktop, or brings the windows back when it is clear.
 pub fn toggle_desktop() {
-    // Straight to Explorer's own taskbar. The documented way asks the first taskbar it finds, which can be the window of our tray.
+    // Straight to Explorer's own taskbar. The documented way, ToggleDesktop, clears the desktop but does not bring the windows back here.
     const TOGGLE: usize = 407;
-    if let Some(t) = taskbars().first() { unsafe { let _ = PostMessageW(Some(*t), WM_COMMAND, WPARAM(TOGGLE), LPARAM(0)); } }
+    if let Some(t) = taskbars().iter().find(|t| program(**t).to_lowercase().ends_with("explorer.exe")) { unsafe { let _ = PostMessageW(Some(*t), WM_COMMAND, WPARAM(TOGGLE), LPARAM(0)); } }
 }
 pub fn icon(app: &str, size: i32) -> Option<Image> {
     let (id, exe) = app.split_once('|')?;

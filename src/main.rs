@@ -32,6 +32,7 @@ mod wifi;
 use draw::*;
 use media::{Cmd, Track};
 use day::Row;
+use store::Edge;
 use motion::{FOLD, GLIDE, GROW, POP, TOUCH};
 use notes::Note;
 use std::{cell::RefCell, collections::HashMap, sync::{atomic::Ordering::SeqCst, Arc}, time::{Duration, Instant}};
@@ -71,6 +72,7 @@ const TIMER_SOUND: usize = 8;
 const TIMER_LANGUAGE: usize = 9;
 const TIMER_PEEK: usize = 10;
 const TIMER_UNPEEK: usize = 11;
+const TIMER_AWAY: usize = 12;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -93,19 +95,20 @@ enum Mark { Closed, Open, Small }
 struct Item { slot: Slot, id: isize, windows: Vec<HWND>, app: String, pin: Option<usize>, mark: Mark, name: Option<String> }
 impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else { SLOT } } }
 
-struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, islands: [HWND; 3], covered: bool }
+struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND } // `brink` lies along the edge and brings a hidden bar back
 /// A window on its way in, or the picture of one on its way out.
 struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, seconds: f32, from: (f32, f32), pieces: Vec<Rect>, pal: image::Palette }
 struct Drag { island: HWND, id: isize, start: f32, x: f32, moving: bool }
 // Names for the things that move.
 const WIDE: u32 = 1; const TALL: u32 = 2; const SAID: u32 = 3; const HOVER: u32 = 4; const ACTIVE: u32 = 5; const SEAT: u32 = 6; const SIZE: u32 = 7; const PRESS: u32 = 8;
-const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34;
+const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34; const AWAY: u32 = 35;
 
 /// What stands in front of the pill's words.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Lead { Nothing, Song, Timer, Code, Sign(&'static str) }
+enum Lead { Nothing, Name, Song, Timer, Code, Sign(&'static str) }
 struct App {
-    control: HWND, canvas: Canvas, bars: Vec<Bar>, top: bool, beside: bool,
+    control: HWND, canvas: Canvas, bars: Vec<Bar>, edge: Edge, alone: bool, beside: bool, // `alone` when only one of the screens has a bar
+    brink: Option<usize>, calm: u32, // the bar whose edge the mouse is at, and for how many ticks nobody needed one
     peek: switcher::Switcher, peeking: Option<(HWND, isize)>, // the previews, and the icon they belong to
     windows: Vec<shell::Window>, active: HWND, recent: Vec<HWND>, flashing: Vec<HWND>, icons: HashMap<String, Option<ID2D1Bitmap>>,
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
@@ -157,16 +160,29 @@ fn grouped(places: Vec<(Slot, Option<usize>)>, windows: &[(&str, bool)]) -> Vec<
 }
 /// `small` says for each window whether it is minimized.
 fn mark(small: impl Iterator<Item = bool>) -> Mark { small.fold(Mark::Closed, |m, s| if !s { Mark::Open } else if m == Mark::Closed { Mark::Small } else { m }) }
-/// The mark under the icon at `x`. The app in front has the bright line instead.
-fn draw_mark(c: &mut Canvas, id: isize, x: f32, m: Mark, front: bool, many: bool, colour: [f32; 3]) -> Result<()> {
+/// The mark under the icon at `x`, `y`. The app in front has the bright line instead.
+fn draw_mark(c: &mut Canvas, id: isize, (x, y): (f32, f32), m: Mark, front: bool, many: bool, colour: [f32; 3]) -> Result<()> {
     let there = c.motion.to(MARK, id, (m != Mark::Closed && !front) as u8 as f32, TOUCH);
     let hollow = c.motion.to(DIM, id, (m == Mark::Small) as u8 as f32, FOLD);
     let apart = c.motion.to(MANY, id, many as u8 as f32, GLIDE) * 3.5; // two for more than one window
-    if there > 0.02 { for d in [-apart, apart].into_iter().take(1 + (apart > 0.1) as usize) { c.dot(x + SLOT / 2. + d, 36.75, hollow, there, colour, there)?; } }
+    if there > 0.02 { for d in [-apart, apart].into_iter().take(1 + (apart > 0.1) as usize) { c.dot(x + SLOT / 2. + d, y + 36.75, hollow, there, colour, there)?; } }
     Ok(())
 }
 /// Never the same as a window's, because those are positive.
 fn pin_id(app: &str) -> isize { use std::hash::*; let mut h = DefaultHasher::new(); app.hash(&mut h); -((h.finish() >> 2) as isize) - 1 }
+/// What Windows calls a screen, and where it is.
+fn screen(m: HMONITOR) -> (String, RECT) {
+    let mut i = MONITORINFOEXW::default();
+    i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    unsafe { let _ = GetMonitorInfoW(m, &mut i as *mut _ as _); }
+    (String::from_utf16_lossy(&i.szDevice).trim_end_matches('\0').into(), i.monitorInfo.rcMonitor)
+}
+fn screens() -> Vec<HMONITOR> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); TRUE }
+    let mut v: Vec<HMONITOR> = vec![];
+    unsafe { let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut v as *mut _ as _)); }
+    v
+}
 fn covers(w: &RECT, m: &RECT) -> bool { w.left <= m.left && w.top <= m.top && w.right >= m.right && w.bottom >= m.bottom }
 fn date() -> String {
     let t = unsafe { GetLocalTime() };
@@ -182,8 +198,8 @@ impl App {
     }
     fn playing(&self) -> Option<&Track> { self.track.as_ref().filter(|t| t.playing) }
     fn items(&self, b: usize) -> Vec<Item> {
-        let windows: Vec<_> = self.windows.iter().map(|w| (w.app.as_str(), self.settings.everywhere || w.monitor == self.bars[b].monitor)).collect();
-        let (places, group, names) = (arrange(&self.settings.apps, &windows), self.settings.has("group"), self.settings.has("names"));
+        let windows: Vec<_> = self.windows.iter().map(|w| (w.app.as_str(), self.settings.everywhere || self.alone || w.monitor == self.bars[b].monitor)).collect();
+        let (places, group, names) = (arrange(&self.settings.apps, &windows), self.settings.has("group"), self.settings.has("names") && !self.edge.side());
         let places = if group { grouped(places, &windows) } else { places.into_iter().map(|(s, p)| (s, p, if let Slot::Win(w) = s { vec![w] } else { vec![] })).collect() };
         places.into_iter().map(|(slot, pin, all)| match slot {
             Slot::Pin(p) => { let app = &self.settings.apps[p].app; Item { slot, id: pin_id(app), windows: vec![], app: app.clone(), pin, name: None,
@@ -210,7 +226,8 @@ impl App {
     /// The icons there is room for, and how many more there are.
     fn shown(&self, b: usize) -> (Vec<Item>, usize) {
         let (mut v, b) = (self.items(b), &self.bars[b]);
-        let n = fits(&v, (b.area.right - b.area.left) as f32 / b.scale / 2. - OPEN.0 / 2. - GAP * 2.);
+        let half = if self.edge.side() { b.area.bottom - b.area.top } else { b.area.right - b.area.left } as f32 / b.scale / 2.;
+        let n = fits(&v, half - if self.edge.side() { HEIGHT } else { OPEN.0 } / 2. - GAP * 2.);
         let extra = v.len() - n;
         v.truncate(n);
         (v, extra)
@@ -221,7 +238,7 @@ impl App {
     /// What the pill says at rest, and what stands in front of it.
     fn message(&self, bar: usize) -> (String, Lead) {
         if let (Some((b, Kind::Apps)), Hit::App(i)) = (self.find(self.hover.0), self.hover.1) {
-            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Nothing) } }
+            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
         if self.drop_here { return ("Drop to keep it here".into(), Lead::Sign("\u{E896}")) }
         if let Some(t) = &self.told { return (t.clone(), Lead::Sign("\u{E73E}")) }
@@ -253,48 +270,98 @@ impl App {
     fn target(&mut self, bar: usize) -> (f32, f32) {
         if self.open == Some(self.bars[bar].islands[1]) { return (OPEN.0, self.rows(bar).1) }
         let (s, lead) = self.message(bar);
+        // At the side there is no room for words that stay.
+        if self.edge.side() && matches!(lead, Lead::Nothing | Lead::Song | Lead::Timer) { return (HEIGHT, HEIGHT) }
         // A song keeps one width, so the pill does not jump with every lyric.
-        (match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + 58.).clamp(120., 440.) }, HEIGHT)
+        (match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing | Lead::Name => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + 58.).clamp(120., 440.) }, HEIGHT)
     }
 
     /// Builds the islands for every monitor. Also used when monitors change.
     fn build(&mut self) -> Result<()> {
-        unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); TRUE }
-        let mut monitors: Vec<HMONITOR> = vec![];
+        let mut monitors = screens();
         unsafe {
             for b in self.bars.drain(..) {
                 SHAppBarMessage(ABM_REMOVE, &mut appbar(b.islands[0]));
+                if !b.brink.is_invalid() { let _ = DestroyWindow(b.brink); }
                 for h in b.islands { let _ = RevokeDragDrop(h); self.canvas.motion.forget(h.0 as isize); let _ = DestroyWindow(h); }
             }
-            let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut monitors as *mut _ as _));
             let inst = GetModuleHandleW(None)?;
+            let all = monitors.len();
+            // When the chosen screen is not connected, the others have the bar.
+            if monitors.iter().any(|m| screen(*m).0 == self.settings.screen) { monitors.retain(|m| screen(*m).0 == self.settings.screen); }
+            self.alone = monitors.len() < all;
+            let hides = self.settings.has("hide");
             for m in monitors {
-                let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-                let _ = GetMonitorInfoW(m, &mut i);
+                let area = screen(m).1;
                 let (mut dpi, mut y) = (96, 96);
                 let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
                 let island = |name| CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarIsland"), name, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None);
-                let b = Bar { monitor: m, area: i.rcMonitor, scale: dpi as f32 / 96. * self.settings.size() as f32 / 100., palette: shell::palette(i.rcMonitor), islands: [island(w!("Apps"))?, island(w!("Now"))?, island(w!("Clock"))?], covered: false };
+                let b = Bar { monitor: m, area, scale: dpi as f32 / 96. * self.settings.size() as f32 / 100., palette: shell::palette(area), islands: [island(w!("Apps"))?, island(w!("Now"))?, island(w!("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() } };
                 stash::accept(b.islands[1]);
                 if self.beside { self.bars.push(b); continue }
                 // Reserves the strip, so maximised windows stop at the islands.
                 let mut a = appbar(b.islands[0]);
                 a.uCallbackMessage = MSG_APPBAR;
                 SHAppBarMessage(ABM_NEW, &mut a);
-                a.uEdge = if self.top { ABE_TOP } else { ABE_BOTTOM };
+                if hides { self.bars.push(b); continue }
+                a.uEdge = [ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT][self.edge as usize];
                 a.rc = b.area;
                 let strip = ((HEIGHT + GAP * 2.) * b.scale) as i32;
-                if self.top { a.rc.bottom = a.rc.top + strip } else { a.rc.top = a.rc.bottom - strip }
+                match self.edge { Edge::Bottom => a.rc.top = a.rc.bottom - strip, Edge::Top => a.rc.bottom = a.rc.top + strip, Edge::Left => a.rc.right = a.rc.left + strip, Edge::Right => a.rc.left = a.rc.right - strip }
                 SHAppBarMessage(ABM_SETPOS, &mut a);
                 self.bars.push(b);
             }
         }
         self.refresh();
         for i in 0..self.bars.len() { for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw(i, k); } self.show(i); }
+        self.arm_away();
         Ok(())
     }
+
+    // ---- Stepping aside ----
+    /// A line two pixels thick, too faint to see, along the edge of the screen.
+    fn brink_at(&self, a: RECT, s: f32) -> Result<HWND> {
+        let (t, w, h) = ((2. * s) as i32, a.right - a.left, a.bottom - a.top);
+        let (x, y, w, h) = match self.edge { Edge::Bottom => (a.left, a.bottom - t, w, t), Edge::Top => (a.left, a.top, w, t), Edge::Left => (a.left, a.top, t, h), Edge::Right => (a.right - t, a.top, t, h) };
+        unsafe {
+            let b = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarEdge"), None, WS_POPUP, x, y, w, h, None, None, Some(GetModuleHandleW(None)?.into()), None)?;
+            SetLayeredWindowAttributes(b, COLORREF(0), 1, LWA_ALPHA)?;
+            let _ = ShowWindow(b, SW_SHOWNA);
+            Ok(b)
+        }
+    }
+    /// Looks now and then whether the bar can go. It sleeps while they are all gone.
+    fn arm_away(&mut self) {
+        self.calm = 0;
+        unsafe { if self.settings.has("hide") && self.bars.iter().any(|b| !b.away) { SetTimer(Some(self.control), TIMER_AWAY, 300, None); } else { let _ = KillTimer(Some(self.control), TIMER_AWAY); } }
+    }
+    /// Someone looks at this bar, points at it, or it has something to say.
+    fn needed(&self, b: usize) -> bool {
+        self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b)
+            || self.peek.open || self.drag.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
+    }
+    fn leave_edge(&mut self) {
+        if (0..self.bars.len()).any(|b| !self.bars[b].away && self.needed(b)) { self.calm = 0; return }
+        self.calm += 1;
+        if self.calm < 3 { return }
+        for b in 0..self.bars.len() { self.step_aside(b, true); }
+        self.arm_away();
+    }
+    /// Brings a bar back to the edge.
+    fn come(&mut self, b: usize) { if self.bars.get(b).is_some_and(|b| b.away) { self.step_aside(b, false); } self.arm_away(); }
+    fn come_all(&mut self) { for b in 0..self.bars.len() { self.come(b); } }
+    fn step_aside(&mut self, b: usize, away: bool) {
+        if std::mem::replace(&mut self.bars[b].away, away) == away { return }
+        for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw(b, k); }
+        if !away { self.show(b); }
+        self.animate();
+    }
+    /// Fully gone, and not only on its way.
+    fn gone_aside(&self, b: usize, h: HWND) -> bool { self.bars[b].away && (!self.canvas.motion.on || self.canvas.motion.at_in(h.0 as isize, AWAY, 0) > 0.99) }
+
     fn show(&self, i: usize) {
-        for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
+        if !self.bars[i].brink.is_invalid() { unsafe { let _ = ShowWindow(self.bars[i].brink, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
+        for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
     }
     /// Reads the open windows again and redraws what that changes.
     fn refresh(&mut self) {
@@ -346,11 +413,12 @@ impl App {
     fn draw_all(&mut self, k: Kind) { for i in 0..self.bars.len() { self.draw(i, k); } }
 
     fn draw(&mut self, i: usize, kind: Kind) {
-        if self.bars[i].covered { return }
-        let (area, s, h) = (self.bars[i].area, self.bars[i].scale, self.bars[i].islands[kind as usize]);
-        let full = (area.right - area.left) as f32 / s;
+        let (area, s, h, side) = (self.bars[i].area, self.bars[i].scale, self.bars[i].islands[kind as usize], self.edge.side());
+        if self.bars[i].covered || self.gone_aside(i, h) { return }
+        let (across, down) = ((area.right - area.left) as f32 / s, (area.bottom - area.top) as f32 / s);
+        let full = if side { down } else { across };
         let target = if kind == Kind::Pill { self.target(i) } else { Default::default() };
-        let time_width = if kind == Kind::Clock { self.canvas.width(&time(), Font { bold: true, ..TEXT }) } else { 0. };
+        let time_width = if side { time().split(':').count() as f32 * 17. - 12. } else if kind == Kind::Clock { self.canvas.width(&time(), Font { bold: true, ..TEXT }) } else { 0. };
         let mut pal = self.bars[i].palette;
         // The pill takes on the colours of the song's cover.
         if let (Kind::Pill, Some(p), true) = (kind, self.cover_colours, self.playing().is_some() || self.open == Some(h)) { pal = p; }
@@ -359,26 +427,30 @@ impl App {
         let m = &mut self.canvas.motion;
         let pal = image::Palette { back: m.colour(BACK, pal.back), accent: m.colour(ACCENT, pal.accent) };
         let (mut open, mut apps, mut extra) = (0., vec![], 0);
-        let (x, w, ht) = match kind {
+        // How far along the edge it starts.
+        let (at, w, ht) = match kind {
             Kind::Apps => {
                 (apps, extra) = self.shown(i);
-                (GAP, self.canvas.motion.to(WIDE, 0, seat(&apps, apps.len()) + 4. + if extra > 0 { SLOT } else { 0. }, GLIDE), HEIGHT)
+                let long = self.canvas.motion.to(WIDE, 0, seat(&apps, apps.len()) + 4. + if extra > 0 { SLOT } else { 0. }, GLIDE);
+                if side { (GAP, HEIGHT, long) } else { (GAP, long, HEIGHT) }
             }
             Kind::Pill => {
                 let feel = if target.1 > HEIGHT { GROW } else if target.0 < m.at(WIDE, 0) { FOLD } else { GLIDE };
                 let (w, ht) = (m.to(WIDE, 0, target.0, feel), m.to(TALL, 0, target.1, feel).max(HEIGHT));
                 open = m.to(OPENED, 0, (target.1 > HEIGHT) as u8 as f32, feel).clamp(0., 1.);
-                ((full - w) / 2. + m.at(SHAKE, 0), w, ht)
+                ((full - if side { ht } else { w }) / 2. + m.at(SHAKE, 0), w, ht)
             }
             Kind::Clock => { 
                 let over = if let (true, Hit::Number(n)) = (self.hover.0 == h, self.hover.1) { Some(n) } else { None };
-                for (i, n) in self.numbers.iter().enumerate() { self.canvas.motion.from(SPREAD, n.id, 0., n.width() + if over == Some(i) { n.more + 8. } else { 0. }, GLIDE); }
-                let w = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.language.1 + self.status_width() + time_width + 28., GLIDE);
-                (full - w - GAP, w, HEIGHT)
+                for (i, n) in self.numbers.iter().enumerate() { self.canvas.motion.from(SPREAD, n.id, 0., if side { HEIGHT } else { n.width() + if over == Some(i) { n.more + 8. } else { 0. } }, GLIDE); }
+                let long = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.language_room() + self.status_width() + time_width + 28., GLIDE);
+                if side { (full - long - GAP, HEIGHT, long) } else { (full - long - GAP, long, HEIGHT) }
             }
         };
-        let y = if self.top { GAP } else { (area.bottom - area.top) as f32 / s - GAP - ht };
-        let at = pixels(area, s, rect(x, y, w, ht));
+        let away = self.canvas.motion.to(AWAY, 0, self.bars[i].away as u8 as f32, if self.bars[i].away { FOLD } else { GLIDE }).clamp(0., 1.);
+        let (x, y) = match self.edge { Edge::Bottom => (at, down - GAP - ht), Edge::Top => (at, GAP), Edge::Left => (GAP, at), Edge::Right => (across - GAP - w, at) };
+        let out = self.edge.out();
+        let at = pixels(area, s, rect(x + out.0 * 26. * away, y + out.1 * 26. * away, w, ht));
         let hit = if self.hover.0 == h { self.hover.1 } else { Hit::None };
         let pressed = if self.pressed.0 == h { self.pressed.1 } else { Hit::None };
         let (message, lead) = if kind == Kind::Pill { self.message(i) } else { (String::new(), Lead::Nothing) };
@@ -386,42 +458,49 @@ impl App {
         let code_left = self.note_until.map_or(0., |t| t.saturating_duration_since(Instant::now()).as_secs_f32() / CODE);
         let ring = self.timer.map(|t| self.left(t).as_secs_f32() / self.timer_length.max(1.));
         let (lead_width, glyphs) = (self.lead(h), self.glyphs());
-        let (quick, language) = (lead_width + self.language.1, &self.language.0);
+        let (quick, language) = (lead_width + self.language_room(), &self.language.0);
         let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
         let (signs, badges) = (&self.signs, &self.badges);
-        let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.top);
+        let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
+        self.canvas.fade = 1. - away;
         let r = self.canvas.paint(h, at, LIP, s, |c| {
             // Too faint to see, but it makes the edge of the screen part of the island, so a click there still lands.
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
-            c.plate(rect(if kind == Kind::Clock { lead_width } else { 0. }, 0., w - if kind == Kind::Clock { lead_width } else { 0. }, ht), HEIGHT / 2. + 6. * open, LIP, pal)?;
+            let lead_room = if kind == Kind::Clock { lead_width } else { 0. };
+            c.plate(if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open, LIP, pal)?;
             let press = |c: &mut Canvas, n: isize, on: bool| c.motion.to(PRESS, n, if on { 0.86 } else { 1. }, if on { TOUCH } else { POP });
             match kind {
                 Kind::Apps => {
-                    let plate = |n: usize| rect(seat(&apps, n) + 2., 4., apps[n].wide() - 4., HEIGHT - 8.);
+                    // Where something `v` along the island is, and the plate behind it.
+                    let spot = |v: f32| if side { (0., v) } else { (v, 0.) };
+                    let under = |v: f32, long: f32| if side { rect(4., v + 2., HEIGHT - 8., long - 4.) } else { rect(v + 2., 4., long - 4., HEIGHT - 8.) };
+                    let plate = |n: usize| under(seat(&apps, n), apps[n].wide());
                     let front = apps.iter().position(|a| a.windows.contains(&active));
                     c.glow(ACTIVE, front.map(plate), 12., pal.accent, 0.16)?;
                     let last = seat(&apps, apps.len());
-                    c.glow(HOVER, match hit { Hit::Start => Some(rect(6., 4., SLOT - 4., HEIGHT - 8.)), Hit::More => Some(rect(last + 2., 4., SLOT - 4., HEIGHT - 8.)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
+                    c.glow(HOVER, match hit { Hit::Start => Some(under(4., SLOT)), Hit::More => Some(under(last, SLOT)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
                     let busy = |a: &Item| a.windows.iter().find_map(|w| signs.get(&(w.0 as isize)).filter(|s| s.state != tray::STILL));
-                    c.glow(LINE, front.filter(|n| busy(&apps[*n]).is_none()).map(|n| rect(seat(&apps, n) + 15., 35.5, 14., 2.5)), 1.25, pal.accent, 1.)?;
+                    c.glow(LINE, front.filter(|n| busy(&apps[*n]).is_none()).map(|n| { let (x, y) = spot(seat(&apps, n)); rect(x + 15., y + 35.5, 14., 2.5) }), 1.25, pal.accent, 1.)?;
                     let k = press(c, 0, pressed == Hit::Start);
                     // The four squares draw apart under the mouse.
                     let far = c.motion.to(LIFT, 0, (hit == Hit::Start) as u8 as f32, GLIDE);
-                    c.moved(k, (4. + SLOT / 2., MID), (0., 0.), 1., |c| { for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] { let d = 4. + far; c.fill(rect(4. + SLOT / 2. + dx * d - 3.5, MID + dy * d - 3.5, 7., 7.), 1.5 + far * 1.5, pal.accent, 1.)?; } Ok::<(), Error>(()) })?;
-                    let one = |c: &mut Canvas, id: isize, app: &str, x: f32, size: f32, a: f32, calls: bool, badge: Option<&ID2D1Bitmap>| -> Result<()> {
+                    let (x, y) = spot(4.);
+                    c.moved(k, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| { for (dx, dy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] { let d = 4. + far; c.fill(rect(x + SLOT / 2. + dx * d - 3.5, y + MID + dy * d - 3.5, 7., 7.), 1.5 + far * 1.5, pal.accent, 1.)?; } Ok::<(), Error>(()) })?;
+                    let one = |c: &mut Canvas, id: isize, app: &str, v: f32, size: f32, a: f32, calls: bool, badge: Option<&ID2D1Bitmap>| -> Result<()> {
+                        let (x, y) = spot(v);
                         match icons.get(app) {
-                            Some(Some(b)) => c.moved(size, (x + SLOT / 2., MID), (0., 0.), a, |c| c.picture(b, rect(x + (SLOT - ICON) / 2., 10., ICON, ICON), 0., 1.)),
-                            _ => c.moved(size, (x + SLOT / 2., MID), (0., 0.), a, |c| c.text("\u{E737}", rect(x + 2., 3., SLOT - 4., HEIGHT - 8.), Font { size: 16., icons: true, centre: true, bold: false }, WHITE, 0.9)),
+                            Some(Some(b)) => c.moved(size, (x + SLOT / 2., y + MID), (0., 0.), a, |c| c.picture(b, rect(x + (SLOT - ICON) / 2., y + 10., ICON, ICON), 0., 1.)),
+                            _ => c.moved(size, (x + SLOT / 2., y + MID), (0., 0.), a, |c| c.text("\u{E737}", rect(x + 2., y + 3., SLOT - 4., HEIGHT - 8.), Font { size: 16., icons: true, centre: true, bold: false }, WHITE, 0.9)),
                         }?;
                         let mark = c.motion.from(BADGE, id, 0., calls as u8 as f32, POP);
-                        if mark > 0.02 { let d = 4. * mark; c.fill(rect(x + 34. - d, 10. - d, d * 2., d * 2.), d, AMBER, 1.)?; }
+                        if mark > 0.02 { let d = 4. * mark; c.fill(rect(x + 34. - d, y + 10. - d, d * 2., d * 2.), d, AMBER, 1.)?; }
                         // What the app itself hangs on its icon, such as how many messages wait.
                         let there = c.motion.from(UNREAD, id, 0., badge.is_some() as u8 as f32, POP);
-                        if let (Some(b), true) = (badge, there > 0.02) { c.moved(there, (x + 32., 28.), (0., 0.), a, |c| c.picture(b, rect(x + 24., 20., 16., 16.), 0., 1.))?; }
+                        if let (Some(b), true) = (badge, there > 0.02) { c.moved(there, (x + 32., y + 28.), (0., 0.), a, |c| c.picture(b, rect(x + 24., y + 20., 16., 16.), 0., 1.))?; }
                         Ok(())
                     };
                     for (id, app, _) in gone.iter().filter(|g| g.2 == monitor) {
@@ -433,25 +512,60 @@ impl App {
                     for (n, a) in apps.iter().enumerate() {
                         let (id, pin) = (a.id, matches!(a.slot, Slot::Pin(_)));
                         if held == Some(id) { continue }
-                        let x = c.motion.to(SEAT, id, seat(&apps, n), GLIDE);
+                        let v = c.motion.to(SEAT, id, seat(&apps, n), GLIDE);
+                        let (x, y) = spot(v);
                         let k = c.motion.from(SIZE, id, if pin { 1. } else if a.pin.is_some() { 0.8 } else { 0. }, 1., POP) * press(c, id, pressed == Hit::App(n));
                         let up = c.motion.to(LIFT, id, if hit == Hit::App(n) && drag.is_none() { 1. } else { 0. }, GLIDE);
                         let work = busy(a);
-                        draw_mark(c, id, x, a.mark, front == Some(n) || work.is_some(), a.windows.len() > 1, pal.accent)?;
+                        draw_mark(c, id, (x, y), a.mark, front == Some(n) || work.is_some(), a.windows.len() > 1, pal.accent)?;
                         let seen = c.motion.from(WORK, id, 0., work.is_some() as u8 as f32, TOUCH);
                         if let (Some(w), true) = (work, seen > 0.02) {
                             // How far a download is. One that cannot tell fills the whole line, faintly.
                             let (colour, solid) = match w.state { tray::FAILED => ([0.95, 0.35, 0.35], 1.), tray::PAUSED => (AMBER, 1.), tray::UNKNOWN => (pal.accent, 0.5), _ => (pal.accent, 1.) };
                             let part = c.motion.from(DONE, id, 0., if w.state == tray::UNKNOWN { 1. } else { w.part }, GLIDE).clamp(0., 1.);
-                            c.fill(rect(x + 10., 35.5, 24., 3.), 1.5, WHITE, 0.18 * seen)?;
-                            c.fill(rect(x + 10., 35.5, (24. * part).max(3.), 3.), 1.5, colour, solid * seen)?;
+                            c.fill(rect(x + 10., y + 35.5, 24., 3.), 1.5, WHITE, 0.18 * seen)?;
+                            c.fill(rect(x + 10., y + 35.5, (24. * part).max(3.), 3.), 1.5, colour, solid * seen)?;
                         }
                         let hop = c.motion.at(DIP, id) - c.motion.at(JUMP, id).abs();
-                        c.moved(1., (0., 0.), (0., hop - up * 1.5), 1., |c| one(c, id, &a.app, x, k * (1. + up * 0.07), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
+                        c.moved(1., (0., 0.), (0., hop - up * 1.5), 1., |c| one(c, id, &a.app, v, k * (1. + up * 0.07), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
                         if let Some(t) = &a.name { c.text(t, rect(x + 40., 0., a.wide() - 50., HEIGHT), Font { size: 12., ..TEXT }, WHITE, if front == Some(n) { 1. } else { 0.8 } * k.min(1.))?; }
                     }
                     if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { one(c, a.id, &a.app, d.x, 1.15, 1., false, badge(a))?; }
-                    if extra > 0 { let k = press(c, 1, pressed == Hit::More); c.moved(k, (last + SLOT / 2., MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(last, 0., SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
+                    if extra > 0 { let k = press(c, 1, pressed == Hit::More); let (x, y) = spot(last); c.moved(k, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(x, y, SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
+                }
+                // The same things under each other.
+                Kind::Clock if side => {
+                    let part = |a: f32, b: f32| rect(4., a + 3., HEIGHT - 8., b - a - 6.);
+                    c.glow(HOVER, match hit { Hit::Language => Some(part(lead_width, quick)), Hit::Status => Some(part(quick, split)), Hit::Clock => Some(part(split, ht)), _ => None }, 14., WHITE, 0.10)?;
+                    let far = c.motion.to(STRIP, 0, (hit == Hit::Desktop) as u8 as f32, GLIDE);
+                    if far > 0.02 { let k = press(c, 4, pressed == Hit::Desktop); c.fill(rect(MID - 9. * far * k, ht - 6.5, 18. * far * k, 2.5), 1.25, pal.accent, far)?; }
+                    let small = Font { size: 10., centre: true, ..TEXT };
+                    let mut y = 0.;
+                    for (i, n) in numbers.iter().enumerate() {
+                        let (long, b) = (c.motion.at(SPREAD, n.id).max(0.), &n.show);
+                        let (there, over) = ((long / HEIGHT).min(1.), c.motion.to(MORE, n.id, (hit == Hit::Number(i)) as u8 as f32, TOUCH));
+                        let (k, top) = (press(c, n.id, pressed == Hit::Number(i)), y);
+                        let tint = if b.part.or(b.past.last().copied()).is_some_and(|p| p > 0.9) { AMBER } else { pal.accent };
+                        c.moved(1., (0., 0.), (0., 0.), there, |c| c.plate(rect(0., top, HEIGHT, long), (HEIGHT / 2.).min(long / 2.), LIP, pal))?;
+                        c.moved(k * there, (MID, top + long / 2.), (0., 0.), there * there, |c| {
+                            c.fill(rect(4., top + 4., HEIGHT - 8., HEIGHT - 8.), HEIGHT / 2. - 4., WHITE, 0.08 * over)?;
+                            if let Some(p) = b.part { c.ring(MID, top + 15., 6., p, tint)?; }
+                            else if !b.past.is_empty() {
+                                let most = b.past.iter().fold(0.25, |a: f32, v| a.max(*v));
+                                for (j, v) in b.past.iter().enumerate() { let v = (v / most).clamp(0., 1.) * 11. + 2.; c.fill(rect(MID - b.past.len() as f32 * 1.75 + j as f32 * 3.5, top + 21. - v, 2.5, v), 1.25, tint, 0.35 + 0.6 * j as f32 / board::PAST as f32)?; }
+                            }
+                            else if !b.sign.is_empty() { c.text(b.sign, rect(0., top + 6., HEIGHT, 18.), Font { size: 13., icons: true, centre: true, bold: false }, tint, 0.95)?; }
+                            c.text(&b.text, rect(3., top + 22., HEIGHT - 6., 15.), small, WHITE, 0.92)
+                        })?;
+                        y += long + GAP * there;
+                    }
+                    let k = press(c, 3, pressed == Hit::Language);
+                    c.moved(k, (MID, (lead_width + quick) / 2.), (0., 0.), 1., |c| c.text(language, rect(2., lead_width + 4., HEIGHT - 4., (quick - lead_width - 4.).max(0.)), Font { size: 11., ..small }, WHITE, 0.92))?;
+                    let k = press(c, 1, pressed == Hit::Status);
+                    c.moved(k, (MID, (quick + split) / 2.), (0., 0.), 1., |c| { for (i, g) in glyphs.iter().enumerate() { let (old, k) = c.motion.swap(SAID, i as isize, g); icon(c, &old, k, g, rect(0., quick + 7. + i as f32 * 24., HEIGHT, 24.), 15., WHITE, 0.92)?; } Ok::<(), Error>(()) })?;
+                    let k = press(c, 2, pressed == Hit::Clock);
+                    let rows = (ht - split - 16.) / 17.;
+                    c.moved(k, (MID, (split + ht) / 2.), (0., 0.), 1., |c| { for (i, t) in time().split(':').enumerate().take(rows.round() as usize) { c.roll(SAID + 100 + i as u32, t, rect(0., split + 6. + i as f32 * 17., HEIGHT, 18.), Font { bold: i == 0, centre: true, ..TEXT }, WHITE, 0.95)?; } Ok::<(), Error>(()) })?
                 }
                 Kind::Clock => {
                     c.glow(HOVER, match hit { Hit::Language => Some(rect(lead_width + 4., 4., quick - lead_width - 4., HEIGHT - 8.)), Hit::Status => Some(rect(quick + 4., 4., split - quick - 4., HEIGHT - 8.)), Hit::Clock => Some(rect(split, 4., w - split - 4., HEIGHT - 8.)), _ => None }, 16., WHITE, 0.10)?;
@@ -494,17 +608,17 @@ impl App {
                 }
                 Kind::Pill => {
                     let rest = (1. - open * 2.6).max(0.);
-                    let top = if on_top { 0. } else { ht - HEIGHT };
+                    let top = if side { (ht - HEIGHT) / 2. } else if on_top { 0. } else { ht - HEIGHT };
                     let ease = motion::ease_out(open);
                     // The small cover becomes the big one instead of being replaced by it.
                     let seen = if lead == Lead::Song { 1. } else { motion::ease_out(open * 1.6 - 0.4) };
-                    let side = motion::mix(28., 104., ease);
-                    let art = (rect(motion::mix(8., 16., ease), motion::mix(top + 8., SONG + 16., ease), side, side), motion::mix(8., 14., ease));
+                    let size = motion::mix(28., 104., ease);
+                    let art = (rect(motion::mix(8., 16., ease), motion::mix(top + 8., SONG + 16., ease), size, size), motion::mix(8., 14., ease));
                     // The cover's own colours glow through the open pill, and a light runs around it when something is done.
                     let field = melted.filter(|_| open > 0.05 && track.is_some()).map(|m| shade::flow(&m.0, drift));
                     let run = Some(c.motion.at(EDGE, 0)).filter(|k| *k > 0. && *k < 1.).map(|k| (k, signal.unwrap_or(pal.accent)));
                     // Only while the bars stand still themselves; on their way in or out they are drawn below.
-                    let bars = (lead == Lead::Song && rest >= 1.).then_some((w - 32., top + MID, pal.accent));
+                    let bars = (lead == Lead::Song && rest >= 1. && !side).then_some((w - 32., top + MID, pal.accent));
                     if field.is_some() || run.is_some() || bars.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), HEIGHT / 2. + 6. * open - 0.5), spare: art, field, strength: glow * open, run, bars, sound }); }
                     if let (Some(_), true) = (track, seen > 0.) {
                         let (r, round) = art;
@@ -516,7 +630,16 @@ impl App {
                     if rest > 0. {
                         c.moved(1., (0., 0.), (0., if on_top { -1. } else { 1. } * 10. * (1. - rest)), rest, |c| {
                             let mut x = 18.;
-                            if lead != Lead::Nothing { x = 42.; }
+                            if !matches!(lead, Lead::Nothing | Lead::Name) { x = 42.; }
+                            if side && matches!(lead, Lead::Nothing | Lead::Song | Lead::Timer) {
+                                let t = unsafe { GetLocalTime() };
+                                if let (Lead::Timer, Some(k)) = (lead, ring) { c.ring(MID, top + MID, 9., k, pal.accent)?; }
+                                if lead == Lead::Nothing {
+                                    c.text(&board::DAYS[(t.wDayOfWeek as usize + 6) % 7][..3], rect(0., top + 5., w, 16.), Font { size: 10., centre: true, ..TEXT }, WHITE, 0.65)?;
+                                    c.text(&t.wDay.to_string(), rect(0., top + 18., w, 20.), Font { size: 15., bold: true, centre: true, icons: false }, WHITE, 0.95)?;
+                                }
+                                return Ok(())
+                            }
                             // While something else is being said, a song waits in the corner.
                             let aside = singing && matches!(lead, Lead::Sign(_));
                             let k = c.motion.to(CORNER, 0, aside as u8 as f32, POP);
@@ -599,6 +722,8 @@ impl App {
             }
             Ok(())
         });
+        self.canvas.fade = 1.;
+        if self.gone_aside(i, h) { unsafe { let _ = ShowWindow(h, SW_HIDE); } }
         if let Err(e) = r { eprintln!("draw {kind:?}: {e}"); }
     }
 
@@ -666,7 +791,7 @@ impl App {
             if a.k >= 1. {
                 if a.window == self.panel.window { self.draw_panel(); } else if a.window == self.board.window { self.draw_board(); } else { self.draw_search(); }
             } else {
-                let up = if self.top { -1. } else { 1. };
+                let out = self.edge.out();
                 let k = motion::ease_out(a.k);
                                 let e = (SHADE * a.scale).round() as i32;
                 let inner = RECT { left: a.at.left + e, top: a.at.top + e, right: a.at.right - e, bottom: a.at.bottom - e };
@@ -677,7 +802,7 @@ impl App {
                     for (n, p) in a.pieces.iter().enumerate() {
                         let late = n.min(7) as f32 * 0.05;
                         let k = motion::ease_out((a.k - late) / (1. - 0.35));
-                        c.moved(1., (0., 0.), (0., up * 14. * (1. - k)), k, |c| c.piece(&a.shot, *p, edge, a.scale));
+                        c.moved(1., (0., 0.), (out.0 * 14. * (1. - k), out.1 * 14. * (1. - k)), k, |c| c.piece(&a.shot, *p, edge, a.scale));
                     }
                     Ok(())
                 }));
@@ -775,17 +900,18 @@ impl App {
     fn hit(&self, h: HWND, l: LPARAM) -> Hit {
         let Some((b, kind)) = self.find(h) else { return Hit::None };
         let (x, y) = local(l, self.bars[b].scale, LIP);
+        let v = if self.edge.side() { y } else { x };
         match kind {
-            Kind::Apps if x < 4. + SLOT => Hit::Start,
-            Kind::Apps => { let (v, extra) = self.shown(b); (0..v.len()).find(|n| x < seat(&v, n + 1)).map_or(if extra > 0 { Hit::More } else { Hit::None }, Hit::App) }
-            Kind::Clock if x < self.lead(h) => {
+            Kind::Apps if v < 4. + SLOT => Hit::Start,
+            Kind::Apps => { let (on, extra) = self.shown(b); (0..on.len()).find(|n| v < seat(&on, n + 1)).map_or(if extra > 0 { Hit::More } else { Hit::None }, Hit::App) }
+            Kind::Clock if v < self.lead(h) => {
                 let mut end = 0.;
-                self.numbers.iter().position(|n| { end += self.spread(h, n); x < end }).map_or(Hit::None, Hit::Number)
+                self.numbers.iter().position(|n| { end += self.spread(h, n); v < end }).map_or(Hit::None, Hit::Number)
             }
             // The very corner, so it is hit without aiming.
-            Kind::Clock if x >= self.lead(h) + self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - 8. => Hit::Desktop,
-            Kind::Clock if x < self.lead(h) + self.language.1 => Hit::Language,
-            Kind::Clock if x < self.lead(h) + self.language.1 + self.status_width() => Hit::Status,
+            Kind::Clock if v >= self.lead(h) + self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - 8. => Hit::Desktop,
+            Kind::Clock if v < self.lead(h) + self.language_room() => Hit::Language,
+            Kind::Clock if v < self.lead(h) + self.language_room() + self.status_width() => Hit::Status,
             Kind::Clock => Hit::Clock,
             // While it grows, its rows slide past the mouse, which does not point at any of them yet.
             Kind::Pill if self.open == Some(h) && self.canvas.motion.at_in(h.0 as isize, OPENED, 0) < 0.8 => Hit::None,
@@ -796,6 +922,8 @@ impl App {
             Kind::Pill => Hit::None,
         }
     }
+    /// How far along its island the mouse is.
+    fn along(&self, l: LPARAM, b: usize) -> f32 { let (x, y) = local(l, self.bars[b].scale, LIP); if self.edge.side() { y } else { x } }
     fn hovered(&mut self, h: HWND, hit: Hit) {
         if self.hover == (h, hit) { return }
         let old = std::mem::replace(&mut self.hover, (h, hit));
@@ -812,7 +940,7 @@ impl App {
         self.close_peek();
         if let (Hit::App(n), Some((b, _))) = (hit, self.find(h)) {
             let on = self.items(b);
-            if let Some(i) = on.get(n) { let x = local(l, self.bars[b].scale, LIP).0; self.drag = Some(Drag { island: h, id: i.id, start: x, x: seat(&on, n), moving: false }); }
+            if let Some(i) = on.get(n) { let x = self.along(l, b); self.drag = Some(Drag { island: h, id: i.id, start: x, x: seat(&on, n), moving: false }); }
         }
         self.held = if let (Hit::Row(Row::File(i)), Some((b, _))) = (hit, self.find(h)) { self.settings.stash.get(i).map(|p| (p.clone(), local(l, self.bars[b].scale, LIP))) } else { None };
         if let Some((b, k)) = self.find(h) { self.draw(b, k); }
@@ -828,7 +956,7 @@ impl App {
     /// Carries an icon along with the mouse. The others make room as it passes them.
     fn carry(&mut self, l: LPARAM) {
         let Some((b, _)) = self.drag.as_ref().and_then(|d| self.find(d.island)) else { return };
-        let (x, on) = (local(l, self.bars[b].scale, LIP).0, self.items(b));
+        let (x, on) = (self.along(l, b), self.items(b));
         let Some(d) = self.drag.as_mut() else { return };
         if !d.moving && (x - d.start).abs() < 6. { return }
         d.moving = true;
@@ -983,13 +1111,15 @@ impl App {
         let Some((b, n)) = self.peeking.and_then(|(h, id)| { let b = self.find(h)?.0; let v = self.shown(b).0; let n = v.iter().position(|i| i.id == id)?; Some((b, seat(&v, n))) }) else { return };
         let (s, area, pal) = (self.bars[b].scale, self.bars[b].area, self.bars[b].palette);
         let (w, h) = ((area.right - area.left) as f32 / s, (area.bottom - area.top) as f32 / s);
-        if linked { self.peek.layout(w - GAP * 2., h * 0.7); }
+        if linked { if self.edge.side() { self.peek.layout(0., h - GAP * 2.) } else { self.peek.layout(w - GAP * 2., h * 0.7) } }
         let g = self.peek.grid;
         self.canvas.motion.window = self.peek.window.0 as isize;
-        let x = self.canvas.motion.to(SEAT, 0, (GAP + n + SLOT / 2. - g.w / 2.).clamp(GAP, (w - g.w - GAP).max(GAP)), GLIDE);
+        let side = self.edge.side();
+        let v = self.canvas.motion.to(SEAT, 0, (GAP + n + SLOT / 2. - if side { g.h } else { g.w } / 2.).clamp(GAP, (if side { h - g.h } else { w - g.w } - GAP).max(GAP)), GLIDE);
         // They rise out of the bar.
         let up = self.canvas.motion.from(LIFT, 0, 14., 0., GLIDE);
-        let y = if self.top { HEIGHT + GAP * 3. - up } else { h - HEIGHT - GAP * 3. - g.h + up };
+        let (r, out) = (self.float(b, g.w, g.h, v), self.edge.out());
+        let (x, y) = (r.left + out.0 * up, r.top + out.1 * up);
         for i in 0..self.peek.shown.len() { let key = self.peek.shown[i].app.clone(); self.load_icon(key, s); }
         let (p, icons) = (&self.peek, &self.icons);
         if let Err(e) = self.canvas.paint(p.window, pixels(area, s, rect(x, y, g.w, g.h)), 0., s, |c| p.draw(c, pal, icons)) { eprintln!("previews: {e}"); }
@@ -1080,9 +1210,10 @@ impl App {
 
     // ---- Messages ----
     /// A short answer to something you just did.
-    fn tell(&mut self, s: String) { self.note = None; self.told = Some(s); self.arm_note(1800); self.say(); }
+    fn tell(&mut self, s: String) { self.come_all(); self.note = None; self.told = Some(s); self.arm_note(1800); self.say(); }
     fn arm_note(&self, ms: u32) { unsafe { SetTimer(Some(self.control), TIMER_NOTE, ms, None); } }
     fn show_note(&mut self, i: usize) {
+        self.come_all();
         self.note = Some(i);
         self.told = None;
         let code = self.notes[i].code.is_some();
@@ -1143,7 +1274,8 @@ impl App {
         true
     }
     /// How much room one takes now, with the gap after it, and all of them together.
-    fn spread(&self, h: HWND, n: &Number) -> f32 { let w = self.canvas.motion.at_in(h.0 as isize, SPREAD, n.id).max(0.); w + GAP * (w / n.width()).min(1.) }
+    fn spread(&self, h: HWND, n: &Number) -> f32 { let w = self.canvas.motion.at_in(h.0 as isize, SPREAD, n.id).max(0.); w + GAP * (w / if self.edge.side() { HEIGHT } else { n.width() }).min(1.) }
+    fn language_room(&self) -> f32 { if self.edge.side() && self.language.1 > 0. { 28. } else { self.language.1 } }
     fn lead(&self, h: HWND) -> f32 { self.numbers.iter().map(|n| self.spread(h, n)).sum() }
     fn status_width(&self) -> f32 { 14. + self.glyphs().len() as f32 * 24. }
     /// A window that comes to the front, or is asked for another language, needs a moment to take it on.
@@ -1175,12 +1307,19 @@ impl App {
     }
     fn shown_icons(&self) -> Vec<tray::Icon> { self.tray.lock().unwrap().iter().filter(|i| i.shown()).cloned().collect() }
     fn panel_size(&self) -> (f32, f32) { (panel::WIDTH, self.panel.height()) }
-    /// The corner of a window that sits next to the island it belongs to.
-    fn corner(&self, (w, h): (f32, f32)) -> (f32, f32) { (w - 60., if self.top { 0. } else { h }) }
+    /// A place for a window next to the bar, that starts `v` along the edge if there is room.
+    fn float(&self, b: usize, w: f32, h: f32, v: f32) -> Rect {
+        let (a, s) = (self.bars[b].area, self.bars[b].scale);
+        let (across, down, off) = ((a.right - a.left) as f32 / s, (a.bottom - a.top) as f32 / s, HEIGHT + GAP * 3.);
+        let within = |long: f32, room: f32| v.clamp(GAP, (room - long - GAP).max(GAP));
+        match self.edge { Edge::Bottom => rect(within(w, across), down - off - h, w, h), Edge::Top => rect(within(w, across), off, w, h), Edge::Left => rect(off, within(h, down), w, h), Edge::Right => rect(across - off - w, within(h, down), w, h) }
+    }
+    /// The point of a window from which it grows: at the bar, next to what was clicked. `near` is how far that is from the end of the window.
+    fn root(&self, (w, h): (f32, f32), near: f32) -> (f32, f32) { match self.edge { Edge::Bottom => (w - near, h), Edge::Top => (w - near, 0.), Edge::Left => (0., h - near), Edge::Right => (w, h - near) } }
     /// The panel grows out of what was clicked: the count at the end of the apps, or the island on the right.
     fn panel_from(&self) -> (f32, f32) {
         let (w, h) = self.panel_size();
-        if self.panel.page == panel::Page::Apps { (w / 2., if self.top { 0. } else { h }) } else { self.corner((w, h)) }
+        self.root((w, h), if self.panel.page != panel::Page::Apps { 60. } else if self.edge.side() { h / 2. } else { w / 2. })
     }
     /// The windows and closed apps behind the count.
     fn fill_more(&mut self) {
@@ -1277,10 +1416,8 @@ impl App {
         self.panel.load(&self.canvas);
         self.canvas.motion.window = self.panel.window.0 as isize;
         let ht = self.canvas.motion.to(panel::TALL, 0, self.panel.height(), FOLD);
-        let y = if self.top { HEIGHT + GAP * 3. } else { (area.bottom - area.top) as f32 / s - HEIGHT - GAP * 3. - ht };
-        let end = (area.right - area.left) as f32 / s - panel::WIDTH - GAP;
-        let x = if self.panel.page == panel::Page::Apps { let v = self.shown(self.panel.open.unwrap_or(0)).0; (GAP + seat(&v, v.len()) + SLOT / 2. - panel::WIDTH / 2.).clamp(GAP, end) } else { end };
-        let at = pixels(area, s, rect(x, y, panel::WIDTH, ht));
+        let x = if self.panel.page == panel::Page::Apps { let v = self.shown(self.panel.open.unwrap_or(0)).0; GAP + seat(&v, v.len()) + SLOT / 2. - if self.edge.side() { ht } else { panel::WIDTH } / 2. } else { f32::MAX };
+        let at = pixels(area, s, self.float(self.panel.open.unwrap_or(0), panel::WIDTH, ht, x));
         let p = &self.panel;
         if let Err(e) = self.canvas.paint(p.window, at, SHADE, s, |c| p.draw(c, pal, ht)) { eprintln!("panel: {e}"); }
     }
@@ -1338,12 +1475,12 @@ impl App {
         let _ = self.feed.send(board::Cmd::Open);
         self.board.data = self.board_data.lock().unwrap().clone();
         let ht = self.board.height(&self.settings);
-        self.arrive(self.board.window, (board::WIDTH - 40., if self.top { 0. } else { ht }), 0.34, self.board.pieces(&self.settings), self.bars[b].palette, App::draw_board);
+        self.arrive(self.board.window, self.root((board::WIDTH, ht), 40.), 0.34, self.board.pieces(&self.settings), self.bars[b].palette, App::draw_board);
     }
     fn close_board(&mut self) {
         if self.board.open.is_none() { return }
         let ht = self.board.height(&self.settings);
-        self.leave(self.board.window, (board::WIDTH - 40., if self.top { 0. } else { ht }), App::draw_board);
+        self.leave(self.board.window, self.root((board::WIDTH, ht), 40.), App::draw_board);
         self.board.open = None;
         self.board.shot = None;
         self.board.hover = board::Hit::None;
@@ -1356,8 +1493,7 @@ impl App {
         self.board.data = self.board_data.lock().unwrap().clone();
         self.board.left = self.timer.map(|t| self.left(t));
         let ht = self.board.height(&self.settings);
-        let y = if self.top { HEIGHT + GAP * 3. } else { (area.bottom - area.top) as f32 / s - HEIGHT - GAP * 3. - ht };
-        let at = pixels(area, s, rect((area.right - area.left) as f32 / s - board::WIDTH - GAP, y, board::WIDTH, ht));
+        let at = pixels(area, s, self.float(self.board.open.unwrap_or(0), board::WIDTH, ht, f32::MAX));
         self.board.at = at;
         let (p, set) = (&self.board, &self.settings);
         if let Err(e) = self.canvas.paint(p.window, at, SHADE, s, |c| p.draw(c, set, pal, ht, None)) { eprintln!("board: {e}"); }
@@ -1469,6 +1605,7 @@ impl App {
         if self.searching.is_some() { self.close_search(); return }
         if self.bars.is_empty() { return }
         self.searching = Some(self.here());
+        self.come(self.here());
         self.search.clips = self.clips();
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
         self.search.bar = self.settings.bar.clone();
@@ -1477,11 +1614,12 @@ impl App {
         self.search.open();
         let (b, ht) = (self.searching.unwrap_or(0), self.search.height());
         // The most used window, so it is there almost at once.
-        self.arrive(self.search.window, (search::WIDTH / 2., if self.top { 0. } else { ht }), 0.13, vec![rect(0., 0., search::WIDTH, ht)], self.bars[b].palette, App::draw_search);
+        self.arrive(self.search.window, self.root((search::WIDTH, ht), if self.edge.side() { ht } else { search::WIDTH } / 2.), 0.13, vec![rect(0., 0., search::WIDTH, ht)], self.bars[b].palette, App::draw_search);
     }
     fn close_search(&mut self) {
         if self.searching.is_none() { return }
-        self.leave(self.search.window, (search::WIDTH / 2., if self.top { 0. } else { self.search.height() }), App::draw_search);
+        let ht = self.search.height();
+        self.leave(self.search.window, self.root((search::WIDTH, ht), if self.edge.side() { ht } else { search::WIDTH } / 2.), App::draw_search);
         self.searching = None;
         self.search.close();
     }
@@ -1490,9 +1628,9 @@ impl App {
         if !self.canvas.hold { self.arriving = self.arriving.take().filter(|a| a.window != self.search.window); } // typing never waits for the way in
         self.canvas.motion.window = self.search.window.0 as isize;
         let (s, area, pal, ht) = (b.scale, b.area, b.palette, self.canvas.motion.to(TALL, 0, self.search.height(), motion::TOUCH));
-        let (w, full) = (search::WIDTH, (area.right - area.left) as f32 / s);
-        let y = if self.top { HEIGHT + GAP * 3. } else { (area.bottom - area.top) as f32 / s - HEIGHT - GAP * 3. - ht };
-        let at = pixels(area, s, rect((full - w) / 2., y, w, ht));
+        // In the middle, where its top stays when the list gets shorter.
+        let v = if self.edge.side() { (area.bottom - area.top) as f32 / s * 0.2 } else { ((area.right - area.left) as f32 / s - search::WIDTH) / 2. };
+        let at = pixels(area, s, self.float(self.searching.unwrap_or(0), search::WIDTH, ht, v));
         let q = &self.search;
         if let Err(e) = self.canvas.paint(q.window, at, SHADE, s, |c| q.draw(c, pal, ht)) { eprintln!("search: {e}"); }
         unsafe { let _ = PostMessageW(Some(self.control), MSG_ICON, WPARAM(0), LPARAM(0)); }
@@ -1633,16 +1771,20 @@ fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEv
 enum Under { App(Item, Vec<HWND>), File(String), Nothing }
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> HSTRING { let t: String = s.chars().take(48).collect(); HSTRING::from(format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" })) }
-/// Right-click menu. It runs its own message loop, so nothing may be borrowed here.
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, PCWSTR); 2] = [("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons"))];
+const CHOICES: [(&str, PCWSTR); 3] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons"))];
 const CHOICE: usize = 40;
+const PLACE: usize = 60; // the edges
+const SCREEN: usize = 70; // every screen, then each of them
+/// Right-click menu. It runs its own message loop, so nothing may be borrowed here.
 fn menu(h: HWND, l: LPARAM) {
-    let (under, size, bar, on, everywhere) = with(|a| { a.held = None; a.close_peek(); (a.under(h, l), a.settings.size(), a.settings.bar.clone(), a.settings.on.clone(), (a.bars.len() > 1).then_some(a.settings.everywhere)) }).unwrap_or((Under::Nothing, 0, vec![], vec![], None));
+    let (under, size, bar, on, (edge, only), everywhere) = with(|a| { a.held = None; a.close_peek(); (a.under(h, l), a.settings.size(), a.settings.bar.clone(), a.settings.on.clone(), (a.edge, a.settings.screen.clone()), (a.bars.len() > 1).then_some(a.settings.everywhere)) }).unwrap_or((Under::Nothing, 0, vec![], vec![], Default::default(), None));
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m, n: usize, text: PCWSTR| { let _ = AppendMenuW(m, MF_STRING, n, text); };
         let line = |m| { let _ = AppendMenuW(m, MF_SEPARATOR, 0, None); };
+        let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, CHOICES[i].1); };
+        let all: Vec<_> = screens().into_iter().map(screen).collect();
         let (mut lists, mut pids) = (vec![], vec![]);
         match &under {
             Under::App(i, windows) => {
@@ -1680,11 +1822,22 @@ fn menu(h: HWND, l: LPARAM) {
             let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, w!("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
-            for (i, (n, name)) in CHOICES.iter().enumerate() { let _ = AppendMenuW(looks, if on.iter().any(|o| o == n) { MF_CHECKED } else { MF_STRING }, CHOICE + i, *name); }
+            for i in 1..CHOICES.len() { choice(looks, i); }
+            if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, w!("Show open apps on every screen")); }
             let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, w!("App icons"));
         }
-        if let Some(on) = everywhere { let _ = AppendMenuW(own, if on { MF_CHECKED } else { MF_STRING }, 6, w!("Show open apps on every screen")); }
-        add(own, 1, w!("Move to the other edge"));
+        if let Ok(place) = CreatePopupMenu() {
+            for (i, name) in [w!("Bottom"), w!("Top"), w!("Left"), w!("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
+            line(place);
+            choice(place, 0);
+            if all.len() > 1 {
+                line(place);
+                let one = all.iter().any(|s| s.0 == only);
+                let _ = AppendMenuW(place, if one { MF_STRING } else { MF_CHECKED }, SCREEN, w!("On every screen"));
+                for (i, (n, r)) in all.iter().enumerate() { let _ = AppendMenuW(place, if *n == only { MF_CHECKED } else { MF_STRING }, SCREEN + 1 + i, &HSTRING::from(format!("Only on screen {}, {} \u{d7} {}{}", i + 1, r.right - r.left, r.bottom - r.top, if (r.left, r.top) == (0, 0) { ", the main one" } else { "" }))); }
+            }
+            let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, w!("Position"));
+        }
         add(own, 2, w!("Quit and bring back the Windows taskbar"));
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
@@ -1699,10 +1852,11 @@ fn menu(h: HWND, l: LPARAM) {
             (4, Under::File(p)) => { ShellExecuteW(None, None, w!("explorer.exe"), &HSTRING::from(format!("/select,\"{p}\"")), None, SW_SHOWNORMAL); }
             (5, Under::File(p)) => { with(|a| a.unkeep(&p)); }
             (6, _) => { with(|a| { a.settings.everywhere ^= true; a.saved(); a.refresh(); }); }
-            (1, _) => { with(|a| { a.top = !a.top; a.settings.top = a.top; a.saved(); let _ = a.build(); }); }
+            (n, _) if (PLACE..PLACE + 4).contains(&(n as usize)) => { with(|a| { a.edge = store::EDGES[n as usize - PLACE].0; a.settings.edge = a.edge; a.saved(); let _ = a.build(); a.read_numbers(); }); }
+            (n, _) if (SCREEN..=SCREEN + all.len()).contains(&(n as usize)) => { with(|a| { a.settings.screen = (n as usize - SCREEN).checked_sub(1).map(|i| all[i].0.clone()).unwrap_or_default(); a.saved(); let _ = a.build(); }); }
             (n @ 10..=13, _) => { with(|a| { a.settings.size = SIZES[n as usize - 10].0; a.saved(); a.icons.clear(); let _ = a.build(); }); } // icons are read again, so they stay sharp
             (n @ 20..=39, _) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - 20) { a.toggle_number(b.0.into()) }); }
-            (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| { a.settings.toggle(CHOICES[n as usize - CHOICE].0); a.saved(); a.refresh(); a.draw_all(Kind::Apps); }); }
+            (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| { a.settings.toggle(CHOICES[n as usize - CHOICE].0); a.saved(); if n as usize == CHOICE { let _ = a.build(); } a.refresh(); }); }
             (2, _) => PostQuitMessage(0),
             (n, Under::App(i, _)) if n as usize >= LISTED => if let Some(x) = lists.iter().flat_map(|g| &g.items).nth(n as usize - LISTED) { x.open(&i.app, h) },
             _ => {}
@@ -1762,6 +1916,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_PROGRESS => a.draw_all(Kind::Pill),
             TIMER_PEEK => a.open_peek(),
             TIMER_UNPEEK => a.close_peek(),
+            TIMER_AWAY => a.leave_edge(),
             _ => {}
         },
         WM_TIMECHANGE => { a.read_numbers(); a.draw_all(Kind::Clock); a.say(); a.arm_clock(); }
@@ -1928,6 +2083,15 @@ unsafe extern "system" fn peek_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     LRESULT(0)
 }
 
+unsafe extern "system" fn edge_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_MOUSEMOVE => { tell_leave(h); with(|a| if let Some(b) = a.bars.iter().position(|b| b.brink == h) { a.brink = Some(b); a.come(b); }); }
+        WM_MOUSELEAVE => { with(|a| a.brink = None); }
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        _ => return DefWindowProcW(h, m, w, l),
+    }
+    LRESULT(0)
+}
 unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { DefWindowProcW(h, m, w, l) }
 
 fn main() -> Result<()> {
@@ -1948,7 +2112,7 @@ fn main() -> Result<()> {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(control), hInstance: inst.into(), lpszClassName: hub_class, ..Default::default() });
         let hub = CreateWindowExW(Default::default(), hub_class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: inst.into(), lpszClassName: w!("BarGhost"), ..Default::default() });
-        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box)] {
+        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst.into(), hCursor: cursor, style: CS_DBLCLKS, lpszClassName: name, ..Default::default() });
         }
         let search = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSearch"), w!("Search"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
@@ -1979,7 +2143,7 @@ fn main() -> Result<()> {
         canvas.motion.on = motion.as_bool() && !args.iter().any(|a| a == "--still");
         if !beside { shell::take_over_taskbar().map_err(|e| Error::new(E_FAIL, e.to_string()))?; }
         let canvas_size = canvas.size();
-        let mut app = App { control: hub, canvas, bars: vec![], top: settings.top || args.iter().any(|a| a == "--top"), beside, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
+        let mut app = App { control: hub, canvas, bars: vec![], edge: if args.iter().any(|a| a == "--top") { Edge::Top } else { settings.edge }, alone: false, beside, brink: None, calm: 0, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
@@ -2052,7 +2216,7 @@ mod tests {
                 for (n, m) in [Mark::Open, Mark::Open, Mark::Small, Mark::Closed].into_iter().enumerate() {
                     let x = 4. + SLOT * n as f32;
                     c.picture(&b, rect(x + (SLOT - ICON) / 2., 10., ICON, ICON), 0., 1.)?;
-                    draw_mark(c, n as isize, x, m, n == 0, n == 1, pal.accent)?;
+                    draw_mark(c, n as isize, (x, 0.), m, n == 0, n == 1, pal.accent)?;
                 }
                 c.fill(rect(4. + 15., 35.5, 14., 2.5), 1.25, pal.accent, 1.)?;
                 c.dot(4. + SLOT * 4.5, 36.75, 0.5, 1., pal.accent, 1.)
