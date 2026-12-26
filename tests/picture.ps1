@@ -26,5 +26,13 @@ try {
     $player.PlaybackSession.Position = [TimeSpan]::FromSeconds(74); Pump 500; Move-To $pill 100 20; Pump 1500; Shot 'pill' $pill; Leave $pill; Pump 500
   }
   [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; "search open: $([N]::IsWindowVisible($find))"; foreach ($c in '(240 + 60) / 4'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1); Pump 40 }; Pump 1500; Shot 'search' $find
+  Tap $find 27; Pump 400
+  # The settings window in three looks.
+  Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase; $A = [System.Windows.Automation.AutomationElement]; $set = [N]::Of($bar.Id, 'BarSettings', '')[0]
+  [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; foreach ($c in 'gumdrop set'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Pump 700; Tap $find 13; Pump 1200
+  foreach ($l in 'Paper', 'Candy', 'Gumdrop') {
+    $r = ($A::FromHandle($set).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like "$l, look*" } | Select-Object -First 1).Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96
+    Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Leave $set; Pump 1500; Shot "look-$l" $set
+  }
   if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }
 } finally { Stop-Bar; if ($player) { $player.Dispose() }; Remove-Item -Recurse $box -ErrorAction SilentlyContinue }

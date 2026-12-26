@@ -6,7 +6,7 @@
 
 <p align="center">
   A Windows 11 taskbar made of floating islands.<br>
-  Its colours follow your wallpaper and the cover of the song that is playing.
+  Its colours follow your wallpaper and the cover of the song that is playing, or you pick your own.
 </p>
 
 <p align="center">
@@ -82,12 +82,23 @@ Press the Win key and type.
 
 ### Make it yours
 
-Right-click the bar to:
+<p align="center">
+  <img src="docs/looks.png" alt="The settings window three times, in the Paper, Gumdrop and Candy looks">
+</p>
 
-- put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only
-- group the windows of an app, or show names beside the icons
-- add a button for virtual desktops, or keep tray icons in the bar
-- show seconds, or write times the way your Windows region does
+Right-click the bar and choose **Settings**, or type "Gumdrop settings" in search. Everything changes while you watch.
+
+- Start from a ready-made look: Gumdrop, Glass, Paper, Ink or Candy
+- Go dark, light, or the same as Windows
+- Take the colour from your wallpaper, from Windows, or pick your own
+- Choose how much frosted glass and how round the corners are
+
+The bar itself can change too:
+
+- Put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only
+- Group the windows of an app, or show names beside the icons
+- Add a button for virtual desktops, or keep tray icons in the bar
+- Show seconds, or write times the way your Windows region does
 
 ### Shortcuts
 
@@ -106,6 +117,7 @@ Right-click the bar to:
 > Some things Windows does not let another app do well:
 >
 > - An app's recent files and the switching of virtual desktops use ways that Windows does not document, so an update can break them.
+> - The glass turns solid when **Transparency effects** is off in Windows.
 > - Notifications can be opened and dismissed, but not answered. A click opens the app, not the exact message.
 
 ## Install

@@ -64,6 +64,7 @@ impl Switcher {
     pub fn card_at(&self, x: f32, y: f32) -> Option<usize> { (0..self.shown.len()).find(|i| inside(&self.grid.card(*i), x, y)) }
 
     pub fn draw(&self, c: &mut Canvas, pal: Palette, icons: &HashMap<String, Option<ID2D1Bitmap>>) -> Result<()> {
+        c.on(pal);
         c.fill(rect(0., 0., self.grid.w, self.grid.h), 0., pal.back, 1.)?;
         if !self.peek {
             let said = if self.query.is_empty() { "Type to find a window" } else { &self.query };

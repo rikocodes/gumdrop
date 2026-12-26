@@ -19,7 +19,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
     Todo(String), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -137,6 +137,8 @@ impl Search {
             let r = rank(n, &q).or_else(|| (q.len() >= 3).then(|| rank(extra, &q)).flatten().map(|r| r + 2))?;
             Some((r * 2 + 1, glyph(n.to_string(), "Settings", Action::Open(format!("ms-settings:{uri}")), "\u{E713}")))
         }));
+        // It wins from the pages of Windows with the same words, because it is about this bar.
+        hits.extend(rank("Gumdrop settings", &q).or_else(|| (q.len() >= 3).then(|| rank("look theme colours dark light transparent", &q)).flatten()).map(|r| (r * 2, glyph("Gumdrop settings".into(), "How the bar looks and what it shows", Action::Setup, "\u{E771}"))));
         hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(format!("Open {n}"), "Workspace", Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
         // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.
