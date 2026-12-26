@@ -11,9 +11,9 @@ pub enum Accent { #[default] Wallpaper, Windows, Own([u8; 3]) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look { pub mode: Mode, pub accent: Accent, pub clear: u32, pub tint: u32, pub corners: u32, pub flat: bool }
 impl Default for Look { fn default() -> Self { LOOKS[0].1 } }
-pub const CLEAR: u32 = 80; // more, and words get lost over a busy window
+pub const CLEAR: u32 = 60; // more, and words get lost over a busy window
 const fn look(mode: Mode, clear: u32, tint: u32, corners: u32, flat: bool) -> Look { Look { mode, accent: Accent::Wallpaper, clear, tint, corners, flat } }
-pub const LOOKS: [(&str, Look); 5] = [("Gumdrop", look(Mode::Dark, 0, 50, 100, false)), ("Glass", look(Mode::Dark, 60, 50, 100, false)), ("Paper", look(Mode::Light, 0, 30, 60, true)), ("Ink", look(Mode::Dark, 0, 0, 60, true)), ("Candy", look(Mode::Dark, 0, 100, 100, false))];
+pub const LOOKS: [(&str, Look); 5] = [("Gumdrop", look(Mode::Dark, 0, 50, 100, false)), ("Glass", look(Mode::Dark, 45, 50, 100, false)), ("Paper", look(Mode::Light, 0, 30, 60, true)), ("Ink", look(Mode::Dark, 0, 0, 60, true)), ("Candy", look(Mode::Dark, 0, 100, 100, false))];
 
 /// What Windows itself is set to.
 #[derive(Clone, Copy, PartialEq, Debug)]
