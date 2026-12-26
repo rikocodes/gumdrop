@@ -8,19 +8,22 @@ pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
 pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
-    bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, under: Option<Under>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
-    pub motion: Motion, pub hold: bool, pub split: Option<Rc<Image>>, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing, `split` is the frame your picture shows now, when what lies under and over it is to be kept for the next one
+    bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, ground: Option<Ground>, stood: Vec<(HWND, Key)>, up: Option<(Rc<Image>, ID2D1Bitmap)>, rims: Vec<(Rect, f32, [[f32; 3]; 2])>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
+    pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
 /// What the shaders add to a finished picture: a pattern, clouds of colour with their strength, how far an arrival has come and what it looks like, and sound bars at a place. In units.
 pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4], pub motif: Option<Motif>, pub arrive: Arrive }
 /// The picture before that, so clouds and bars can move without drawing a single word again.
-struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, motif: Option<Motif>, light: bool, bytes: Vec<u8> }
-/// What lies under and over your picture in a window, so its next frame needs no words and no plate.
-struct Layers { window: HWND, at: RECT, weave: skin::Weave }
-/// The same while it is being drawn: what is under it, where it goes, and whether it is solid.
-struct Under { bytes: Vec<u8>, place: Rect, radius: f32, skin: skin::Skin, solid: bool, frame: Rc<Image> }
+struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, edge: f32, bars: Option<(f32, f32, [f32; 3])>, sound: [f32; 4], motif: Option<Motif>, field: Option<Field>, strength: f32, light: bool, rims: Vec<(Rect, f32, [[f32; 3]; 2])>, bytes: Vec<u8> }
+/// The plate of a window that stands still, so words can change without drawing it again. With a moving picture on it, also how that lies there and the words over it.
+struct Layers { window: HWND, at: RECT, key: Key, under: Vec<u8>, moving: Option<(skin::Weave, Vec<u8>)> }
+/// What a plate looks like. Another one has to be drawn.
+#[derive(Clone, PartialEq)]
+struct Key { size: (i32, i32), scale: f32, place: [f32; 4], radius: f32, look: (f32, f32, bool), pal: Palette, skin: skin::Skin, picture: usize, of: (u32, u32) }
+/// What the words that are being drawn will lie on: something kept, or something new that is kept from now on.
+enum Ground { Kept(Option<Rc<Image>>), New { key: Key, under: Vec<u8>, moving: Option<(Rc<Image>, bool)> } }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Font { pub size: f32, pub bold: bool, pub icons: bool, pub centre: bool }
 const WHITE: [f32; 3] = [1.; 3];
@@ -42,7 +45,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], under: None, view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, split: None, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -73,7 +76,7 @@ impl Canvas {
             self.rt.BeginDraw();
             self.panes.clear();
             self.shadow = false;
-            self.under = None;
+            (self.ground, self.rims) = (None, vec![]);
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             self.look((1., e as f32 / scale, e as f32 / scale));
             let drawn = f(self);
@@ -82,9 +85,22 @@ impl Canvas {
             let after = self.after.take();
             drawn?;
             self.unlit.retain(|u| u.window != h);
-            self.layers.retain(|l| l.window != h);
-            if let Some(u) = self.under.take() { let weave = self.weave(u, r, scale, e as f32 / scale)?; self.layers.push(Layers { window: h, at: r, weave }); }
-            if let Some(l) = after { self.shine(h, r, scale, e as f32, l); }
+            let ground = self.ground.take();
+            let mut kept = self.layers.iter().position(|l| l.window == h).map(|n| self.layers.swap_remove(n));
+            match ground {
+                None => {}
+                Some(Ground::Kept(frame)) => if let Some(mut l) = kept.take() { l.at = r; self.finish(&mut l, frame); self.layers.push(l); }
+                Some(Ground::New { key, under, moving }) => {
+                    let mut l = Layers { window: h, at: r, key, under, moving: None };
+                    if let Some((frame, solid)) = moving {
+                        let over = self.copy(r);
+                        l.moving = Some((self.weave(&l.key, &frame, solid, r, e as f32 / scale)?, over));
+                        self.put(&l, &frame);
+                    } else { self.finish(&mut l, None); }
+                    self.layers.push(l);
+                }
+            }
+            self.shine(h, r, scale, e as f32, after);
             if self.hold { return Ok(()) }
             // A window with live thumbnails cannot be see-through, so it gets a plain copy.
             if !WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32).contains(WS_EX_LAYERED) {
@@ -121,76 +137,140 @@ impl Canvas {
         let stride = self.size.cx as usize * 4;
         unsafe { let _ = GdiFlush(); Pixels { bytes: std::slice::from_raw_parts_mut(self.bits, stride * self.size.cy as usize), stride, w: (r.right - r.left) as usize, h: (r.bottom - r.top) as usize } }
     }
-    fn shine(&mut self, window: HWND, at: RECT, scale: f32, edge: f32, l: Light) {
+    fn shine(&mut self, window: HWND, at: RECT, scale: f32, edge: f32, l: Option<Light>) {
+        let rims: Vec<_> = std::mem::take(&mut self.rims).into_iter().filter(|_| self.motion.at(LIGHT, 2) > 0.01 || self.motion.awake_id(window.0 as isize, LIGHT)).collect();
+        if l.is_none() && rims.is_empty() { return }
+        let l = l.unwrap_or(Light { outline: Default::default(), spare: Default::default(), field: None, strength: 0., run: None, bars: None, sound: [0.; 4], motif: None, arrive: Arrive::Light });
         let shape = |(r, radius): (Rect, f32)| Shape { l: r.left * scale + edge, t: r.top * scale + edge, r: r.right * scale + edge, b: r.bottom * scale + edge, radius: radius * scale };
         let (outline, spare) = (shape(l.outline), shape(l.spare));
         let bars = l.bars.map(|(x, y, c)| (x * scale + edge, y * scale + edge, c));
         let light = self.ink != WHITE;
         let mut p = self.pixels(at);
-        let keep = l.field.is_some() || bars.is_some() || l.motif.is_some();
-        let bytes = if keep { p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| &row[..p.w * 4]).copied().collect() } else { vec![] };
+        let keep = l.field.is_some() || bars.is_some() || l.motif.is_some() || !rims.is_empty();
+        let bytes = if keep { whole(&p) } else { vec![] };
         if let Some(m) = l.motif { skin::pattern(&mut p, outline, spare, scale, m, light); }
         if let Some(f) = &l.field { shade::glow(&mut p, outline, spare, f, l.strength, light); }
         if let Some((x, y, c)) = bars { shade::bars(&mut p, scale, (x, y), l.sound, c); }
         if let Some((at, c)) = l.run { if l.arrive == Arrive::Light { shade::edge(&mut p, outline, scale, at, c); } else { skin::arrival(&mut p, outline, scale, l.arrive, at, c); } }
-        if keep { self.unlit.push(Unlit { window, at, outline, spare, scale, bars, motif: l.motif, light, bytes }); }
+        let u = Unlit { window, at, outline, spare, scale, edge, bars, sound: l.sound, motif: l.motif, field: l.field, strength: l.strength, light, rims, bytes };
+        self.lit(&u);
+        if keep { self.unlit.push(u); }
     }
     /// Moves the pattern, the clouds or the bars on in a window that is otherwise at rest. `motif` is how far the pattern has come and how loud it is. False when it has to be drawn instead.
-    pub fn relight(&mut self, window: HWND, field: Option<(&Field, f32)>, sound: [f32; 4], motif: (f32, f32)) -> bool {
+    pub fn relight(&mut self, window: HWND, field: Option<(Field, f32)>, sound: [f32; 4], motif: (f32, f32)) -> bool {
+        let Some(u) = self.unlit.iter_mut().find(|u| u.window == window) else { return false };
+        u.sound = sound;
+        if let Some(m) = &mut u.motif { (m.phase, m.beat) = motif; }
+        if let Some((f, strength)) = field { (u.field, u.strength) = (Some(f), strength); }
+        self.again(window)
+    }
+    /// Shows a window again in which only the light of the mouse moved, or what `relight` moved. False when it has to be drawn instead.
+    pub fn again(&mut self, window: HWND) -> bool {
         let Some(n) = self.unlit.iter().position(|u| u.window == window) else { return false };
         let u = self.unlit.swap_remove(n);
         // The canvas may have shrunk since, after another window closed.
         if self.resize(self.size.cx.max(u.at.right - u.at.left), self.size.cy.max(u.at.bottom - u.at.top)).is_err() { return false }
         let mut p = self.pixels(u.at);
         for (to, from) in p.bytes.chunks_exact_mut(p.stride).zip(u.bytes.chunks_exact(p.w * 4)) { to[..from.len()].copy_from_slice(from); }
-        if let Some(m) = u.motif { skin::pattern(&mut p, u.outline, u.spare, u.scale, Motif { phase: motif.0, beat: motif.1, ..m }, u.light); }
-        if let Some((f, strength)) = field { shade::glow(&mut p, u.outline, u.spare, f, strength, u.light); }
-        if let Some((x, y, c)) = u.bars { shade::bars(&mut p, u.scale, (x, y), sound, c); }
+        if let Some(m) = u.motif { skin::pattern(&mut p, u.outline, u.spare, u.scale, m, u.light); }
+        if let Some(f) = &u.field { shade::glow(&mut p, u.outline, u.spare, f, u.strength, u.light); }
+        if let Some((x, y, c)) = u.bars { shade::bars(&mut p, u.scale, (x, y), u.sound, c); }
+        self.lit(&u);
         let r = unsafe { self.show(window, u.at) };
         self.unlit.push(u);
         r.is_ok()
     }
+    /// The light of the mouse on the rims.
+    fn lit(&mut self, u: &Unlit) {
+        let [x, y, lit] = [0, 1, 2].map(|n| self.motion.at_in(u.window.0 as isize, LIGHT, n));
+        if lit <= 0.01 { return }
+        let edge = u.edge;
+        let mut p = self.pixels(u.at);
+        for (r, radius, colours) in &u.rims { shade::rim(&mut p, Shape { l: r.left, t: r.top, r: r.right, b: r.bottom, radius: *radius }, u.scale, (x * u.scale + edge, y * u.scale + edge), (90. * u.scale, 60. * u.scale), *colours, 0.85 * lit); }
+    }
+    /// A plate that words and buttons lie on, with your picture on it: a `frame` when it moves. While it stands still it is drawn only once.
+    pub fn ground(&mut self, r: Rect, radius: f32, edge: f32, pal: Palette, picture: Option<&(ID2D1Bitmap, bool)>, frame: Option<Rc<Image>>, skin: &skin::Skin) -> Result<()> {
+        let (window, (at, scale)) = (HWND(self.motion.window as _), self.last);
+        let key = Key { size: (at.right - at.left, at.bottom - at.top), scale, place: [r.left, r.top, r.right, r.bottom], radius, look: (self.round, self.clear, self.look.flat), pal, skin: skin.clone(),
+            picture: if frame.is_some() { 1 } else { picture.map_or(0, |p| p.0.as_raw() as usize) }, of: frame.as_ref().map_or((0, 0), |f| (f.w, f.h)) };
+        if self.layers.iter().any(|l| l.window == window && l.key == key) {
+            // As if the plate had been drawn.
+            self.on(pal);
+            self.pane(r, radius * self.round);
+            self.rim(r, radius * self.round, pal);
+            self.shadow = picture.is_some();
+            self.wipe();
+            self.ground = Some(Ground::Kept(frame));
+            return Ok(())
+        }
+        // One that is still changing is not worth keeping.
+        let still = self.stood.iter().any(|s| s.0 == window && s.1 == key);
+        self.stood.retain(|s| s.0 != window);
+        self.plate(r, radius, edge, pal)?;
+        let mut moving = None;
+        if let Some(p) = picture {
+            self.shadow = true;
+            match frame {
+                Some(f) if still => moving = Some((f, p.1)),
+                Some(f) => {
+                    if !self.up.as_ref().is_some_and(|u| Rc::ptr_eq(&u.0, &f)) { let b = self.bitmap(&f)?; self.up = Some((f, b)); }
+                    if let Some((_, b)) = self.up.clone() { self.backdrop(&(b, p.1), inner(r), radius - 1., skin)?; }
+                }
+                None => self.backdrop(p, inner(r), radius - 1., skin)?,
+            }
+        }
+        if still {
+            unsafe { self.rt.EndDraw(None, None)?; }
+            let under = self.copy(at);
+            unsafe { self.rt.BeginDraw(); }
+            self.wipe();
+            self.ground = Some(Ground::New { key: key.clone(), under, moving });
+        }
+        self.stood.push((window, key));
+        Ok(())
+    }
+    /// Puts what lies under the words behind them, and what they are over a moving picture aside.
+    fn finish(&mut self, l: &mut Layers, frame: Option<Rc<Image>>) {
+        let Some(frame) = frame else { return skin::lay(&mut self.pixels(l.at), &l.under) };
+        let over = self.copy(l.at);
+        if let Some(m) = &mut l.moving { m.1 = over; }
+        self.put(l, &frame);
+    }
+    fn put(&mut self, l: &Layers, frame: &Image) -> bool { l.moving.as_ref().is_some_and(|(w, over)| w.put(&mut self.pixels(l.at), &l.under, over, (frame.w, frame.h), &frame.bgra)) }
     /// Puts the next frame of your picture between what lies under and over it, in a window that is otherwise at rest. False when it has to be drawn instead.
     pub fn next(&mut self, window: HWND, frame: &Image, sound: [f32; 4], motif: (f32, f32)) -> bool {
-        let Some(n) = self.layers.iter().position(|l| l.window == window) else { return false };
+        let Some(n) = self.layers.iter().position(|l| l.window == window && l.moving.is_some()) else { return false };
         let l = self.layers.swap_remove(n);
         let at = l.at;
-        // The canvas may have shrunk since, after another window closed.
-        if self.resize(self.size.cx.max(at.right - at.left), self.size.cy.max(at.bottom - at.top)).is_err() || !l.weave.put(&mut self.pixels(at), (frame.w, frame.h), &frame.bgra) { return false }
+        if self.resize(self.size.cx.max(at.right - at.left), self.size.cy.max(at.bottom - at.top)).is_err() || !self.put(&l, frame) { return false }
         self.layers.push(l);
         let Some(n) = self.unlit.iter().position(|u| u.window == window) else { return unsafe { self.show(window, at).is_ok() } };
-        // The pattern or the sound bars go on top of the new frame.
+        // The pattern, the sound bars and the light of the mouse go on top of the new frame.
         self.unlit[n].bytes = self.copy(at);
         self.relight(window, None, sound, motif)
     }
-    fn copy(&mut self, at: RECT) -> Vec<u8> {
-        let p = self.pixels(at);
-        let mut v = Vec::with_capacity(p.w * p.h * 4);
-        for row in p.bytes.chunks_exact(p.stride).take(p.h) { v.extend_from_slice(&row[..p.w * 4]); }
-        v
-    }
-    /// Finishes a picture that was drawn in two parts, and keeps the parts. `edge` is in units.
-    fn weave(&mut self, u: Under, at: RECT, scale: f32, edge: f32) -> Result<skin::Weave> {
-        let over = self.copy(at);
-        let of = (u.frame.w, u.frame.h);
+    fn copy(&mut self, at: RECT) -> Vec<u8> { whole(&self.pixels(at)) }
+    /// How a moving picture lies on the plate `k`. `edge` is in units.
+    fn weave(&mut self, k: &Key, frame: &Image, solid: bool, at: RECT, edge: f32) -> Result<skin::Weave> {
+        let [left, top, right, bottom] = k.place;
+        let (of, place) = ((frame.w, frame.h), inner(Rect { left, top, right, bottom }));
         let white = self.bitmap(&Image { w: of.0, h: of.1, bgra: vec![255; (of.0 * of.1 * 4) as usize] })?;
         unsafe {
             self.rt.BeginDraw();
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             self.look((1., edge, edge));
-            let drawn = self.hang(&(white, u.solid), u.place, u.radius, &u.skin);
+            let drawn = self.backdrop(&(white, solid), place, k.radius - 1., &k.skin);
             self.look((1., 0., 0.));
             self.rt.EndDraw(None, None)?;
             drawn?;
         }
         let mask = self.copy(at);
-        let (k, x, y, _) = u.skin.place((of.0 as f32, of.1 as f32), (u.place.right - u.place.left, u.place.bottom - u.place.top), u.solid);
-        let weave = skin::Weave::new(u.bytes, over, &mask, (at.right - at.left) as usize, of, [u.place.left + x, u.place.top + y].map(|from| (-(edge + from) / k, 1. / (scale * k))));
-        weave.put(&mut self.pixels(at), of, &u.frame.bgra);
-        Ok(weave)
+        let (zoom, x, y, _) = k.skin.place((of.0 as f32, of.1 as f32), (place.right - place.left, place.bottom - place.top), solid);
+        Ok(skin::Weave::new(&mask, (at.right - at.left) as usize, of, [place.left + x, place.top + y].map(|from| (-(edge + from) / zoom, 1. / (k.scale * zoom)))))
     }
     /// Lets go of what was kept for windows that are gone.
-    pub fn forget(&mut self) { self.unlit.clear(); self.layers.clear(); }
+    pub fn forget(&mut self) { self.unlit.clear(); self.layers.clear(); self.stood.clear(); self.up = None; }
+    pub fn forget_one(&mut self, window: HWND) { self.unlit.retain(|u| u.window != window); }
     pub fn bitmap(&self, i: &Image) -> Result<ID2D1Bitmap> {
         let p = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96. };
         unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: i.w, height: i.h }, Some(i.bgra.as_ptr() as _), i.w * 4, &p) }
@@ -240,18 +320,9 @@ impl Canvas {
         Ok(())
     }
     /// A picture of your own on the plate `r`, where the style puts it. A `solid` one fades out where it ends on the plate.
-    pub fn backdrop(&mut self, picture: &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
+    pub fn backdrop(&mut self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
         self.shadow = true;
         let radius = radius * self.round;
-        let Some(frame) = self.split.clone() else { return self.hang(picture, r, radius, skin) };
-        unsafe { self.rt.EndDraw(None, None)?; }
-        let bytes = self.copy(self.last.0);
-        unsafe { self.rt.BeginDraw(); }
-        self.wipe();
-        self.under = Some(Under { bytes, place: r, radius, skin: skin.clone(), solid: picture.1, frame });
-        Ok(())
-    }
-    fn hang(&self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
         let (s, w) = (unsafe { b.GetSize() }, r.right - r.left);
         let (k, x, y, (from, to)) = skin.place((s.width, s.height), (w, r.bottom - r.top), *solid);
         unsafe {
@@ -356,6 +427,7 @@ impl Canvas {
         let below = Rect { top: r.top + drop, bottom: r.bottom + drop, ..r };
         let reach = edge - drop;
         self.pane(r, radius);
+        self.rim(r, radius, pal);
         unsafe {
             self.rt.FillRoundedRectangle(&round(below, 0.), &self.brush([0.; 3], dark * (1. - self.clear))?);
             // Rings instead of a blur: only the outline costs anything.
@@ -364,14 +436,15 @@ impl Canvas {
             self.rt.FillRoundedRectangle(&round(r, 0.), &line(&self.stops(&[(0., pal.back.map(|c| c + if flat || light { 0. } else { 0.045 }), 1. - self.clear), (1., pal.back, 1. - self.clear)])?)?);
             let rim = round(r, -0.5);
             self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.25 * self.clear), (0.5, WHITE, 0.07 + 0.15 * self.clear), (1., WHITE, 0.05 + 0.15 * self.clear)] })?)?, 1., None);
-            let lit = self.motion.at(LIGHT, 2);
-            if lit > 0.01 && !flat {
-                let glow = self.stops(&[(0., pal.accent.map(|c| if light { c } else { mix(c, 1., 0.35) }), 0.85 * lit), (1., pal.accent, 0.)])?;
-                let at = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: point(self.motion.at(LIGHT, 0), self.motion.at(LIGHT, 1)), gradientOriginOffset: point(0., 0.), radiusX: 90., radiusY: 60. };
-                self.rt.DrawRoundedRectangle(&rim, &self.rt.CreateRadialGradientBrush(&at, None, &glow)?, 1., None);
-            }
         }
         Ok(())
+    }
+    /// Remembers a rim that the light of the mouse falls on, in pixels.
+    fn rim(&mut self, r: Rect, radius: f32, pal: Palette) {
+        if self.look.flat || self.alpha < 0.99 { return }
+        let ((zoom, x, y), s) = (self.view, self.last.1);
+        let (k, first) = (zoom * s, if self.ink != WHITE { pal.accent } else { pal.accent.map(|c| mix(c, 1., 0.35)) });
+        self.rims.push((Rect { left: r.left * k + x * s, top: r.top * k + y * s, right: r.right * k + x * s, bottom: r.bottom * k + y * s }, radius * k, [first, pal.accent]));
     }
     /// Moves the light on the rim of `window` to the mouse, or puts it out.
     pub fn light(&mut self, window: HWND, at: Option<(f32, f32)>) {
@@ -454,7 +527,15 @@ impl Canvas {
         unsafe { self.rt.DrawBitmap(b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&from)); }
     }
 }
-const LIGHT: u32 = 1000; const ROUND: u32 = 1001; const CLEAR: u32 = 1002;
+pub const LIGHT: u32 = 1000; const ROUND: u32 = 1001; const CLEAR: u32 = 1002;
+/// The place for a picture on a plate, just inside its rim.
+fn inner(r: Rect) -> Rect { Rect { left: r.left + 1., top: r.top + 1., right: r.right - 1., bottom: r.bottom - 1. } }
+/// A finished window as rows without gaps.
+fn whole(p: &Pixels) -> Vec<u8> {
+    let mut v = Vec::with_capacity(p.w * p.h * 4);
+    for row in p.bytes.chunks_exact(p.stride).take(p.h) { v.extend_from_slice(&row[..p.w * 4]); }
+    v
+}
 fn point(x: f32, y: f32) -> windows_numerics::Vector2 { windows_numerics::Vector2 { X: x, Y: y } }
 unsafe fn surface(dc: HDC, w: i32, h: i32) -> Result<(HBITMAP, *mut u8)> {
     let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
@@ -478,7 +559,7 @@ mod tests {
         let r = rect(6., 6., 380., 600.);
         c.paint(HWND::default(), RECT { left: 0, top: 0, right: 392, bottom: 612 }, 0., 1., |c| { c.after = Some(Light { outline: (r, 22.), spare: (rect(16., 60., 104., 104.), 14.), field: None, strength: 0.3, run: None, bars: None, sound: [0.; 4], motif, arrive: Arrive::Light }); Ok(()) }).unwrap();
         c.resize(400, 52).unwrap(); // as when the search closes
-        c.relight(HWND::default(), Some((&shade::flow(&[[90., 40., 100.]; shade::CELLS * shade::CELLS], 1.), 0.3)), [0.; 4], (2., 1.));
+        c.relight(HWND::default(), Some((shade::flow(&[[90., 40., 100.]; shade::CELLS * shade::CELLS], 1.), 0.3)), [0.; 4], (2., 1.));
         assert_eq!(c.size(), (400, 612));
     }
     #[test] fn a_frame_put_in_between_looks_like_a_drawn_one() {
@@ -487,25 +568,34 @@ mod tests {
         let [one, two] = [20u8, 140].map(|v| Rc::new(Image { w: 42, h: 22, bgra: skin::framed(&(0..800).flat_map(|n| [v, (n % 40 * 6) as u8, 90, 255]).collect::<Vec<u8>>(), 40) }));
         for scale in [1., 1.5] {
             let at = RECT { left: 0, top: 0, right: (300. * scale) as i32, bottom: (40. * scale) as i32 };
-            let draw = |c: &mut Canvas, split: bool, p: &Rc<Image>| {
-                c.split = split.then(|| p.clone());
-                let p = (c.bitmap(p).unwrap(), true);
+            let draw = |c: &mut Canvas, words: &str, p: &Rc<Image>| {
+                let still = (c.bitmap(p).unwrap(), true);
                 c.paint(HWND::default(), at, 6., scale, |c| {
                     let r = rect(0., 0., 300., 40.);
-                    c.plate(r, 20., 6., Palette::default())?;
-                    c.backdrop(&p, rect(1., 1., 298., 38.), 19., &skin::Skin { show: 80, big: 30, ..Default::default() })?;
-                    c.text("Some words", r, TEXT, [1.; 3], 0.9)
+                    c.ground(r, 20., 6., Palette::default(), Some(&still), Some(p.clone()), &skin::Skin { show: 80, big: 30, ..Default::default() })?;
+                    c.text(words, r, TEXT, [1.; 3], 0.9)
                 }).unwrap();
-                c.split = None;
                 c.copy(c.last.0)
             };
             let near = |a: &[u8], b: &[u8]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 6);
-            let (first, second) = (draw(&mut c, false, &one), draw(&mut c, false, &two));
-            assert!(!near(&first, &second));
-            assert!(near(&first, &draw(&mut c, true, &one)));
+            // The first time nothing is kept yet, the second time the plate is, and from the third time on it is used.
+            let mut fresh = |words: &str, p: &Rc<Image>| { c.forget(); draw(&mut c, words, p) };
+            let (first, second, other) = (fresh("Some words", &one), fresh("Some words", &two), fresh("Others", &two));
+            assert!(!near(&first, &second) && !near(&second, &other));
+            c.forget();
+            for _ in 0..3 { assert!(near(&first, &draw(&mut c, "Some words", &one))); }
+            assert_eq!(c.layers.len(), 1);
             c.next(HWND::default(), &two, [0.; 4], (0., 0.)); // there is no window to show it in
-            assert!(near(&second, &c.copy(c.last.0)));
+            let at = c.last.0;
+            assert!(near(&second, &c.copy(at)));
+            assert!(near(&other, &draw(&mut c, "Others", &two)));
         }
+        // Without a picture.
+        let plain = |c: &mut Canvas, words: &str| { c.paint(HWND::default(), RECT { left: 0, top: 0, right: 300, bottom: 40 }, 6., 1., |c| { c.ground(rect(0., 0., 300., 40.), 20., 6., Palette::default(), None, None, &Default::default())?; c.text(words, rect(20., 0., 200., 40.), TEXT, [1.; 3], 0.9) }).unwrap(); let at = c.last.0; c.copy(at) };
+        c.forget();
+        let want = plain(&mut c, "Others");
+        for _ in 0..2 { plain(&mut c, "Some words"); }
+        assert!(plain(&mut c, "Others").iter().zip(&want).all(|(a, b)| a.abs_diff(*b) <= 3));
     }
     /// Prints what one frame of a GIF costs. Run it with: cargo test --release frame_of_a_gif -- --ignored --nocapture
     #[test] #[ignore] fn costs_of_a_frame_of_a_gif() {
@@ -515,21 +605,20 @@ mod tests {
         let drawn = (c.bitmap(&mine).unwrap(), true);
         for (name, w, h, words) in [("closed", 300., 40., 1), ("open", 380., 500., 30)] {
             for scale in [1., 1.5] {
-                let mut draw = |split: bool, next: bool| {
+                let mut draw = |keep: bool, next: bool| {
                     let t = std::time::Instant::now();
                     for _ in 0..200 {
                         if next { c.next(HWND::default(), &mine, [0.; 4], (0., 0.)); continue }
-                        c.split = split.then(|| mine.clone());
+                        if !keep { c.forget(); }
                         c.paint(HWND::default(), RECT { left: 0, top: 0, right: (w * scale) as i32, bottom: (h * scale) as i32 }, 6., scale, |c| {
-                            c.plate(rect(0., 0., w, h), 20., 6., Palette::default())?;
-                            c.backdrop(&drawn, rect(1., 1., w - 2., h - 2.), 19., &skin::Skin { show: 100, ..Default::default() })?;
+                            c.ground(rect(0., 0., w, h), 20., 6., Palette::default(), Some(&drawn), Some(mine.clone()), &skin::Skin { show: 100, ..Default::default() })?;
                             for i in 0..words { c.text("Some words", rect(20., i as f32 * 16., 200., 40.), TEXT, [1.; 3], 0.9)?; }
                             Ok(())
                         }).unwrap();
                     }
                     t.elapsed().as_secs_f32() * 5.
                 };
-                println!("{name} pill at {scale}: drawn {:.3} ms, drawn and kept {:.3} ms, only the next frame {:.3} ms", draw(false, false), draw(true, false), draw(false, true));
+                println!("{name} pill at {scale}: drawn {:.3} ms, only other words {:.3} ms, only the next frame {:.3} ms", draw(false, false), draw(true, false), draw(false, true));
             }
         }
     }
