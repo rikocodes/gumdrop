@@ -8,7 +8,7 @@ pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
-    pub motion: Motion, pub hold: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
+    pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
@@ -37,7 +37,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -67,6 +67,7 @@ impl Canvas {
             self.rt.SetDpi(96. * scale, 96. * scale);
             self.rt.BeginDraw();
             self.panes.clear();
+            self.shadow = false;
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             self.look((1., e as f32 / scale, e as f32 / scale));
             let drawn = f(self);
@@ -190,7 +191,8 @@ impl Canvas {
         Ok(())
     }
     /// A picture of your own on the plate `r`, over all of it or at one end. A `solid` one fades towards the middle, one with a clear background stands there whole.
-    pub fn backdrop(&self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
+    pub fn backdrop(&mut self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
+        self.shadow = true;
         let (s, w, h) = (unsafe { b.GetSize() }, r.right - r.left, r.bottom - r.top);
         let k = if fit == Fit::Fill { (w / s.width).max(h / s.height) } else if *solid { (w * 0.6 / s.width).max(h / s.height) } else { (h / s.height).min(w * 0.6 / s.width) };
         let (spare, low) = (w - s.width * k, h - s.height * k);
@@ -226,8 +228,16 @@ impl Canvas {
         }
     }
     pub fn text(&mut self, s: &str, r: Rect, f: Font, c: [f32; 3], a: f32) -> Result<()> {
+        // On a picture the words are less grey and get a thin shadow, so they stay readable without darkening the picture much.
+        let on = self.shadow && c == WHITE;
+        let a = if on { a.max(0.).sqrt() } else { a };
         let (t, b) = (self.format(f)?, self.brush(c, a)?);
         let s: Vec<u16> = s.encode_utf16().collect();
+        if on {
+            let v = if self.ink == WHITE { 0. } else { 1. };
+            let under = unsafe { self.rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: v, g: v, b: v, a: a * self.alpha * 0.8 }, None)? };
+            unsafe { self.rt.DrawText(&s, &t, &Rect { top: r.top + 1., bottom: r.bottom + 1., ..r }, &under, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL); }
+        }
         unsafe { self.rt.DrawText(&s, &t, &r, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
         Ok(())
     }

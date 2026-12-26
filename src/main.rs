@@ -1839,14 +1839,16 @@ impl App {
             std::thread::spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 let Ok(mut v) = image::moving(&path, 320) else { return };
-                for (i, _) in &mut v { skin::tame(&mut i.bgra, worn.1); *i = image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }; }
+                let veil = skin::veil(v.iter().map(|f| &f.0.bgra[..]), worn.1);
+                for (i, _) in &mut v { skin::dim(&mut i.bgra, veil, worn.1); *i = image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }; }
                 wound.lock().unwrap().push((worn, v));
                 let _ = PostMessageW(Some(HWND(to as _)), MSG_REEL, WPARAM(0), LPARAM(0));
             });
         }
         self.picture = if name.is_empty() { None } else {
             image::from_file(&HSTRING::from(store::home().join("images").join(name).as_path()), 320).and_then(|mut i| {
-                skin::tame(&mut i.bgra, pale);
+                let veil = skin::veil([&i.bgra[..]], pale);
+                skin::dim(&mut i.bgra, veil, pale);
                 let solid = i.bgra.chunks_exact(4).filter(|p| p[3] < 250).count() * 50 < (i.w * i.h) as usize;
                 self.canvas.bitmap(&image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }).map(|b| (b, solid))
             }).ok()
