@@ -68,6 +68,20 @@ Press the Win key and type.
 
 </td>
 </tr>
+<tr>
+<td width="50%">
+
+### Volume mixer
+
+Open the quick controls and click the arrow beside the volume.
+
+- A slider for every app with sound
+- Click an app's icon to mute it
+- Switch between speakers and headphones
+
+</td>
+<td width="50%"><img src="docs/mixer.png" alt="The sound page with three outputs and a volume slider for each app"></td>
+</tr>
 </table>
 
 ### And the taskbar itself
@@ -102,7 +116,7 @@ The pill has a page of its own, **Pill**. Start from Channel or Resonance and ch
 - A pattern that moves with the music: dots, threads or stripes, with its strength, size and speed
 - Its own colour and background
 - What happens when news arrives: a light, static or rings
-- A picture or an animated GIF of yours, over the whole pill or at one end, as large, as blurred and where you want it
+- A picture or an animated GIF of yours, over the whole pill or at one end. You set its size, place and blur
 
 What you make is kept as **Yours** while you try the others.
 
@@ -111,6 +125,7 @@ The bar itself can change too:
 - Put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only
 - Group the windows of an app, or show names beside the icons
 - Add a button for virtual desktops, or keep tray icons in the bar
+- Start it with Windows, or not
 - Show seconds, or write times the way your Windows region does
 
 ### Shortcuts
