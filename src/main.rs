@@ -84,6 +84,7 @@ const TIMER_UNPEEK: usize = 11;
 const TIMER_AWAY: usize = 12;
 const TIMER_SECOND: usize = 13;
 const TIMER_REEL: usize = 14;
+const TIMER_FRAME: usize = 15;
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const MSG_PICTURE: u32 = WM_APP + 11;
@@ -749,9 +750,8 @@ impl App {
                             // As wide as it will be, so words are never cut short while the pill still grows.
                             let (mid, half) = ((x + w - end) / 2., (w.max(target.0) - x - end) / 2.);
                             let place = rect(mid - half, top, half * 2., HEIGHT);
-                            // A countdown changes every second, so it does not roll: that would never stop moving.
-                            if ring.is_some() { return c.text(&message, place, Font { centre: true, ..TEXT }, WHITE, 0.95) }
-                            c.roll(SAID, &message, place, Font { centre: true, ..TEXT }, WHITE, 0.95)
+                            // Until then only what lies inside it shows. A countdown changes every second, so it does not roll: that would never stop moving.
+                            c.clip(rect(x - 4., top, (w - end - x + 8.).max(0.), HEIGHT), |c| if ring.is_some() { c.text(&message, place, Font { centre: true, ..TEXT }, WHITE, 0.95) } else { c.roll(SAID, &message, place, Font { centre: true, ..TEXT }, WHITE, 0.95) })
                         })?;
                     }
                     if let (Some(t), true) = (track, open > 0.3) {
@@ -2240,6 +2240,14 @@ const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
+/// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
+fn meanwhile<R>(f: impl FnOnce() -> R) -> R {
+    let control = with(|a| a.control);
+    unsafe { if control.is_some() { SetTimer(control, TIMER_FRAME, USER_TIMER_MINIMUM, None); } }
+    let r = f();
+    unsafe { if control.is_some() { let _ = KillTimer(control, TIMER_FRAME); } }
+    r
+}
 /// Right-click menu. It runs its own message loop, so nothing may be borrowed here.
 fn menu(h: HWND, hit: Hit, p: POINT) {
     let (under, size, bar, on, (edge, only), everywhere) = with(|a| { a.held = None; a.close_peek(); (a.under(h, hit), a.settings.size(), a.settings.bar.clone(), a.settings.on.clone(), (a.edge, a.settings.screen.clone()), (a.bars.len() > 1).then_some(a.settings.everywhere)) }).unwrap_or((Under::Nothing, 0, vec![], vec![], Default::default(), None));
@@ -2324,7 +2332,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         add(own, 18, w!("Settings"));
         add(own, 2, w!("Quit and bring back the Windows taskbar"));
         let _ = SetForegroundWindow(h); // without this the menu stays open when you click elsewhere
-        let pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None);
+        let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
         let _ = DestroyMenu(m);
         match (pick.0, under) {
             (3, Under::App(i, _)) => { with(|a| a.toggle_pin(&i.app)); }
@@ -2363,7 +2371,7 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 let hit = if a.seek.is_some() { Hit::Seek } else { a.hit(h, l) };
                 a.hovered(h, hit)
             });
-            if let Some(p) = with(|a| a.pulled(h, l)).flatten() { let _ = ReleaseCapture(); stash::carry(&p); }
+            if let Some(p) = with(|a| a.pulled(h, l)).flatten() { let _ = ReleaseCapture(); meanwhile(|| stash::carry(&p)); }
         }
         WM_MOUSELEAVE => { with(|a| { if a.seek.is_some() { return } if a.day.typing.is_none() { a.set_open(None); } a.aim(h, None); a.hovered(HWND::default(), Hit::None) }); }
         WM_LBUTTONDOWN => { SetCapture(h); with(|a| a.press(h, l)); }
@@ -2414,6 +2422,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
             TIMER_REEL => a.next_frame(),
+            TIMER_FRAME => if a.moving || a.canvas.motion.awake() { a.animate(); a.step(); },
             TIMER_SECOND => { a.draw_all(Kind::Clock); a.arm_second(); }
             _ => {}
         },
