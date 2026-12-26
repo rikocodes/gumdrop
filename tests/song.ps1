@@ -37,5 +37,9 @@ try {
   Click $pill 167 147; Pump 500; "shuffle off: $((Now).shuffle)"
   Click $pill 251 147; Pump 500; "paused: $((Now).status)"; Click $pill 250 111; Pump 600; "moves while paused, wants 100: $((Now).at)"; Shot 'song-paused' $pill; Click $pill 251 147; Pump 500; "and plays: $((Now).status)"
   $v = [System.Windows.Automation.AutomationElement]::FromHandle($pill).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition); "reader: $(($v | ForEach-Object { $_.Current.Name }) -join ' | ')"
+  # With the keyboard: Win+N opens it, then two steps to the right are the play button.
+  $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]; $here = Island 'Now' ([System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).Bounds); Leave $pill; Pump 600
+  [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Tap $here 39; Tap $here 39; Pump 300; Shot 'song-keyed' $here; Tap $here 13; Pump 600; "paused with the keyboard: $((Now).status)"
+  Tap $here 13; Pump 600; "and plays again: $((Now).status)"; Tap $here 27; Pump 300
   if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }
 } finally { Stop-Bar; $player.Dispose(); Remove-Item -Recurse $box }
