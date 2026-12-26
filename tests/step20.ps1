@@ -4,10 +4,10 @@ param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 $A = [System.Windows.Automation.AutomationElement]
 function Named($h, $like) { $A::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $like } | Select-Object -First 1 }
-function Pick($like) { $n = Named $set $like; if (-not $n) { "FAIL no '$like' on the page"; return }; $r = $n.Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96; Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Pump 700 }
+function Pick($like, $wait = 700) { $n = Named $set $like; if (-not $n) { "FAIL no '$like' on the page"; return }; $r = $n.Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96; Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Pump $wait }
 function Say($what, $ok) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" }
 function Now($name) { Shot "$name-pill" (Island 'Now' $b) 10 }
-$back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; BackColor = [System.Drawing.Color]::FromArgb(110, 90, 130); Bounds = $b }
+$back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; BackColor = [System.Drawing.Color]::FromArgb(110, 90, 130); Bounds = (New-Object System.Drawing.Rectangle $b.X, $b.Y, $b.Width, ($b.Height - 60)) } # not the whole screen, or the bar hides behind it
 # A picture of its own: a sun on a slope.
 New-Item -ItemType Directory -Force "$box\images" | Out-Null
 $i = New-Object System.Drawing.Bitmap 600, 300; $g = [System.Drawing.Graphics]::FromImage($i); $g.Clear([System.Drawing.Color]::SteelBlue); $g.FillEllipse([System.Drawing.Brushes]::Gold, 220, 60, 160, 160); $g.FillRectangle([System.Drawing.Brushes]::SeaGreen, 0, 210, 600, 90); $g.Dispose(); $i.Save("$box\images\sun.png"); $i.Dispose()
@@ -22,7 +22,8 @@ try {
   }
   Pick 'Pattern, Stripes*'; Say 'a change becomes Yours' ((Named $set 'Yours, pill style, chosen') -and (Saved).pill.pattern -eq 'stripes'); Shot 'pill-yours' $set 20; Now 'yours'
   Pick 'Plain, pill style*'; Say 'back to plain' ((Saved).pill.pattern -eq 'none'); Pick 'Yours, pill style*'; Say 'Yours is still there' ((Saved).pill.pattern -eq 'stripes')
-  Pick 'When news arrives, Rings*'; Pump 250; Now 'news'; Say 'arrival saved' ((Saved).pill.arrive -eq 'rings')
+  foreach ($i in 1..9) { [void][N]::PostMessageW($set, 0x20A, [IntPtr](-120 * 65536), [IntPtr]0) }; Pump 700; Shot 'pill-end' $set 20 # to the end of the page
+  Pick 'When news arrives, Static*' 0; Now 'news-static'; Say 'arrival changed' ((Saved).pill.arrive -eq 'static'); Pump 1500; Pick 'When news arrives, Rings*' 0; Now 'news-rings'; Say 'arrival saved' ((Saved).pill.arrive -eq 'rings')
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "     processor while the page stands open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $set 27; Pump 500
   foreach ($fit in 'fill', 'left', 'right') { Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'sun.png'; show = 70; fit = $fit } }; Start-Bar; Now "picture-$fit" }

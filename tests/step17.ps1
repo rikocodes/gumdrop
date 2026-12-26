@@ -22,8 +22,8 @@ try {
   # A drag, and the file only after it ends.
   $m = Middle-Of $set 'Round corners*'; $p = At $set $m[0] $m[1]; [N]::Send($set, 0x201, 1, $p[0], $p[1]); Pump 60; $q = At $set 185 $m[1]; [N]::Send($set, 0x200, 1, $q[0], $q[1]); Pump 300
   "during a drag: $((Saved).look.corners)"; [N]::Send($set, 0x202, 0, $q[0], $q[1]); Pump 400; "after it: $((Saved).look.corners)"; Shot 'square' $set 20; Bars 'square'
-  # Keys: from the first page to the second, and a switch there.
-  Tap $set 9; Tap $set 9; Tap $set 32; Pump 500; Shot 'bar-page' $set 20
+  # Keys: from the first page to the third, and a switch there.
+  Tap $set 9; Tap $set 9; Tap $set 9; Tap $set 32; Pump 500; Shot 'bar-page' $set 20
   "page changed: $([bool](Named $set 'Bar, page, chosen'))"; Pick 'Names next to the icons*'; "names saved: $((Saved).options -contains 'names')"
   Pick 'Edge of the screen, Left*'; Pump 600; "edge saved: $((Saved).edge), still open: $([N]::IsWindowVisible($set))"; Pick 'Edge of the screen, Bottom*'; Pick 'Edge of the screen, Top*'
   Pick 'Clock, tray, page*'; Shot 'clock-page' $set 20; Pick 'Show seconds*'; Pump 400; "seconds saved: $((Saved).options -contains 'seconds')"; Pick 'Show seconds*'
