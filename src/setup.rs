@@ -193,7 +193,9 @@ impl Setup {
     fn choices(&self, c: &mut Canvas, pal: Palette, p: Pick, all: &[&str], on: usize, r: Rect) -> Result<()> {
         c.fill(r, 10., WHITE, 0.07)?;
         let inset = |r: Rect| rect(r.left + 3., r.top + 3., r.right - r.left - 6., r.bottom - r.top - 6.);
-        c.glow(PICKED + p as u32, (on < all.len()).then(|| inset(share(r, all.len(), on))), 8., pal.accent, 1.)?;
+        // Placed from the top of its row, or it would chase the page while that scrolls.
+        let flat = rect(r.left, 0., r.right - r.left, r.bottom - r.top);
+        c.moved(1., (0., 0.), (0., r.top), 1., |c| c.glow(PICKED + p as u32, (on < all.len()).then(|| inset(share(flat, all.len(), on))), 8., pal.accent, 1.))?;
         for (i, t) in all.iter().enumerate() {
             let near = c.motion.to(OVER, 100 + p as isize * 20 + i as isize, (self.hover == Hit::Pick(p, i)) as u8 as f32, TOUCH);
             c.text(t, share(r, all.len(), i), Font { centre: true, ..SMALL }, if i == on { pal.back } else { WHITE }, if i == on { 1. } else { 0.75 + 0.25 * near })?;
