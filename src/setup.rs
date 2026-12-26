@@ -193,7 +193,9 @@ impl Setup {
     fn choices(&self, c: &mut Canvas, pal: Palette, p: Pick, all: &[&str], on: usize, r: Rect) -> Result<()> {
         c.fill(r, 10., WHITE, 0.07)?;
         let inset = |r: Rect| rect(r.left + 3., r.top + 3., r.right - r.left - 6., r.bottom - r.top - 6.);
-        c.glow(PICKED + p as u32, (on < all.len()).then(|| inset(share(r, all.len(), on))), 8., pal.accent, 1.)?;
+        // Placed from the top of its row, or it would chase the page while that scrolls.
+        let flat = rect(r.left, 0., r.right - r.left, r.bottom - r.top);
+        c.moved(1., (0., 0.), (0., r.top), 1., |c| c.glow(PICKED + p as u32, (on < all.len()).then(|| inset(share(flat, all.len(), on))), 8., pal.accent, 1.))?;
         for (i, t) in all.iter().enumerate() {
             let near = c.motion.to(OVER, 100 + p as isize * 20 + i as isize, (self.hover == Hit::Pick(p, i)) as u8 as f32, TOUCH);
             c.text(t, share(r, all.len(), i), Font { centre: true, ..SMALL }, if i == on { pal.back } else { WHITE }, if i == on { 1. } else { 0.75 + 0.25 * near })?;
@@ -325,6 +327,22 @@ mod tests {
         for p in [Slide::Strength, Slide::Hue, Slide::Clear, Slide::Tint, Slide::Corners, Slide::Much, Slide::Zoom, Slide::Speed, Slide::Show, Slide::Blur, Slide::Big, Slide::Across, Slide::Down, Slide::OwnStrength, Slide::OwnHue, Slide::GroundHue, Slide::GroundLight] { set(&mut l, p, 0.4); assert!((part(&l, p) - 0.4).abs() < 0.011, "{p:?}"); }
         set(&mut l, Slide::Strength, 0.);
         assert!((part(&l, Slide::Hue) - 0.4).abs() < 0.03, "grey forgets the colour");
+    }
+    #[test] fn scrolling_moves_only_the_page() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
+        let (mut c, mut p, mut s) = (Canvas::new(1000, 1200).unwrap(), Setup::new(HWND::default()), Settings::default());
+        s.skin = Skin { accent: Some([200, 40, 40]), ground: Some([90, 40]), picture: "a.png".into(), ..skin::ready()[1].1.clone() }; // makes the page long enough
+        (c.hold, c.motion.on) = (true, true);
+        p.go(1);
+        let (pal, h) = (s.look.wear(p.wall, p.system), p.height(&s));
+        // Down and up once first, because a highlight fades in the first time its row is seen.
+        for (n, up) in [false, true, false, true].into_iter().flat_map(|up| [up; 12]).enumerate() {
+            let mut show = |p: &Setup| { c.paint(HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: WIDTH as i32, bottom: h as i32 }, crate::SHADE, 1., |c| p.draw(c, &s, pal, h)).unwrap(); c.motion.step(0.02) };
+            while !show(&p).is_empty() {}
+            p.wheel(&s, up);
+            for (_, what) in show(&p) { assert!(n < 24 || what.iter().all(|w| *w == SCROLL), "{what:?} moved too"); }
+            assert!(p.top(&s) > 0. || up, "the page is too short to scroll");
+        }
     }
     /// Writes every page in every look to target\setup-*.bmp.
     #[test] #[ignore] fn pictures() {
