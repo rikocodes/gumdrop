@@ -15,6 +15,7 @@ It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/
 - **Search:** apps, files, settings, sums, timers and the web. Type `?` to see the commands.
 - **Board:** calendar, weather, PC load, to-dos, world clocks and [your own widgets](examples/widgets/README.md).
 - **Quick controls:** sound, brightness, Wi-Fi and Bluetooth.
+- **Keyboard language:** shown next to the clock when you have more than one. Click it to switch.
 - **Win key and Alt+Tab:** open its own search and window switcher.
 - **Coding agents:** Claude Code and Codex can tell the pill when they finish or need you.
 

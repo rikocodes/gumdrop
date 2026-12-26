@@ -5,7 +5,7 @@ use std::sync::{atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst}, Arc, Mutex,
 use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::*, System::{DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 #[derive(Clone)]
-pub struct Icon { pub owner: isize, pub id: u32, pub tip: String, callback: u32, version: u32, hidden: bool, pub image: Option<Arc<Image>> }
+pub struct Icon { pub owner: isize, pub id: u32, pub tip: String, callback: u32, version: u32, hidden: bool, added: bool, pub image: Option<Arc<Image>> }
 pub type Shared = Arc<Mutex<Vec<Icon>>>;
 
 static OURS: AtomicIsize = AtomicIsize::new(0);
@@ -42,16 +42,32 @@ pub fn stay_first() {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m != WM_COPYDATA { return DefWindowProcW(h, m, w, l) }
     let c = &*(l.0 as *const COPYDATASTRUCT);
-    if c.dwData == 1 && !c.lpData.is_null() {
-        if let Some((icons, hub, msg)) = STATE.get() {
-            if record(&mut icons.lock().unwrap(), std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize)) { let _ = PostMessageW(Some(HWND(*hub as _)), *msg, WPARAM(0), LPARAM(0)); }
-        }
+    let icon = if c.dwData == 1 && !c.lpData.is_null() { std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize) } else { &[] };
+    let mut answer = None;
+    if let (Some((icons, hub, msg)), false) = (STATE.get(), icon.is_empty()) {
+        let mut all = icons.lock().unwrap();
+        if record(&mut all, icon) { let _ = PostMessageW(Some(HWND(*hub as _)), *msg, WPARAM(0), LPARAM(0)); }
+        answer = ours(&all, icon);
     }
     let mut real = HWND(REAL.load(SeqCst) as _);
     if !IsWindow(Some(real)).as_bool() { real = shell::taskbars().first().copied().unwrap_or_default(); REAL.store(real.0 as isize, SeqCst); }
     if real.is_invalid() { return LRESULT(0) }
     if c.dwData == 0 && c.cbData == 64 { return reserve(real, w, c) }
-    SendMessageW(real, m, Some(w), Some(l))
+    let r = SendMessageW(real, m, Some(w), Some(l));
+    if answer == Some(true) && r.0 == 0 {
+        // The real one had this icon already, from before we asked for it again, so for that one it is a change.
+        let mut change = icon.to_vec();
+        change[4..8].copy_from_slice(&NIM_MODIFY.0.to_le_bytes());
+        SendMessageW(real, m, Some(w), Some(LPARAM(&COPYDATASTRUCT { lpData: change.as_ptr() as _, ..*c } as *const _ as _)));
+    }
+    answer.map_or(r, |a| LRESULT(a as isize))
+}
+/// What a tray that starts empty says, when that differs from what the real one may say. An app that hears its icon is there already
+/// does not go on to tell how it wants its clicks, and one that changes an icon we never got has to add it first.
+fn ours(all: &[Icon], d: &[u8]) -> Option<bool> {
+    let u = |o: usize| d.get(o..o + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+    let i = all.iter().find(|i| (i.owner, i.id) == (u(12) as i32 as isize, u(16)))?;
+    match NOTIFY_ICON_MESSAGE(u(4)) { NIM_ADD => Some(true), NIM_MODIFY if !i.added => Some(false), _ => None }
 }
 /// A request to reserve a screen edge, from us or any other bar. Its details sit in memory that only the window it was
 /// sent to can open, so Explorer needs its own copy, and the answer has to be copied back.
@@ -88,8 +104,9 @@ fn record(all: &mut Vec<Icon>, d: &[u8]) -> bool {
         (NIM_ADD | NIM_MODIFY, _) => {
             // Windows' own sound, network and battery icons. The quick controls replace them.
             if flags.contains(NIF_GUID) && (0x7820AE73..=0x7820AE75).contains(&u(944)) { return false }
-            let i = at.unwrap_or_else(|| { all.push(Icon { owner, id, tip: String::new(), callback: 0, version: 0, hidden: false, image: None }); all.len() - 1 });
+            let i = at.unwrap_or_else(|| { all.push(Icon { owner, id, tip: String::new(), callback: 0, version: 0, hidden: false, added: false, image: None }); all.len() - 1 });
             let i = &mut all[i];
+            i.added |= action == NIM_ADD;
             if flags.contains(NIF_MESSAGE) { i.callback = u(24); }
             if flags.contains(NIF_STATE) && u(292) & NIS_HIDDEN.0 != 0 { i.hidden = u(288) & NIS_HIDDEN.0 != 0; }
             if flags.contains(NIF_ICON) { i.image = picture(HICON(u(28) as i32 as isize as _)).map(Arc::new); }
@@ -157,6 +174,10 @@ mod tests {
         assert!(record(&mut v, &message(NIM_MODIFY.0, NIF_TIP.0, "Bye")));
         assert_eq!((v.len(), v[0].tip.as_str(), v[0].callback), (1, "Bye", 1025));
         assert!(record(&mut v, &message(NIM_DELETE.0, 0, "")) && v.is_empty());
+    }
+    #[test] fn answers() {
+        let (mut v, say) = (vec![], |v: &mut Vec<Icon>, a: NOTIFY_ICON_MESSAGE| { let d = message(a.0, NIF_TIP.0, "Hello"); record(v, &d); ours(v, &d) });
+        assert_eq!([NIM_SETVERSION, NIM_MODIFY, NIM_ADD, NIM_MODIFY, NIM_ADD, NIM_DELETE].map(|a| say(&mut v, a)), [None, Some(false), Some(true), None, Some(true), None]);
     }
     #[test] fn nonsense_is_ignored() { let mut v = vec![]; assert!(!record(&mut v, &[1, 2, 3]) && !record(&mut v, &[0; 964]) && v.is_empty()); }
 }

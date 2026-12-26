@@ -227,7 +227,7 @@ fn weather(city: &str) -> Result<Card> {
 fn sky(code: u32, day: bool) -> (&'static str, &'static str) {
     match code {
         0 => (if day { "\u{2600}\u{FE0F}" } else { "\u{1F319}" }, "Clear"), 1 | 2 => (if day { "\u{26C5}" } else { "\u{1F319}" }, "Some clouds"), 3 => ("\u{2601}\u{FE0F}", "Cloudy"),
-        45 | 48 => ("\u{1F32B}\u{FE0F}", "Fog"), 51..=67 | 80..=82 => ("\u{1F327}\u{FE0F}", "Rain"), 71..=77 | 85 | 86 => ("\u{1F328}\u{FE0F}", "Snow"), 95..=99 => ("\u{26C8}\u{FE0F}", "Storm"), _ => ("", "Weather"),
+        45 | 48 => ("\u{2601}\u{FE0F}", "Fog") /* Windows draws the fog emoji as a white square */, 51..=67 | 80..=82 => ("\u{1F327}\u{FE0F}", "Rain"), 71..=77 | 85 | 86 => ("\u{1F328}\u{FE0F}", "Snow"), 95..=99 => ("\u{26C8}\u{FE0F}", "Storm"), _ => ("", "Weather"),
     }
 }
 

@@ -1,5 +1,5 @@
-//! The quick controls that open from the right-hand island, with pages for Wi-Fi networks, Bluetooth devices and sound outputs.
-use crate::{draw::*, icon as sign, image::Palette, motion::{FOLD, GLIDE, POP, TOUCH}, status::{Net, Status}, tray::Icon, wifi::{self, Lock}};
+//! The quick controls that open from the right-hand island, with pages for Wi-Fi networks, Bluetooth devices, sound outputs and keyboard languages.
+use crate::{draw::*, icon as sign, image::Palette, lang::Layout, motion::{FOLD, GLIDE, POP, TOUCH}, status::{Net, Status}, tray::Icon, wifi::{self, Lock}};
 use std::collections::HashMap;
 use windows::{core::Result, Win32::Foundation::HWND};
 
@@ -21,13 +21,14 @@ const WHITE: [f32; 3] = [1.; 3];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Back, Switch, Line(usize), Reveal, Join, None }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Main, Networks, Devices, Outputs }
+pub enum Page { Main, Networks, Devices, Outputs, Languages }
 /// One row of a list. `key` names it for the things that move.
 struct Line { key: isize, sign: &'static str, name: String, note: String, end: &'static str, on: bool }
 pub struct Panel {
     pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub drag: Hit, pub down: Hit, pub status: Status, pub icons: Vec<Icon>, pub monitor: isize,
     pub page: Page, last: Page, top: f32, // the list slides away while the main page is back already
     pub ask: Option<String>, pub typed: String, pub shown: bool, // the network that wants a password
+    pub languages: Vec<Layout>, pub language: isize, pub front: HWND, // the window that had the keyboard before this one
     pictures: HashMap<usize, ID2D1Bitmap>, // by address of the icon's image
 }
 fn track() -> (f32, f32) { (PAD + 44., WIDTH - PAD - 44.) }
@@ -36,7 +37,7 @@ fn switch() -> Rect { rect(WIDTH - PAD - 48., PAD + 6., 40., 22.) }
 fn back() -> Rect { rect(PAD - 2., PAD, 34., 34.) }
 
 impl Panel {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, pictures: HashMap::new() } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, front: HWND::default(), pictures: HashMap::new() } }
     pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.go(Page::Main); }
     pub fn go(&mut self, p: Page) { self.page = p; if p != Page::Main { self.last = p; self.top = 0.; } self.ask(None); self.hover = Hit::None; }
     pub fn ask(&mut self, name: Option<String>) {
@@ -57,6 +58,9 @@ impl Panel {
         if self.last == Page::Outputs {
             if s.outputs.is_empty() { return vec![Line { key: 0, sign: "\u{E74F}", name: "No sound device".into(), note: "Connect speakers or headphones".into(), end: "", on: false }] }
             return s.outputs.iter().map(|o| Line { key: key(&o.id, 0), sign: o.sign, name: o.name.clone(), note: o.note.clone(), end: if o.on { "\u{E73E}" } else { "" }, on: o.on }).collect()
+        }
+        if self.last == Page::Languages {
+            return self.languages.iter().map(|l| { let on = l.id == self.language; Line { key: l.id, sign: "\u{E765}", name: l.name.clone(), note: l.keys.clone(), end: if on { "\u{E73E}" } else { "" }, on } }).collect()
         }
         let n = &s.near;
         let hover = if let Hit::Line(i) = self.hover { i } else { usize::MAX };
@@ -94,7 +98,7 @@ impl Panel {
     fn field(&self, i: usize) -> Rect { rect(PAD + 48., HEAD + self.line_top(i) + LINE - self.top(), WIDTH - PAD * 2. - 48. - 44., 34.) }
     fn list_hit(&self, x: f32, y: f32) -> Hit {
         if inside(&back(), x, y) { return Hit::Back }
-        if self.page != Page::Outputs && inside(&switch(), x, y) { return Hit::Switch }
+        if matches!(self.page, Page::Networks | Page::Devices) && inside(&switch(), x, y) { return Hit::Switch }
         if !inside(&rect(PAD, HEAD, WIDTH - PAD * 2., self.length().min(VIEW)), x, y) { return Hit::None }
         if let Some(i) = self.asked() {
             let f = self.field(i);
@@ -113,6 +117,7 @@ impl Panel {
 
     /// The parts that come in one after another.
     pub fn pieces(&self, h: f32) -> Vec<Rect> {
+        if self.page != Page::Main { return vec![rect(PAD, PAD, WIDTH - PAD * 2., h - PAD - 4.)] }
         let ([a, b], (sound, bright, tray)) = (Self::tiles(), self.rows());
         let row = |y: f32, end: f32| rect(PAD, y, WIDTH - PAD * 2., end - y);
         [a, b, self.saver().map_or(rect(0., 0., 0., 0.), |s| s.0), row(sound, bright), row(bright, tray), row(tray, h - 4.)].into_iter().filter(|r| r.bottom - r.top > 1.).collect()
@@ -153,8 +158,8 @@ impl Panel {
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Back) as u8 as f32, TOUCH);
         c.fill(back(), 12., WHITE, 0.12 * over)?;
         c.text("\u{E72B}", back(), Font { size: 13., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", _ => "Sound output" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
-        if self.last != Page::Outputs {
+        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", _ => "Sound output" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        if matches!(self.last, Page::Networks | Page::Devices) {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
             let near = c.motion.to(OVER, 1, (self.hover == Hit::Switch) as u8 as f32, TOUCH);
@@ -324,6 +329,8 @@ mod tests {
         (s.volume, s.wifi, s.bluetooth, s.net, s.net_name) = (Some(0.6), Some(true), Some(false), Net::Wifi, "Home".into());
         s.outputs = [("Speakers", "Realtek(R) Audio", "\u{E7F5}", true), ("Headphones", "WH-1000XM5", "\u{E7F6}", false), ("LG ULTRAGEAR", "NVIDIA High Definition Audio", "\u{E7F4}", false)].map(|(n, d, sign, on)| Output { id: n.into(), name: n.into(), note: d.into(), sign, on }).into();
         s.near.all = [("Home", 3, Lock::Password, true, true), ("Office", 2, Lock::Password, true, false), ("Neighbours upstairs with a very long name", 2, Lock::Password, false, false), ("Cafe", 1, Lock::Open, false, false), ("University", 1, Lock::Other, false, false), ("TP-Link", 0, Lock::Password, false, false), ("Printer", 0, Lock::Password, false, false), ("Last", 0, Lock::Password, false, false)].map(|(n, b, l, saved, on)| fake(n, b, l, saved, on))[..networks].into();
+        p.languages = vec![crate::lang::tests::fake(1, "ENG", "US", "English (United States)", "US"), crate::lang::tests::fake(2, "FRA", "FR", "French (France)", "French (Legacy, AZERTY)")];
+        p.language = 1;
         p
     }
     #[test] fn lists() {
@@ -345,6 +352,8 @@ mod tests {
         assert_eq!((p.asked(), p.hit(80., row(5.))), (None, Hit::Line(6)));
         p.go(Page::Outputs);
         assert_eq!((p.height(), p.hit(80., row(1.)), p.hit(switch().left + 5., switch().top + 5.)), (HEAD + LINE * 3. + 10., Hit::Line(1), Hit::None));
+        p.go(Page::Languages);
+        assert_eq!((p.height(), p.hit(80., row(1.)), p.hit(switch().left + 5., switch().top + 5.)), (HEAD + LINE * 2. + 10., Hit::Line(1), Hit::None));
     }
     /// Draws every page into pictures, without a window: cargo test pictures -- --ignored, then look in target\snap
     #[test] #[ignore] fn pictures() {
@@ -359,6 +368,7 @@ mod tests {
         let mut p = example(8);
         take("page-main", &p);
         p.go(Page::Outputs); p.hover = Hit::Line(1); take("page-outputs", &p);
+        p.go(Page::Languages); take("page-languages", &p);
         p.go(Page::Networks); take("page-networks", &p);
         p.status.near.joining = Some("Office".into()); p.status.near.failed = Some("Neighbours upstairs with a very long name".into());
         p.ask(Some("Neighbours upstairs with a very long name".into())); p.typed = "correct horse".into(); take("page-password", &p);

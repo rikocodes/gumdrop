@@ -11,6 +11,7 @@ mod day;
 mod draw;
 mod image;
 mod keys;
+mod lang;
 mod media;
 mod motion;
 mod notes;
@@ -74,7 +75,7 @@ const KEEP: usize = 20; // notes you can scroll back through
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Apps, Pill, Clock }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { Start, App(usize), Status, Clock, Previous, Toggle, Next, Row(Row), Number(usize), None }
+enum Hit { Start, App(usize), Language, Status, Clock, Previous, Toggle, Next, Row(Row), Number(usize), None }
 /// One place in the apps island: a pinned app that is not running here, or a window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Slot { Pin(usize), Win(usize) }
@@ -102,7 +103,7 @@ struct App {
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
     hover: (HWND, Hit), open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
-    panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared,
+    language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, gone: Vec<(HWND, String, HMONITOR)>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -249,6 +250,7 @@ impl App {
     /// Reads the open windows again and redraws what that changes.
     fn refresh(&mut self) {
         tray::stay_first();
+        self.read_language();
         let now = shell::windows();
         let front = unsafe { GetForegroundWindow() };
         if shell::class(front) != "BarIsland" { self.active = front; self.recent.retain(|h| *h != front); self.recent.insert(0, front); }
@@ -320,7 +322,7 @@ impl App {
             Kind::Clock => { 
                 let over = if let (true, Hit::Number(n)) = (self.hover.0 == h, self.hover.1) { Some(n) } else { None };
                 for (i, n) in self.numbers.iter().enumerate() { self.canvas.motion.from(SPREAD, n.id, 0., n.width() + if over == Some(i) { n.more + 8. } else { 0. }, GLIDE); }
-                let w = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.status_width() + time_width + 28., GLIDE);
+                let w = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.language.1 + self.status_width() + time_width + 28., GLIDE);
                 (full - w - GAP, w, HEIGHT)
             }
         };
@@ -333,7 +335,8 @@ impl App {
         let code_left = self.note_until.map_or(0., |t| t.saturating_duration_since(Instant::now()).as_secs_f32() / CODE);
         let ring = self.timer.map(|t| self.left(t).as_secs_f32() / self.timer_length.max(1.));
         let (lead_width, glyphs) = (self.lead(h), self.glyphs());
-        let split = lead_width + self.status_width();
+        let (quick, language) = (lead_width + self.language.1, &self.language.0);
+        let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
@@ -384,7 +387,7 @@ impl App {
                     if extra > 0 { c.text(&format!("+{extra}"), rect(slot(apps.len()), 0., SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8)?; }
                 }
                 Kind::Clock => {
-                    c.glow(HOVER, match hit { Hit::Status => Some(rect(lead_width + 4., 4., split - lead_width - 4., HEIGHT - 8.)), Hit::Clock => Some(rect(split, 4., w - split - 4., HEIGHT - 8.)), _ => None }, 16., WHITE, 0.10)?;
+                    c.glow(HOVER, match hit { Hit::Language => Some(rect(lead_width + 4., 4., quick - lead_width - 4., HEIGHT - 8.)), Hit::Status => Some(rect(quick + 4., 4., split - quick - 4., HEIGHT - 8.)), Hit::Clock => Some(rect(split, 4., w - split - 4., HEIGHT - 8.)), _ => None }, 16., WHITE, 0.10)?;
                     let mut x = 0.;
                     for (i, n) in numbers.iter().enumerate() {
                         let (wide, b) = (c.motion.at(SPREAD, n.id).max(0.), &n.show);
@@ -413,8 +416,10 @@ impl App {
                         }))?;
                         x += wide + GAP * there;
                     }
+                    let k = press(c, 3, pressed == Hit::Language);
+                    c.moved(k, ((lead_width + quick) / 2., MID), (0., 0.), 1., |c| c.text(language, rect(lead_width + 4., 0., quick - lead_width - 4., HEIGHT), Font { size: 12., centre: true, ..TEXT }, WHITE, 0.92))?;
                     let k = press(c, 1, pressed == Hit::Status);
-                    c.moved(k, ((lead_width + split) / 2., MID), (0., 0.), 1., |c| { for (i, g) in glyphs.iter().enumerate() { let (old, k) = c.motion.swap(SAID, i as isize, g); icon(c, &old, k, g, rect(lead_width + 10. + i as f32 * 24., 0., 24., HEIGHT), 15., WHITE, 0.92)?; } Ok::<(), Error>(()) })?;
+                    c.moved(k, ((quick + split) / 2., MID), (0., 0.), 1., |c| { for (i, g) in glyphs.iter().enumerate() { let (old, k) = c.motion.swap(SAID, i as isize, g); icon(c, &old, k, g, rect(quick + 10. + i as f32 * 24., 0., 24., HEIGHT), 15., WHITE, 0.92)?; } Ok::<(), Error>(()) })?;
                     let k = press(c, 2, pressed == Hit::Clock);
                     c.moved(k, ((split + w) / 2., MID), (0., 0.), 1., |c| c.roll(SAID + 100, &time(), rect(split, 0., w - split - 4., HEIGHT), Font { bold: true, centre: true, ..TEXT }, WHITE, 0.95))?
                 }
@@ -707,7 +712,8 @@ impl App {
                 let mut end = 0.;
                 self.numbers.iter().position(|n| { end += self.spread(h, n); x < end }).map_or(Hit::None, Hit::Number)
             }
-            Kind::Clock if x < self.lead(h) + self.status_width() => Hit::Status,
+            Kind::Clock if x < self.lead(h) + self.language.1 => Hit::Language,
+            Kind::Clock if x < self.lead(h) + self.language.1 + self.status_width() => Hit::Status,
             Kind::Clock => Hit::Clock,
             // While it grows, its rows slide past the mouse, which does not point at any of them yet.
             Kind::Pill if self.open == Some(h) && self.canvas.motion.at_in(h.0 as isize, OPENED, 0) < 0.8 => Hit::None,
@@ -790,7 +796,8 @@ impl App {
     fn click(&mut self, h: HWND, hit: Hit) {
         match hit {
             Hit::Start => self.toggle_search(),
-            Hit::Status => self.toggle_panel(h),
+            Hit::Language => self.toggle_panel(h, panel::Page::Languages),
+            Hit::Status => self.toggle_panel(h, panel::Page::Main),
             Hit::Clock | Hit::Number(_) => self.toggle_board(h),
             Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.1 ^= true; self.saved(); self.say(); } }
             Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell("That file is gone".into()); } },
@@ -978,10 +985,24 @@ impl App {
     fn spread(&self, h: HWND, n: &Number) -> f32 { let w = self.canvas.motion.at_in(h.0 as isize, SPREAD, n.id).max(0.); w + GAP * (w / n.width()).min(1.) }
     fn lead(&self, h: HWND) -> f32 { self.numbers.iter().map(|n| self.spread(h, n)).sum() }
     fn status_width(&self) -> f32 { 14. + self.glyphs().len() as f32 * 24. }
-    fn toggle_panel(&mut self, h: HWND) {
-        if self.panel.open.is_some() { self.close_panel(); return }
+    /// The keyboard language, which Windows can change by itself or with Win+Space.
+    fn read_language(&mut self) {
+        let (ids, now) = (lang::ids(), lang::now().unwrap_or(self.panel.language));
+        let p = &mut self.panel;
+        if now == p.language && p.languages.iter().map(|l| l.id).eq(ids.iter().copied()) { return }
+        (p.language, p.languages) = (now, ids.into_iter().map(lang::describe).collect());
+        let label = lang::label(&p.languages, now);
+        let wide = if label.is_empty() { 0. } else { self.canvas.width(&label, Font { size: 12., ..TEXT }) + 20. };
+        self.language = (label, wide);
+        self.draw_all(Kind::Clock);
+        self.draw_panel();
+    }
+    fn toggle_panel(&mut self, h: HWND, page: panel::Page) {
+        if self.panel.open.is_some() { if page == panel::Page::Main || page == self.panel.page { self.close_panel() } else { self.panel_page(page) } return }
         let Some((b, _)) = self.find(h) else { return };
         self.close_search();
+        self.panel.front = unsafe { GetForegroundWindow() };
+        self.panel.go(page);
         self.panel.open = Some(b);
         self.panel.monitor = self.bars[b].monitor.0 as isize;
         let _ = self.control_status.send(status::Cmd::ReadBrightness(self.panel.monitor));
@@ -1027,6 +1048,12 @@ impl App {
         let settings = |a: &mut App, page: &str| { a.close_panel(); search::run(&search::Action::Open(format!("ms-settings:{page}"))) };
         if p.page == panel::Page::Outputs {
             if let Some(o) = p.status.outputs.get(i).filter(|o| !o.on) { let _ = self.control_status.send(status::Cmd::Output(o.id.clone())); }
+            return
+        }
+        if p.page == panel::Page::Languages {
+            let (id, front) = (p.languages.get(i).map(|l| l.id), p.front);
+            self.close_panel();
+            if let Some(id) = id { lang::switch(id, front); }
             return
         }
         if p.page == panel::Page::Devices {
@@ -1486,7 +1513,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == WM_COPYDATA { if let Some(n) = agent::heard(l) { with(|a| { let asks = n.title.ends_with("needs you"); a.inbox.lock().unwrap().push(n); a.receive(); if a.note == a.notes.len().checked_sub(1) { a.signal(asks.then_some(AMBER)); } }); } return LRESULT(1) }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
+            TIMER_CLOCK => { a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
@@ -1530,6 +1557,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 // A title change matters only for a window that had no title when it was created.
                 (6, false) if a.windows.iter().any(|x| x.hwnd == win) => {}
                 (1 | 2 | 4 | 6 | 16, _) => a.refresh(),
+                (HSHELL_LANGUAGE, _) => a.read_language(),
                 _ => {}
             }
         }
@@ -1683,7 +1711,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, gone: vec![], arriving: None, leaving: None, ghost,
-            panel: panel::Panel::new(quick), status, control_status, tray: tray::start(hub, MSG_TRAY), inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: tray::start(hub, MSG_TRAY), inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.build()?;
