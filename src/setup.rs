@@ -332,7 +332,8 @@ mod tests {
     }
     #[test] fn scrolling_moves_only_the_page() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
-        let (mut c, mut p, s) = (Canvas::new(1000, 1200).unwrap(), Setup::new(HWND::default()), Settings::default());
+        let (mut c, mut p, mut s) = (Canvas::new(1000, 1200).unwrap(), Setup::new(HWND::default()), Settings::default());
+        s.skin = Skin { accent: Some([200, 40, 40]), ground: Some([90, 40]), picture: "a.png".into(), ..skin::ready()[1].1.clone() }; // makes the page long enough
         (c.hold, c.motion.on) = (true, true);
         p.go(1);
         let (pal, h) = (s.look.wear(p.wall, p.system), p.height(&s));
