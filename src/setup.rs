@@ -18,7 +18,7 @@ pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground,
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Everywhere, Choice(usize), Brief(usize), Tray(usize) }
+pub enum Flip { Depth, Everywhere, Startup, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
 enum Row { Head(&'static str), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
@@ -29,6 +29,7 @@ pub struct Setup {
     page: usize, top: f32, pub hover: Hit, pub down: Hit, pub slide: Option<Slide>, pub held: Option<(i32, i32)>, // the slider or the place on the window that follows the mouse
     pub key: Option<usize>, // the part that has the keyboard, once a key was used
     pub screens: Vec<String>, pub programs: Vec<(String, String, bool)>, pub wall: Palette, pub system: System,
+    pub startup: bool, // it opens when you sign in, as Windows had it when this window opened
     pub picture: Option<(ID2D1Bitmap, bool)>, // your own, in the pill
 }
 /// The part of a row of choices that belongs to one of them.
@@ -68,7 +69,7 @@ pub fn set(set: &mut Settings, s: Slide, v: f32) {
 }
 
 impl Setup {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), picture: None } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), startup: false, picture: None } }
     pub fn close(&mut self) { *self = Self { page: self.page, picture: self.picture.take(), system: self.system, ..Self::new(self.window) }; }
     pub fn go(&mut self, page: usize) { (self.page, self.top) = (page, 0.); }
     fn rows(&self, s: &Settings) -> Vec<(f32, Row)> {
@@ -103,6 +104,7 @@ impl Setup {
                 v.push(Row::Pick(Pick::Size, "Size", crate::SIZES.iter().map(|s| unsafe { s.1.to_string() }.unwrap_or_default()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
                 v.extend((0..4).map(|i| choice(i, "")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, "All open apps on every screen".into(), "", s.everywhere)); }
+                v.push(Row::Flip(Flip::Startup, "Start with Windows".into(), "Gumdrop opens by itself when you sign in", self.startup));
                 v
             }
             _ => {
@@ -247,7 +249,7 @@ impl Setup {
                 c.text(&says(*p, part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 20 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 20 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);

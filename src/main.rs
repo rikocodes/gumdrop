@@ -30,6 +30,7 @@ mod shade;
 mod shell;
 mod skin;
 mod spaces;
+mod startup;
 mod stash;
 mod status;
 mod store;
@@ -1926,6 +1927,7 @@ impl App {
         self.come_all(); // a hidden bar could not show what changes
         self.setup.screens = screens().into_iter().map(|m| screen(m).0).collect();
         self.setup.programs = self.programs();
+        self.setup.startup = startup::on();
         let ht = self.setup.height(&self.settings);
         self.arrive(self.setup.window, (setup::WIDTH / 2., ht / 2.), 0.24, self.setup.pieces(&self.settings), self.bars[b].palette, App::draw_setup);
     }
@@ -1974,6 +1976,7 @@ impl App {
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),
             Flip(Flip::Everywhere) => self.everywhere(),
+            Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
             Flip(Flip::Choice(i)) => self.choose(i),
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
@@ -2674,9 +2677,11 @@ fn main() -> Result<()> {
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         clock::follow(&settings);
+        startup::follow();
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
         if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
             for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
+            startup::first();
             settings.brought = true;
             settings.save();
         }
