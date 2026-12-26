@@ -37,8 +37,7 @@ try {
   $m = Middle-Of $clock 'Test icon'; Click $clock $m[0] $m[1]; "tray icon in the bar hears a click: $($ear.Heard -contains 0x202)"; Pump 400; Shot 'tray-name' $pill 6
   Right $clock $m[0] $m[1]; "and a right click: $($ear.Heard -contains 0x205)"; Leave $clock
   # Notifications: the list, taking one away, taking all away.
-  1..3 | ForEach-Object { Tell "Sender $_" "Message number $_, for a test" }; Pump 500; Key 14; Pump 500
-  Click $pill 100 143; Pump 700; Shot 'notes' $pill 6; $h3 = Tall $pill
+  1..3 | ForEach-Object { Tell "Sender $_" "Message number $_, for a test" }; Pump 500; Key 14; Pump 700; Shot 'notes' $pill 6; $h3 = Tall $pill
   Move-To $pill 100 200; Pump 300; Shot 'notes-over' $pill 6; Click $pill 346 200; Pump 700; $h2 = Tall $pill; "one less: $($h3 - $h2) units shorter"
   Click $pill 190 ($h2 - 34); Pump 700; Shot 'notes-none' $pill 6; "all gone: $($h2 - (Tall $pill)) units shorter"; Key 14
   # The wheel on the signs next to the clock.
@@ -55,7 +54,7 @@ try {
   $t = Tall $find; Click $find 180 164; Pump 900; "Recent files opens a list: $((Tall $find) -gt $t)"; Tap $find 27; Stop-Bar
   # The clock with seconds and the Windows format, at the bottom and at the side.
   foreach ($e in 'bottom', 'left') {
-    Settings @{ edge = $e; brought = $true; apps = $Own; tray = @('powershell.exe'); options = @('seconds', 'region') }; Start-Bar; Look; Add-Icon
+    Settings @{ edge = $e; brought = $true; apps = $Own; tray = @('powershell.exe'); options = @('seconds', 'region') }; Start-Bar; Look; Add-Icon; Pump 1200
     $a1 = Wide $clock; Shot "clock-$e" $clock 6; Pump 1100; "$e, holds still: $($a1 -eq (Wide $clock))"; Shot "clock-$e-2" $clock 6; Shot "date-$e" $pill 6
     $c = (Get-Process -Id $bar.Id).CPU; Pump 3000; "$e, processor with seconds: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 3 * 100, 1))% of one core"
     if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }; Stop-Bar

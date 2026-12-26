@@ -22,7 +22,7 @@ try {
   Tap $apps 36; Tap $apps 37; Pump 300; "left from Start is the end of the clock: $([N]::GetForegroundWindow() -eq $clock)"; Tap $clock 27; Pump 300
   "Escape gives it back: $([N]::Class([N]::GetForegroundWindow()) -ne 'BarIsland')"
   $quick = [N]::Of($bar.Id, 'BarPanel', '')[0]; Key 13; Pump 300; "Win+A opens the quick controls: $([N]::IsWindowVisible($quick))"; Key 13
-  $h = [N]::Rect($pill); Key 14; Pump 600; $r = [N]::Rect($pill); "Win+N opens the pill: $(($r.B - $r.T) -gt ($h.B - $h.T) * 1.5)"; Key 14; Pump 500
+  $h = [N]::Rect($pill); Key 14; Pump 600; Shot 'pill-open' $pill; $r = [N]::Rect($pill); "Win+N opens the pill: $(($r.B - $r.T) -gt ($h.B - $h.T) * 1.5)"; Key 14; Pump 500
   foreach ($w in $apps, $pill, $clock) { $v = @(Names $w); "reader: $($A::FromHandle($w).Current.Name), $($v.Count) buttons, all named $(-not ($v | Where-Object { -not $_.Current.Name })), all placed $(-not ($v | Where-Object { $_.Current.BoundingRectangle.Width -lt 4 }))" }
   $v = @(Names $apps); "first ones: $($v[0].Current.Name) | $($v[1].Current.Name) | $($v[2].Current.Name.Split(',')[0])"
   $r = $v[0].Current.BoundingRectangle; "found by place: $($A::FromPoint((New-Object System.Windows.Point ($r.X + 10), ($r.Y + 10))).Current.Name)"
