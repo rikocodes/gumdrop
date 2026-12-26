@@ -219,7 +219,8 @@ pub fn soften(bgra: &mut Vec<u8>, w: usize, much: u32) {
 /// The same picture with a clear line around it, so it ends where it ends when it does not fill the pill.
 pub fn framed(bgra: &[u8], w: usize) -> Vec<u8> {
     let wide = (w + 2) * 4;
-    let mut v = vec![0; wide];
+    let mut v = Vec::with_capacity(wide * (bgra.len() / (w * 4) + 2)); // no more than it needs, because every frame of a GIF is kept
+    v.resize(wide, 0);
     for row in bgra.chunks_exact(w * 4) { v.extend([0; 4]); v.extend(row); v.extend([0; 4]); }
     v.resize(v.len() + wide, 0);
     v
