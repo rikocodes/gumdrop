@@ -137,7 +137,8 @@ The bar itself can change too:
 
 1. Download the zip from the [latest release](https://github.com/rikocodes/gumdrop/releases/latest) and unpack it to a folder where it can stay.
 2. Start `gumdrop.exe`. Windows may warn you about an unknown publisher, because the app is not signed. **More info**, then **Run anyway**, starts it. With Smart App Control on, Windows blocks it.
-3. To start it with Windows, press Win+R, enter `shell:startup`, and put a shortcut to `gumdrop.exe` in the folder that opens.
+
+Gumdrop then starts with Windows by itself. To change that, right-click the bar, choose **Settings**, then **Bar**, and use **Start with Windows**. If you made a shortcut in `shell:startup` for an older version, delete it: the switch does not see it.
 
 The Windows taskbar is hidden while Gumdrop runs. To get it back, right-click the bar and choose **Quit and bring back the Windows taskbar**. It also comes back if the bar stops unexpectedly.
 
@@ -147,7 +148,7 @@ Notifications from other apps, and the login codes in them, only show up after o
 powershell -ExecutionPolicy Bypass -File .\package\register.ps1
 ```
 
-To remove Gumdrop, quit it, run the same line with `-Remove` at the end if you used it, and delete the folder and `%APPDATA%\Gumdrop`.
+To remove Gumdrop, turn off **Start with Windows**, quit it, run the same line with `-Remove` at the end if you used it, and delete the folder and `%APPDATA%\Gumdrop`.
 
 ## Your data
 

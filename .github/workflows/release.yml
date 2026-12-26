@@ -43,7 +43,7 @@ jobs:
           $p = Start-Process $exe -PassThru
           Start-Sleep 8
           if ($p.HasExited) { "::error::it stopped with code $($p.ExitCode)"; exit 1 }
-          "::notice::still running after 8 seconds, settings saved: $(Test-Path "$env:APPDATA\Gumdrop\settings.json"), $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
+          "::notice::still running after 8 seconds, settings saved: $(Test-Path "$env:APPDATA\Gumdrop\settings.json"), starts with Windows: $($null -ne (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).Gumdrop), $([math]::Round($p.PrivateMemorySize64 / 1MB)) MB"
           Stop-Process -Id $p.Id -Force
       - name: Publish
         if: github.ref_type == 'tag'
