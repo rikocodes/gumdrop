@@ -1,7 +1,7 @@
-//! The Alt+Tab window: a live card for every open window, narrowed down by typing.
+//! The Alt+Tab window: a live card for every open window, narrowed down by typing. The previews above an icon are the same cards.
 use crate::{draw::*, image::Palette, shell::{self, Window}};
 use std::collections::HashMap;
-use windows::{core::*, Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::IsIconic}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::Dwm::*}};
 
 const CARD: (f32, f32) = (240., 172.); // at full size
 const TITLE: f32 = 32.;
@@ -9,18 +9,18 @@ const GAP: f32 = 10.;
 const TOP: f32 = 44.; // the line that shows what was typed
 const WHITE: [f32; 3] = [1.; 3];
 
-pub struct Switcher { pub window: HWND, pub open: bool, pub query: String, all: Vec<Window>, pub shown: Vec<Window>, pub at: usize, thumbs: Vec<isize>, pub grid: Grid }
+pub struct Switcher { pub window: HWND, pub open: bool, pub query: String, all: Vec<Window>, pub shown: Vec<Window>, pub at: usize, thumbs: Vec<isize>, pub grid: Grid, peek: bool, pub over: Option<usize> }
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub struct Grid { pub columns: usize, k: f32, pub w: f32, pub h: f32 }
+pub struct Grid { pub columns: usize, k: f32, top: f32, pub w: f32, pub h: f32 }
 
-/// The biggest cards that fit in `w` by `h`.
-fn grid(n: usize, w: f32, h: f32) -> Grid {
+/// The biggest cards that fit in `w` by `h`, with `top` above them.
+fn grid(n: usize, w: f32, h: f32, top: f32) -> Grid {
     let n = n.max(1);
     let mut k = 1.;
     loop {
         let (cw, ch) = (CARD.0 * k, CARD.1 * k);
         let columns = (((w - GAP) / (cw + GAP)) as usize).clamp(1, n);
-        let g = Grid { columns, k, w: (columns as f32 * (cw + GAP) + GAP).max(360.), h: TOP + n.div_ceil(columns) as f32 * (ch + GAP) + GAP };
+        let g = Grid { columns, k, top, w: (columns as f32 * (cw + GAP) + GAP).max(if top == TOP { 360. } else { 0. }), h: top + n.div_ceil(columns) as f32 * (ch + GAP) + GAP };
         if g.h <= h || k < 0.3 { return g }
         k -= 0.05;
     }
@@ -28,12 +28,16 @@ fn grid(n: usize, w: f32, h: f32) -> Grid {
 impl Grid {
     fn card(&self, i: usize) -> Rect {
         let (w, h) = (CARD.0 * self.k, CARD.1 * self.k);
-        rect(GAP + (i % self.columns) as f32 * (w + GAP), TOP + (i / self.columns) as f32 * (h + GAP), w, h)
+        rect(GAP + (i % self.columns) as f32 * (w + GAP), self.top + (i / self.columns) as f32 * (h + GAP), w, h)
     }
 }
 
 impl Switcher {
-    pub fn new(window: HWND) -> Self { Self { window, open: false, query: String::new(), all: vec![], shown: vec![], at: 0, thumbs: vec![], grid: Default::default() } }
+    pub fn new(window: HWND) -> Self { Self { window, open: false, query: String::new(), all: vec![], shown: vec![], at: 0, thumbs: vec![], grid: Default::default(), peek: false, over: None } }
+    /// The previews above an icon: only these windows, nothing to type, and a cross to close each.
+    pub fn peek(window: HWND) -> Self { Self { peek: true, ..Self::new(window) } }
+    pub fn show(&mut self, windows: Vec<Window>) { self.shown = windows; self.open = true; self.at = usize::MAX; }
+    pub fn cross(&self, i: usize) -> Rect { let r = self.grid.card(i); rect(r.right - 30., r.top + 3., 26., 26.) }
     pub fn open(&mut self, back: bool, recent: &[HWND]) {
         self.all = shell::windows();
         // Last used first. Windows' own order puts always-on-top windows ahead of the one in front.
@@ -56,14 +60,16 @@ impl Switcher {
         self.at = (q.is_empty() && self.shown.len() > 1) as usize;
     }
     pub fn chosen(&self) -> Option<HWND> { self.shown.get(self.at).map(|w| w.hwnd) }
-    pub fn layout(&mut self, w: f32, h: f32) { self.grid = grid(self.shown.len(), w, h); }
+    pub fn layout(&mut self, w: f32, h: f32) { self.grid = grid(self.shown.len(), w, h, if self.peek { GAP } else { TOP }); }
     pub fn card_at(&self, x: f32, y: f32) -> Option<usize> { (0..self.shown.len()).find(|i| inside(&self.grid.card(*i), x, y)) }
 
     pub fn draw(&self, c: &mut Canvas, pal: Palette, icons: &HashMap<String, Option<ID2D1Bitmap>>) -> Result<()> {
         c.fill(rect(0., 0., self.grid.w, self.grid.h), 0., pal.back, 1.)?;
-        let said = if self.query.is_empty() { "Type to find a window" } else { &self.query };
-        c.text(said, rect(GAP + 8., 0., self.grid.w - 2. * GAP - 16., TOP), Font { size: 14., ..TEXT }, WHITE, if self.query.is_empty() { 0.55 } else { 1. })?;
-        if self.shown.is_empty() { c.text("No window matches", rect(GAP + 8., TOP, 300., 60.), TEXT, WHITE, 0.8)?; }
+        if !self.peek {
+            let said = if self.query.is_empty() { "Type to find a window" } else { &self.query };
+            c.text(said, rect(GAP + 8., 0., self.grid.w - 2. * GAP - 16., TOP), Font { size: 14., ..TEXT }, WHITE, if self.query.is_empty() { 0.55 } else { 1. })?;
+            if self.shown.is_empty() { c.text("No window matches", rect(GAP + 8., TOP, 300., 60.), TEXT, WHITE, 0.8)?; }
+        }
         // The frame glides behind the cards, so it shows only in the gaps between them.
         c.glow(1, (self.at < self.shown.len()).then(|| { let r = self.grid.card(self.at); rect(r.left - 3., r.top - 3., r.right - r.left + 6., r.bottom - r.top + 6.) }), 15., pal.accent, 1.)?;
         for (i, w) in self.shown.iter().enumerate() {
@@ -73,22 +79,27 @@ impl Switcher {
             c.fill(r, 12., WHITE, 0.06 + 0.08 * on)?;
             if let Some(Some(b)) = icons.get(&w.app) {
                 c.picture(b, rect(r.left + 9., r.top + 8., 16., 16.), 0., 1.)?;
-                let body = r.bottom - r.top - TITLE;
-                if unsafe { IsIconic(w.hwnd).as_bool() } { c.picture(b, rect((r.left + r.right) / 2. - 18., r.top + TITLE + body / 2. - 22., 36., 36.), 0., 0.9)?; }
+                // Under the live picture, so it only shows for a window that has none.
+                c.picture(b, rect((r.left + r.right) / 2. - 18., r.top + TITLE + (r.bottom - r.top - TITLE) / 2. - 22., 36., 36.), 0., 0.9)?;
             }
-            c.text(&shell::title(w.hwnd), rect(r.left + 32., r.top, r.right - r.left - 40., TITLE), Font { size: 12., ..TEXT }, WHITE, 0.95)?;
+            c.text(&shell::title(w.hwnd), rect(r.left + 32., r.top, r.right - r.left - if self.peek { 66. } else { 40. }, TITLE), Font { size: 12., ..TEXT }, WHITE, 0.95)?;
+            if self.peek {
+                let (r, over) = (self.cross(i), c.motion.to(3, w.hwnd.0 as isize, (self.over == Some(i)) as u8 as f32, crate::motion::TOUCH));
+                c.fill(r, 8., [0.90, 0.25, 0.25], 0.9 * over)?;
+                c.text("\u{E8BB}", r, Font { size: 9., icons: true, centre: true, bold: false }, WHITE, 0.35 + 0.35 * on + 0.3 * over)?;
+            }
         }
         Ok(())
     }
-    /// Asks Windows to show each window live inside its card. Minimised windows have no live picture.
+    /// Asks Windows to show each window live inside its card. Of a minimised one it kept the last picture.
     pub fn link(&mut self, scale: f32) {
         self.clear();
         for (i, w) in self.shown.iter().enumerate() {
             unsafe {
-                if IsIconic(w.hwnd).as_bool() { continue }
                 let Ok(t) = DwmRegisterThumbnail(self.window, w.hwnd) else { continue };
                 self.thumbs.push(t);
-                let Ok(s) = DwmQueryThumbnailSourceSize(t) else { continue };
+                // A window that was never drawn has no more than a title bar to show.
+                let Some(s) = DwmQueryThumbnailSourceSize(t).ok().filter(|s| s.cy > 60) else { continue };
                 let r = self.grid.card(i);
                 let (bw, bh) = (r.right - r.left - 16., r.bottom - r.top - TITLE - 8.);
                 let k = (bw / s.cx.max(1) as f32).min(bh / s.cy.max(1) as f32);
@@ -106,11 +117,12 @@ mod tests {
     use super::*;
     #[test] fn cards_fit() {
         for n in [1, 2, 5, 9, 24, 40] {
-            let g = grid(n, 1800., 1000.);
+            let g = grid(n, 1800., 1000., TOP);
             assert!(g.w <= 1800. && g.h <= 1000., "{n}: {g:?}");
             let last = g.card(n - 1);
             assert!(last.right <= g.w && last.bottom <= g.h, "{n}");
         }
-        assert_eq!(grid(3, 1800., 1000.).k, 1.);
+        assert_eq!(grid(3, 1800., 1000., TOP).k, 1.);
+        assert!(grid(1, 1800., 1000., GAP).w < 270.);
     }
 }

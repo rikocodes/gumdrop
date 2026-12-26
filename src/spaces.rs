@@ -106,13 +106,16 @@ fn words(b: &[u8]) -> Vec<String> {
     for (_, t) in found { if !once.contains(&t) { once.push(t); } }
     once
 }
-pub fn launch(app: &str, show: SHOW_WINDOW_CMD) {
+pub fn launch(app: &str, show: SHOW_WINDOW_CMD) { start(app, w!("open"), show); }
+/// Windows asks first. An app that has no such form just opens nothing.
+pub fn launch_as_admin(app: &str) { start(app, w!("runas"), SW_SHOWNORMAL); }
+fn start(app: &str, how: PCWSTR, show: SHOW_WINDOW_CMD) {
     let (id, exe) = app.split_once('|').unwrap_or(("", app));
     let entry = HSTRING::from(format!("shell:AppsFolder\\{id}"));
     unsafe {
         let listed = !id.is_empty() && SHCreateItemFromParsingName::<_, _, IShellItem>(&entry, None).is_ok();
         let what = if listed { entry } else { exe.into() };
-        if !what.is_empty() { ShellExecuteW(None, w!("open"), &what, None, None, show); }
+        if !what.is_empty() { ShellExecuteW(None, how, &what, None, None, show); }
     }
 }
 

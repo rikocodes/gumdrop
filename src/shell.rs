@@ -49,15 +49,33 @@ fn app_id(h: HWND) -> String {
         format!("{id}|{}", program(h))
     }
 }
-fn program(h: HWND) -> String {
+fn program(h: HWND) -> String { program_of(process(h)) }
+fn process(h: HWND) -> u32 { let mut pid = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
+fn program_of(pid: u32) -> String {
     unsafe {
-        let (mut pid, mut b, mut n) = (0, [0u16; 520], 520);
-        GetWindowThreadProcessId(h, Some(&mut pid));
+        let (mut b, mut n) = ([0u16; 520], 520);
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
         let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
         let _ = CloseHandle(p);
         if r.is_ok() { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
     }
+}
+/// Asks a window to close, so its app can still offer to save. False when Windows does not let us ask, as with an administrator's window.
+pub fn close(h: HWND) -> bool { unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() } }
+/// The process that "End task" may end. Store apps sit in a frame that they all share, so theirs is the one inside it.
+pub fn killable(h: HWND) -> Option<u32> {
+    unsafe extern "system" fn inner(c: HWND, l: LPARAM) -> BOOL { let o = &mut *(l.0 as *mut (u32, u32)); let p = process(c); if p != o.0 { o.1 = p; } (o.1 == 0).into() }
+    let mut pid = process(h);
+    if class(h) == "ApplicationFrameWindow" { let mut o = (pid, 0); unsafe { let _ = EnumChildWindows(Some(h), Some(inner), LPARAM(&mut o as *mut _ as _)); } pid = o.1; }
+    (pid != 0 && pid != std::process::id() && may_end(&program_of(pid))).then_some(pid)
+}
+/// Never Explorer, which is also the desktop, nor a program we cannot even name.
+fn may_end(exe: &str) -> bool { let n = exe.rsplit('\\').next().unwrap_or("").to_lowercase(); !matches!(n.as_str(), "" | "explorer.exe" | "applicationframehost.exe") }
+pub fn end(pid: u32) -> Result<()> { unsafe { let p = OpenProcess(PROCESS_TERMINATE, false, pid)?; let r = TerminateProcess(p, 1); let _ = CloseHandle(p); r } }
+/// Clears the desktop, or brings the windows back when it is clear.
+pub fn toggle_desktop() {
+    // Its own thread, because Explorer answers only when all windows are on their way.
+    std::thread::spawn(|| unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); let _ = CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_ALL).and_then(|s| s.ToggleDesktop()); });
 }
 pub fn icon(app: &str, size: i32) -> Option<Image> {
     let (id, exe) = app.split_once('|')?;
@@ -144,4 +162,10 @@ pub fn watch(pid: u32, state: u32) {
     unsafe { if let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) { WaitForSingleObject(p, INFINITE); } }
     taskbar_state(ABM_SETSTATE, state);
     for b in taskbars() { unsafe { let _ = ShowWindow(b, SW_SHOWNA); } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn explorer_is_never_ended() { assert!(!may_end(r"C:\Windows\EXPLORER.EXE") && !may_end(r"C:\Windows\System32\ApplicationFrameHost.exe") && !may_end("") && may_end(r"C:\x\notes.exe")); }
 }
