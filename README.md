@@ -98,7 +98,7 @@ The pill has a page of its own, **Pill**. Start from Channel or Resonance and ch
 - A pattern that moves with the music: dots, threads or stripes, with its strength, size and speed
 - Its own colour and background
 - What happens when news arrives: a light, static or rings
-- A picture of yours, over the whole pill or at one end
+- A picture or an animated GIF of yours, over the whole pill or at one end
 
 What you make is kept as **Yours** while you try the others.
 

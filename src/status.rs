@@ -176,6 +176,9 @@ pub fn battery() -> Option<(u8, bool)> {
     (p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100).then_some((p.BatteryLifePercent, p.ACLineStatus == 1))
 }
 
+/// Whether Windows is saving energy now.
+pub fn saving() -> bool { let mut p = SYSTEM_POWER_STATUS::default(); unsafe { GetSystemPowerStatus(&mut p).is_ok() && p.SystemStatusFlag == 1 } }
+
 /// The battery level at which Windows starts saving, or a new one. 100 means always. It only matters while running on battery.
 pub fn saver(set: Option<u32>) -> Option<u32> {
     let (group, key) = (Some(&GUID_ENERGY_SAVER_SUBGROUP as *const _), Some(&GUID_ENERGY_SAVER_BATTERY_THRESHOLD as *const _));

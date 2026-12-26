@@ -1,6 +1,6 @@
 //! Image decoding (WIC) and the colours taken from a wallpaper.
 use crate::shade::{Cells, CELLS};
-use windows::{core::{Result, HSTRING}, Win32::{Foundation::GENERIC_READ, Graphics::Imaging::*, System::Com::*}};
+use windows::{core::{w, Interface, Result, HSTRING, PCWSTR}, Win32::{Foundation::{E_FAIL, GENERIC_READ}, Graphics::Imaging::*, System::Com::{StructuredStorage::PROPVARIANT, *}}};
 
 pub struct Image { pub w: u32, pub h: u32, pub bgra: Vec<u8> }
 
@@ -12,14 +12,16 @@ impl Default for Palette {
 
 /// Decodes to premultiplied BGRA with the shorter side at `side` pixels.
 unsafe fn decode(f: &IWICImagingFactory, d: &IWICBitmapDecoder, side: u32) -> Result<Image> {
-    let frame = d.GetFrame(0)?;
+    shrink(f, &d.GetFrame(0)?.cast()?, side)
+}
+unsafe fn shrink(f: &IWICImagingFactory, from: &IWICBitmapSource, side: u32) -> Result<Image> {
     let (mut w, mut h) = (0, 0);
-    frame.GetSize(&mut w, &mut h)?;
+    from.GetSize(&mut w, &mut h)?;
     // A very long and thin picture would need more memory than the whole app.
     let k = (side as f32 / w.min(h).max(1) as f32).min(side as f32 * 8. / w.max(h).max(1) as f32);
     let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let scaler = f.CreateBitmapScaler()?;
-    scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant)?;
+    scaler.Initialize(from, w, h, WICBitmapInterpolationModeFant)?;
     let conv = f.CreateFormatConverter()?;
     conv.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
     let mut bgra = vec![0; (w * h * 4) as usize];
@@ -33,6 +35,54 @@ pub fn from_file(path: &HSTRING, side: u32) -> Result<Image> {
         let f = factory()?;
         decode(&f, &f.CreateDecoderFromFilename(path, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?, side)
     }
+}
+/// Every frame of a GIF and the milliseconds it stays, or nothing for any other picture. A long one gets fewer and smaller frames, so it never takes more than about 32 MB.
+pub fn moving(path: &HSTRING, side: u32) -> Result<Vec<(Image, u32)>> {
+    const ROOM: f32 = 32e6;
+    const MOST: u32 = 240;
+    unsafe {
+        let f = factory()?;
+        let d = f.CreateDecoderFromFilename(path, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let count = d.GetFrameCount()?;
+        if d.GetContainerFormat()? != GUID_ContainerFormatGif || count < 2 { return Ok(vec![]) }
+        let part = |m: &IWICMetadataQueryReader, name: PCWSTR| { let mut v = PROPVARIANT::default(); m.GetMetadataByName(name, &mut v).ok()?; u32::try_from(&v).ok() };
+        let all = d.GetMetadataQueryReader()?;
+        let (w, h) = (part(&all, w!("/logscrdesc/Width")).unwrap_or(0) as usize, part(&all, w!("/logscrdesc/Height")).unwrap_or(0) as usize);
+        if w * h == 0 || w * h > 1 << 24 { return Err(E_FAIL.into()) }
+        let every = count.div_ceil(MOST);
+        let short = w.min(h) as f32;
+        let side = (short * (ROOM / (w * h * 4) as f32 / count.div_ceil(every) as f32).sqrt()).min(short).min(side as f32).max(8.) as u32;
+        let (mut sheet, mut v): (_, Vec<(Image, u32)>) = (vec![0u8; w * h * 4], vec![]);
+        for n in 0..count {
+            // A frame only holds what changes, and says what becomes of it afterwards.
+            let frame = d.GetFrame(n)?;
+            let m = frame.GetMetadataQueryReader()?;
+            let [x, y, after, wait] = [w!("/imgdesc/Left"), w!("/imgdesc/Top"), w!("/grctlext/Disposal"), w!("/grctlext/Delay")].map(|k| part(&m, k).unwrap_or(0));
+            let (mut fw, mut fh) = (0, 0);
+            frame.GetSize(&mut fw, &mut fh)?;
+            let conv = f.CreateFormatConverter()?;
+            conv.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0., WICBitmapPaletteTypeCustom)?;
+            let mut px = vec![0; fw as usize * fh as usize * 4];
+            conv.CopyPixels(std::ptr::null(), fw * 4, &mut px)?;
+            let before = (after == 3).then(|| sheet.clone());
+            lay(&mut sheet, w, (x as usize, y as usize), &px, fw as usize, false);
+            // Like browsers do it: one that asks for no time at all gets a tenth of a second.
+            let wait = if wait < 2 { 100 } else { wait * 10 };
+            if n % every == 0 { v.push((shrink(&f, &f.CreateBitmapFromMemory(w as u32, h as u32, &GUID_WICPixelFormat32bppPBGRA, w as u32 * 4, &sheet)?.cast()?, side)?, wait)) } else if let Some(l) = v.last_mut() { l.1 += wait }
+            if let Some(b) = before { sheet = b } else if after == 2 { lay(&mut sheet, w, (x as usize, y as usize), &px, fw as usize, true) }
+        }
+        Ok(v)
+    }
+}
+/// Puts one frame on the sheet, except where it is clear, or wipes the place where it was.
+fn lay(sheet: &mut [u8], w: usize, (x, y): (usize, usize), px: &[u8], fw: usize, wipe: bool) {
+    for (to, from) in sheet.chunks_exact_mut(w * 4).skip(y).zip(px.chunks_exact(fw * 4)) { for (a, b) in to.chunks_exact_mut(4).skip(x).zip(from.chunks_exact(4)) { if wipe { a.fill(0) } else if b[3] > 0 { a.copy_from_slice(b) } } }
+}
+/// How long frame `at` stays, and which one follows. The ones that would go by faster than twenty a second are left out.
+pub fn after(waits: &[u32], at: usize) -> (usize, u32) {
+    let (mut n, mut ms) = (at, 0);
+    while ms < 50 { ms += waits[n]; n = (n + 1) % waits.len(); }
+    (n, ms)
 }
 pub fn from_stream(s: &IStream, side: u32) -> Result<Image> {
     unsafe {
@@ -93,6 +143,37 @@ mod tests {
         let m = melt(&half);
         assert_eq!((m[0], m[CELLS - 1]), ([200., 0., 0.], [0., 0., 200.]));
         assert!(melt(&solid(255, 255, 255)).iter().flatten().all(|c| *c < 112.));
+    }
+    /// A red square, then a green dot in its corner that goes again, then a blue one.
+    #[test] fn a_gif_plays_as_it_should() {
+        let mut g = b"GIF89a\x04\0\x04\0\xF1\0\0\xFF\0\0\0\xFF\0\0\0\xFF\0\0\0".to_vec();
+        for (colour, side, at, after, wait) in [(0u8, 4u8, 0u8, 1u8, 7u8), (1, 1, 3, 2, 0), (2, 1, 0, 1, 20)] {
+            g.extend([0x21, 0xF9, 4, after << 2, wait, 0, 0, 0, 0x2C, at, 0, at, 0, side, 0, side, 0, 0, 2]);
+            // Each pixel by itself, with a fresh start in front, so every code is three bits long.
+            let codes = (0..side as u32 * side as u32).flat_map(|_| [4, colour as u32]).chain([5]);
+            let (mut bits, mut n, mut data) = (0u32, 0, vec![]);
+            for c in codes { bits |= c << n; n += 3; while n >= 8 { data.push(bits as u8); bits >>= 8; n -= 8; } }
+            if n > 0 { data.push(bits as u8); }
+            g.push(data.len() as u8); g.extend(data); g.push(0);
+        }
+        g.push(0x3B);
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let p = std::env::temp_dir().join(format!("gumdrop-{}.gif", std::process::id()));
+        std::fs::write(&p, &g).unwrap();
+        let v = moving(&HSTRING::from(p.as_path()), 320);
+        std::fs::remove_file(&p).unwrap();
+        let v = v.unwrap();
+        assert_eq!(v.iter().map(|f| f.1).collect::<Vec<_>>(), [70, 100, 200]);
+        let px = |f: usize, x: usize, y: usize| <[u8; 4]>::try_from(&v[f].0.bgra[(y * 4 + x) * 4..][..4]).unwrap();
+        let (red, green, blue) = ([0, 0, 255, 255], [0, 255, 0, 255], [255, 0, 0, 255]);
+        assert_eq!((v[0].0.w, px(0, 0, 0), px(0, 3, 3)), (4, red, red));
+        assert_eq!((px(1, 0, 0), px(1, 3, 3)), (red, green));
+        assert_eq!((px(2, 0, 0), px(2, 3, 3), px(2, 2, 2)), (blue, [0; 4], red));
+    }
+    #[test] fn fast_frames_are_left_out() {
+        assert_eq!(after(&[100, 70], 1), (0, 70));
+        assert_eq!(after(&[20; 5], 0), (3, 60));
+        assert_eq!(after(&[20; 2], 1), (0, 60));
     }
     #[test] fn grey_wallpaper_stays_neutral() {
         let p = palette(&solid(128, 128, 128));

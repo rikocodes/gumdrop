@@ -82,9 +82,11 @@ const TIMER_PEEK: usize = 10;
 const TIMER_UNPEEK: usize = 11;
 const TIMER_AWAY: usize = 12;
 const TIMER_SECOND: usize = 13;
+const TIMER_REEL: usize = 14;
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const MSG_PICTURE: u32 = WM_APP + 11;
+const MSG_REEL: u32 = WM_APP + 12;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -108,6 +110,7 @@ enum Mark { Closed, Open, Small }
 struct Item { slot: Slot, id: isize, windows: Vec<HWND>, app: String, pin: Option<usize>, mark: Mark, name: Option<String> }
 impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else { SLOT } } }
 
+type Wound = ((String, bool), Vec<(image::Image, u32)>); // the frames of a moving picture, and what they were read for
 struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND } // `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back
 /// A window on its way in, or the picture of one on its way out.
 struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, seconds: f32, from: (f32, f32), pieces: Vec<Rect>, pal: image::Palette, panes: Vec<frost::Pane> }
@@ -130,7 +133,7 @@ struct App {
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
-    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: (String, bool), picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // your picture in the pill, which file it is and whether for dark words, and one that was just chosen
+    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: (String, bool), picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(ID2D1Bitmap, u32)>, turn: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
@@ -1817,6 +1820,19 @@ impl App {
         let pale = self.bars.first().is_some_and(|b| look::ink(look::dress(b.palette, &self.settings.skin).back) != WHITE);
         if self.worn == (name.clone(), pale) { return }
         self.worn = (name.clone(), pale);
+        self.reel.clear();
+        let _ = unsafe { KillTimer(Some(self.control), TIMER_REEL) };
+        if name.to_lowercase().ends_with(".gif") {
+            // Its first frame shows at once below, the others take a moment to read.
+            let (to, path, worn, wound) = (self.control.0 as usize, HSTRING::from(store::home().join("images").join(name).as_path()), self.worn.clone(), self.wound.clone());
+            std::thread::spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let Ok(mut v) = image::moving(&path, 320) else { return };
+                for (i, _) in &mut v { skin::tame(&mut i.bgra, worn.1); *i = image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }; }
+                wound.lock().unwrap().push((worn, v));
+                let _ = PostMessageW(Some(HWND(to as _)), MSG_REEL, WPARAM(0), LPARAM(0));
+            });
+        }
         self.picture = if name.is_empty() { None } else {
             image::from_file(&HSTRING::from(store::home().join("images").join(name).as_path()), 320).and_then(|mut i| {
                 skin::tame(&mut i.bgra, pale);
@@ -1824,6 +1840,23 @@ impl App {
                 self.canvas.bitmap(&image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }).map(|b| (b, solid))
             }).ok()
         };
+    }
+    fn take_reel(&mut self) {
+        let wound = std::mem::take(&mut *self.wound.lock().unwrap());
+        for (worn, v) in wound {
+            if worn == self.worn { self.reel = v.iter().filter_map(|(i, ms)| Some((self.canvas.bitmap(i).ok()?, *ms))).collect(); self.turn = 0; self.next_frame(); }
+        }
+    }
+    /// Shows the next frame of a moving picture. It stands still while nobody can see the pill, and while Windows saves energy or does not want things to move.
+    fn next_frame(&mut self) {
+        if self.reel.is_empty() || self.picture.is_none() { unsafe { let _ = KillTimer(Some(self.control), TIMER_REEL); } return }
+        let mut wait = 1000;
+        if self.canvas.motion.on && self.bars.iter().any(|b| !b.covered && !b.away) && !status::saving() {
+            if let Some(p) = &mut self.picture { p.0 = self.reel[self.turn].0.clone(); }
+            (self.turn, wait) = image::after(&self.reel.iter().map(|f| f.1).collect::<Vec<_>>(), self.turn);
+            self.draw_all(Kind::Pill);
+        }
+        unsafe { SetTimer(Some(self.control), TIMER_REEL, wait, None); }
     }
     /// Windows' own window for choosing a file, which would hold up the bar if it did not have its own thread.
     fn ask_picture(&self) {
@@ -2343,6 +2376,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_PEEK => a.open_peek(),
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
+            TIMER_REEL => a.next_frame(),
             TIMER_SECOND => { a.draw_all(Kind::Clock); a.arm_second(); }
             _ => {}
         },
@@ -2353,6 +2387,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
         MSG_PICTURE => a.take_picture(),
+        MSG_REEL => a.take_reel(),
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
         MSG_BOARD => {
             if a.read_numbers() { a.draw_all(Kind::Clock); }
@@ -2627,7 +2662,7 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), picked: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), picked: Default::default(), reel: vec![], turn: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
