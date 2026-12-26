@@ -27,6 +27,9 @@ impl Frost {
         let m = self.maker.as_ref().unwrap();
         if !self.all.contains_key(&(h.0 as isize)) { self.all.insert(h.0 as isize, m.behind(h)?); }
         let b = self.all.get_mut(&(h.0 as isize)).unwrap();
+        // Drawing a window at a new size does not tell the one behind it.
+        let place = |h| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h, &mut r); } r };
+        if place(h) != place(b.window) { unsafe { beside(h, b.window); } }
         if b.shown == panes { return Ok(()) }
         while b.parts.len() < panes.len() {
             let (v, g) = (m.compositor.CreateSpriteVisual()?, m.compositor.CreateRoundedRectangleGeometry()?);

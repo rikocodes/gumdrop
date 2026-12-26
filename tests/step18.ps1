@@ -6,6 +6,8 @@ $A = [System.Windows.Automation.AutomationElement]
 function Named($h, $like) { $A::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $like } | Select-Object -First 1 }
 function Press($h, $like) { (Named $h $like).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 function Frosts { @([N]::Of($bar.Id, 'BarFrost', '') | Where-Object { [N]::IsWindowVisible($_) }) }
+# Every see-through window needs one of exactly its size behind it.
+function Fits($n) { $w = @([N]::Of($bar.Id, 'BarIsland', '')) + @([N]::Of($bar.Id, 'BarBoard', '')) | Where-Object { [N]::IsWindowVisible($_) }; "$n, windows the blur does not cover: $(@($w | Where-Object { [F]::Behind($_) -ne "BarFrost $([F]::Place($_))" }).Count) of $(@($w).Count)" }
 function Cost($n) { $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "processor ${n}: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core, memory $([math]::Round((Get-Process -Id $bar.Id).PrivateMemorySize64 / 1MB)) MB" }
 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -40,12 +42,13 @@ try {
     $clock = Island 'Clock' $here; $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]; $board = [N]::Of($bar.Id, 'BarBoard', '')[0]; $set = [N]::Of($bar.Id, 'BarSettings', '')[0]
     $rest = (Frosts).Count; "$mode, frosted windows at rest: $rest"
     foreach ($i in 'Apps', 'Now', 'Clock') { Shot "frost$(if ($Other) { 2 })-$mode-$i" (Island $i $here) 10 }
+    Fits 'at rest'
     if ($mode -eq 'dark') { Cost 'at rest' }
     Press $clock 'Board*'; Pump 60; Shot "frost$(if ($Other) { 2 })-$mode-board-1" $board 20; Pump 60; Shot "frost$(if ($Other) { 2 })-$mode-board-2" $board 20; Pump 1000; Shot "frost$(if ($Other) { 2 })-$mode-board" $board 20; "with the board: $((Frosts).Count)"
     if ($mode -eq 'dark') { Cost 'with the board open' }
     [F]::Move($board, -40, 30); Pump 200; "right behind it after a move: $([F]::Behind($board) -eq "BarFrost $([F]::Place($board))"), its empty corner belongs to: $([F]::Corner($board))"
     Tap $board 27; Pump 700; "board closed: $((Frosts).Count)"
-    [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Shot "frost$(if ($Other) { 2 })-$mode-pill" (Island 'Now' $here) 20
+    [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Shot "frost$(if ($Other) { 2 })-$mode-pill" (Island 'Now' $here) 20; Fits 'with the pill open'
     if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }
     Stop-Bar
   }
