@@ -57,7 +57,7 @@ pub fn when(at: i64, all_day: bool) -> String {
     let day = at.div_euclid(DAY);
     let (_, m, d) = civil(day);
     let date = format!("{} {d} {}", &DAYS[weekday(day) as usize][..3], MONTHS[m as usize - 1]);
-    if all_day { format!("{date}, all day") } else { format!("{date} at {:02}:{:02}", at.rem_euclid(DAY) / 60, at.rem_euclid(60)) }
+    if all_day { format!("{date}, all day") } else { format!("{date} at {}", crate::clock::at(at.rem_euclid(DAY))) }
 }
 /// A day at the start of `w`: which one (and whether it comes back every week), how many words it took, and whether it can only mean a day.
 #[allow(clippy::type_complexity)]

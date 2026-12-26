@@ -1,5 +1,5 @@
 //! What the pill shows when you rest on it: what is next, what is left to do, and the files you kept.
-use crate::{board::{Card, DAYS, MONTHS}, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::Settings};
+use crate::{board::{Card, DAYS, MONTHS}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::Settings};
 use std::collections::HashMap;
 use windows::core::Result;
 
@@ -16,10 +16,10 @@ pub const HEAD: f32 = 50.; // the greeting and the clock
 const QUICK: [u32; 3] = [5, 15, 30]; // minutes
 const WHITE: [f32; 3] = [1.; 3];
 // Names for the things that move. The pill's own end at 24.
-const HOVER: u32 = 30; const TICK: u32 = 31; const STRIKE: u32 = 32; const RISE: u32 = 33; const TIP: u32 = 34; const CLOCK: u32 = 35; const CHIP: u32 = 36; const CHOSEN: u32 = 37; const TYPE: u32 = 38; const SAYS: u32 = 40;
+const HOVER: u32 = 30; const TICK: u32 = 31; const STRIKE: u32 = 32; const RISE: u32 = 33; const TIP: u32 = 34; const CLOCK: u32 = 35; const CHIP: u32 = 36; const CHOSEN: u32 = 37; const TYPE: u32 = 38; const SAYS: u32 = 40; const CROSS: u32 = 44;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Row { Head, Timer(u32), Stop, Focus, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Note(usize), Todo(usize), File(usize), Tip, Back(u8) }
+pub enum Row { Head, Timer(u32), Stop, Focus, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Dismiss(usize), Note(usize), Clear, Todo(usize), File(usize), Tip, Back(u8) }
 impl Row { pub fn clicks(self) -> bool { !matches!(self, Row::Head | Row::Event(_) | Row::More | Row::Empty | Row::Tip | Row::Back(_)) } }
 /// Read once when the pill opens, so a to-do that is ticked does not jump away from under the mouse.
 #[derive(Default)]
@@ -55,8 +55,8 @@ impl Day {
         self.events = shown.into_iter().take(MOST).map(|e| {
             let start = e.start.div_euclid(DAY);
             let name = &DAYS[weekday(start) as usize][..3];
-            let time = format!("{:02}:{:02}", e.start.rem_euclid(DAY) / 60, e.start.rem_euclid(60));
-            let when = if day != today { if start < day && e.end < (day + 1) * DAY { format!("to {:02}:{:02}", e.end.rem_euclid(DAY) / 60, e.end.rem_euclid(60)) } else if e.all_day || start < day { "All day".into() } else { time } }
+            let time = clock::at(e.start.rem_euclid(DAY));
+            let when = if day != today { if start < day && e.end < (day + 1) * DAY { format!("to {}", clock::at(e.end.rem_euclid(DAY))) } else if e.all_day || start < day { "All day".into() } else { time } }
                 else { match (e.all_day, start <= today) { (true, true) => "Today".into(), (true, false) => name.into(), _ if e.start <= now => "Now".into(), (_, true) => time, _ => format!("{name} {time}") } };
             (when, e.title.clone())
         }).collect();
@@ -79,8 +79,8 @@ impl Day {
         let (top, x, inner) = (y, PAD + 6., wide - 12.);
         y += 6.;
         if self.list {
-            for i in 0..s.notes.min(NOTES) { v.push((Row::Note(i), rect(x, y, inner, 32.))); y += 32.; }
-            if s.notes == 0 { v.push((Row::Empty, rect(x, y, inner, 32.))); y += 32.; }
+            for i in 0..s.notes.min(NOTES) { v.push((Row::Dismiss(i), rect(x + inner - 32., y, 32., 32.))); v.push((Row::Note(i), rect(x, y, inner, 32.))); y += 32.; }
+            if s.notes == 0 { v.push((Row::Empty, rect(x, y, inner, 32.))); y += 32.; } else { v.push((Row::Clear, rect(x, y + 4., inner, 28.))); y += 32.; }
         } else {
             if !s.tight {
                 v.extend((0..7).map(|i| (Row::WeekDay(self.week + i as i64), rect(x + i as f32 * inner / 7., y, inner / 7., WEEK))));
@@ -143,7 +143,9 @@ impl Day {
                 let mut says = format!("{} {d} {}", &DAYS[weekday(self.today) as usize][..3], MONTHS[m as usize - 1]);
                 if !self.weather.text.is_empty() { says += &format!("  \u{2022}  {}", self.weather.text); }
                 c.text(&says, rect(r.left + 6., r.top + 20., w - 110., 18.), small, WHITE, 0.65)?;
-                c.roll(CLOCK, &format!("{:02}:{:02}", minute / 60, minute % 60), rect(r.right - 96., r.top, 96., 38.), Font { size: 28., bold: true, icons: false, centre: true }, WHITE, 1.)
+                let now = clock::at(minute);
+                let long = now.chars().count() > 5; // with AM or PM
+                c.roll(CLOCK, &now, rect(r.right - 104., r.top, 104., 38.), Font { size: if long { 20. } else { 28. }, bold: true, icons: false, centre: true }, WHITE, 1.)
             }
             Row::Back(0) => Self::tile(c, r, "\u{E916}", "Timer", "min", None, pal.accent),
             Row::Back(_) => Ok(()),
@@ -183,7 +185,7 @@ impl Day {
                 c.text(title, rect(r.left + 86., r.top, w - 92., LINE), TEXT, WHITE, 1.)
             }
             Row::More => c.text(&format!("{} more", self.more), rect(r.left + 18., r.top, w, 20.), small, WHITE, 0.55),
-            Row::Empty => c.text(if self.list { "No messages since the bar started" } else { "Nothing planned" }, rect(r.left + 6., r.top, w - 6., r.bottom - r.top), small, WHITE, 0.55),
+            Row::Empty => c.text(if self.list { "No messages" } else { "Nothing planned" }, rect(r.left + 6., r.top, w - 6., r.bottom - r.top), small, WHITE, 0.55),
             Row::Add => {
                 let on = c.motion.to(TYPE, 0, self.typing.is_some() as u8 as f32, TOUCH);
                 c.fill(r, 9., WHITE, 0.05 + 0.05 * on)?;
@@ -202,8 +204,13 @@ impl Day {
                 let bold = Font { bold: true, ..TEXT };
                 let at = c.width(&n.title, bold).min(w * 0.45);
                 c.text(&n.title, rect(r.left + 32., r.top, at + 4., 32.), bold, WHITE, 1.)?;
-                c.text(&n.body, rect(r.left + 42. + at, r.top, w - 50. - at, 32.), small, WHITE, 0.65)
+                c.text(&n.body, rect(r.left + 42. + at, r.top, w - 76. - at, 32.), small, WHITE, 0.65)
             }
+            Row::Dismiss(i) => {
+                let k = c.motion.to(CROSS, i as isize, matches!(v.hover, Some(Row::Note(j) | Row::Dismiss(j)) if i == j) as u8 as f32, TOUCH);
+                c.text("\u{E711}", r, Font { size: 10., icons: true, centre: true, bold: false }, WHITE, if v.hover == Some(row) { 1. } else { 0.6 } * k)
+            }
+            Row::Clear => c.text("Clear all", r, centre, WHITE, if v.hover == Some(row) { 1. } else { 0.7 }),
             Row::Todo(i) => {
                 let Some((t, done)) = s.todos.get(i) else { return Ok(()) };
                 let (n, b) = (i as isize, rect(r.left + 6., r.top + 6., 16., 16.));
@@ -286,7 +293,7 @@ mod tests {
             for tight in [false, true] {
                 let (v, h) = d.rows(Shape { files, song, notes: 3, counting, focus: false, tight }, 380.);
                 let v: Vec<_> = v.into_iter().filter(|r| !matches!(r.0, Row::Back(_))).collect();
-                for (i, a) in v.iter().enumerate() { assert!(a.1.bottom <= h && a.1.right <= 380. && (a.0 == Row::Head || a.1.top >= song)); for b in &v[i + 1..] { assert!(!(a.1.left < b.1.right - 0.01 && b.1.left < a.1.right - 0.01 && a.1.top < b.1.bottom && b.1.top < a.1.bottom), "{a:?} {b:?}"); } }
+                for (i, a) in v.iter().enumerate() { if let Row::Dismiss(n) = a.0 { assert_eq!((v[i + 1].0, v[i + 1].1.top), (Row::Note(n), a.1.top)); continue } assert!(a.1.bottom <= h && a.1.right <= 380. && (a.0 == Row::Head || a.1.top >= song)); for b in &v[i + 1..] { assert!(!(a.1.left < b.1.right - 0.01 && b.1.left < a.1.right - 0.01 && a.1.top < b.1.bottom && b.1.top < a.1.bottom), "{a:?} {b:?}"); } }
             }
         }
     }

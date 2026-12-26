@@ -25,7 +25,9 @@ pub struct Data {
     weather: Card, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
 }
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 7] = [("processor", "\u{EEA1}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}")];
+pub const BRIEF: [(&str, &str); 8] = [("processor", "\u{EEA1}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}")];
+/// The ones that mean something on this PC.
+pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Brief { pub sign: &'static str, pub text: String, pub widest: &'static str, pub more: String, pub part: Option<f32>, pub past: Vec<f32> }
@@ -149,7 +151,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         told.retain(|t| t.0 > now - DAY);
     }
 }
-fn hour(t: i64) -> String { format!("{:02}:{:02}", t.rem_euclid(DAY) / 60, t.rem_euclid(60)) }
+fn hour(t: i64) -> String { crate::clock::at(t.rem_euclid(DAY)) }
 
 type Cpu = Option<(u64, u64)>;
 /// Asking every network adapter is slow, so `traffic` says whether anyone looks at it.
