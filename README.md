@@ -72,7 +72,7 @@ Press the Win key and type.
 
 ### And the taskbar itself
 
-| | |
+| Part | What you get |
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Right-click for recent files, a new window, or to close it. The far corner shows the desktop. |
 | **Quick controls** | Sound, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
