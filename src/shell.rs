@@ -166,9 +166,16 @@ pub fn hide_taskbar() {
     taskbar_state(ABM_SETSTATE, ABS_AUTOHIDE);
     for b in taskbars() { unsafe { let _ = ShowWindow(b, SW_HIDE); } }
 }
+/// How the taskbar was before we hid it.
+static BEFORE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Windows remembers this setting, and the watchdog does not live to undo it when the PC shuts down.
+/// Without this the taskbar hides itself after the next sign-in, also when we do not start.
+pub fn give_back_at_shutdown() { taskbar_state(ABM_SETSTATE, BEFORE.load(std::sync::atomic::Ordering::SeqCst)); }
 /// Starts the watchdog first, so there is never a hidden taskbar with nothing to bring it back.
 pub fn take_over_taskbar() -> std::io::Result<()> {
-    Command::new(std::env::current_exe()?).args(["watch", &std::process::id().to_string(), &taskbar_state(ABM_GETSTATE, 0).to_string()]).spawn()?;
+    let state = taskbar_state(ABM_GETSTATE, 0);
+    BEFORE.store(state, std::sync::atomic::Ordering::SeqCst);
+    Command::new(std::env::current_exe()?).args(["watch", &std::process::id().to_string(), &state.to_string()]).spawn()?;
     hide_taskbar();
     // Explorer shows its bar again now and then. This fires only when it does.
     unsafe extern "system" fn shown(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, h: HWND, obj: i32, _: i32, _: u32, _: u32) {

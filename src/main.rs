@@ -2403,6 +2403,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     // The tests send these here, because next to a bar in use there is no tray of our own.
     if BESIDE.load(SeqCst) && tray::sign(m, w.0, l.0) { with(App::read_signs); return LRESULT(0) }
     if m == WM_POWERBROADCAST && w.0 as u32 == PBT_POWERSETTINGCHANGE { let s = &*(l.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING); if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE { DARK.store(s.Data[0] == 0, SeqCst); } return LRESULT(1) }
+    if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
     // Outside of `with`, because a menu runs until it is closed.
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
