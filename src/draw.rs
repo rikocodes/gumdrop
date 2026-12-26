@@ -196,7 +196,9 @@ impl Canvas {
         let (s, w) = (unsafe { b.GetSize() }, r.right - r.left);
         let (k, x, y, (from, to)) = skin.place((s.width, s.height), (w, r.bottom - r.top), *solid);
         unsafe {
-            let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: skin.show as f32 / 100. * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
+            // One that is drawn much smaller than it is would get jagged edges otherwise.
+            let mode = D2D1_BITMAP_BRUSH_PROPERTIES1 { interpolationMode: if k < 0.5 { D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR } else { D2D1_INTERPOLATION_MODE_LINEAR }, ..Default::default() };
+            let brush = self.rt.cast::<ID2D1DeviceContext>()?.CreateBitmapBrush(b, Some(&mode), Some(&D2D1_BRUSH_PROPERTIES { opacity: skin.show as f32 / 100. * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
             let (left, right) = (from > 0.5, to < w - 0.5);
             let fade = *solid && (left || right);
             if fade {
