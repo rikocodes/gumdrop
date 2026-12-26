@@ -65,6 +65,9 @@ impl Motion {
     }
     pub fn awake(&self) -> bool { self.springs.values().any(|s| !s.still()) }
     pub fn awake_in(&self, window: isize) -> bool { self.springs.iter().any(|(k, s)| k.0 == window && !s.still()) }
+    pub fn awake_id(&self, window: isize, id: u32) -> bool { self.springs.iter().any(|(k, s)| k.0 == window && k.1 == id && !s.still()) }
+    /// The same without one thing.
+    pub fn awake_but(&self, window: isize, id: u32) -> bool { self.springs.iter().any(|(k, s)| k.0 == window && k.1 != id && !s.still()) }
     /// Moves everything on and names what to draw again: the window, and what moved in it.
     pub fn step(&mut self, dt: f32) -> Vec<(isize, Vec<u32>)> {
         let mut v: Vec<(isize, Vec<u32>)> = vec![];

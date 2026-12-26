@@ -132,11 +132,11 @@ struct App {
     peek: switcher::Switcher, peeking: Option<(HWND, isize)>, // the previews, and the icon they belong to
     windows: Vec<shell::Window>, active: HWND, recent: Vec<HWND>, flashing: Vec<HWND>, icons: HashMap<String, Option<ID2D1Bitmap>>,
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
-    hover: (HWND, Hit), open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
+    hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
-    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: (usize, usize), wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows and which one `picture` is, and those that were just read
+    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
@@ -505,11 +505,7 @@ impl App {
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let seek = self.seek;
         let motif = self.settings.skin.motif([1.; 3], self.phase, if self.playing().is_some() { self.beat } else { 0. });
-        // A moving picture that is all that moves gets kept in layers, else its frame is drawn with the rest.
-        if let (Kind::Pill, Some((f, _)), Some(p)) = (kind, self.reel.get(self.shown.0), &mut self.picture) {
-            if !self.canvas.motion.awake_in(h.0 as isize) { self.canvas.split = Some(f.clone()); }
-            else if self.shown.0 != self.shown.1 { if let Ok(b) = self.canvas.bitmap(f) { p.0 = b; self.shown.1 = self.shown.0; } }
-        }
+        let frame = self.reel.get(self.shown).filter(|_| kind == Kind::Pill).map(|f| f.0.clone());
         let picture = &self.picture;
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
@@ -522,8 +518,8 @@ impl App {
             // Too faint to see, but it makes the edge of the screen part of the island, so a click there still lands.
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
             let lead_room = if kind == Kind::Clock { lead_width } else { 0. };
-            c.plate(if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open, LIP, pal)?;
-            if let (Kind::Pill, Some(b)) = (kind, picture) { c.backdrop(b, rect(1., 1., w - 2., ht - 2.), HEIGHT / 2. + 6. * open - 1., &set.skin)?; }
+            let (plate, round) = (if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open);
+            if kind == Kind::Pill { c.ground(plate, round, LIP, pal, picture.as_ref(), frame.clone(), &set.skin)?; } else { c.plate(plate, round, LIP, pal)?; }
             // The tray icons that stay in the bar.
             let keep = |c: &mut Canvas| -> Result<()> {
                 for (n, (_, b)) in kept.iter().enumerate() {
@@ -801,7 +797,7 @@ impl App {
             }
             Ok(())
         });
-        (self.canvas.fade, self.canvas.split) = (1., None);
+        self.canvas.fade = 1.;
         if let Err(e) = r { eprintln!("draw {kind:?}: {e}"); }
     }
 
@@ -809,8 +805,12 @@ impl App {
     fn step(&mut self) {
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
-        for (w, what) in self.canvas.motion.step(dt) {
+        let mut moved = self.canvas.motion.step(dt);
+        // What the mouse is on changed, but nothing moves yet.
+        for w in std::mem::take(&mut self.stale) { if let Some(m) = moved.iter_mut().find(|m| m.0 == w) { m.1.push(HOVER) } else { moved.push((w, vec![HOVER])) } }
+        for (w, what) in moved {
             let w = HWND(w as _);
+            if what.iter().all(|k| *k == LIGHT) && !self.arriving.as_ref().is_some_and(|a| a.window == w) && self.canvas.again(w) { continue }
             if let Some((b, k)) = self.find(w) { self.draw(b, k); }
             else if self.arriving.as_ref().is_some_and(|a| a.window == w) {} // its picture is on its way in
             else if w == self.panel.window { self.draw_panel(); }
@@ -860,6 +860,7 @@ impl App {
         }
         unsafe { let _ = ShowWindow(window, SW_HIDE); }
         self.canvas.motion.forget(window.0 as isize);
+        self.canvas.forget_one(window);
         if self.leaving.is_none() { let _ = self.canvas.resize(self.small.0, self.small.1); }
     }
     /// While a window is on its way in, news waits for the last frame.
@@ -956,9 +957,9 @@ impl App {
             // A new cover's colours pour into the old ones.
             if let Some((now, to)) = &mut self.melted { for (a, b) in now.iter_mut().flatten().zip(to.iter().flatten()) { *a += (b - *a) * 0.12; } }
             // Anything that moves draws the whole pill anyway.
-            if self.canvas.motion.awake_in(h.0 as isize) { return }
+            if self.canvas.motion.awake_but(h.0 as isize, LIGHT) { return }
             if self.settings.skin.busy() { if moves { self.canvas.relight(h, None, self.sound, motif); } }
-            else if let Some(m) = &self.melted { self.canvas.relight(h, Some((&shade::flow(&m.0, self.drift), self.glow())), self.sound, motif); }
+            else if let Some(m) = &self.melted { self.canvas.relight(h, Some((shade::flow(&m.0, self.drift), self.glow())), self.sound, motif); }
             return
         }
         for (i, v) in self.sound.iter_mut().enumerate() {
@@ -970,7 +971,7 @@ impl App {
         else if old.iter().zip(&self.sound).all(|(a, b)| (a - b).abs() < 0.02) { return }
         for b in 0..self.bars.len() { if !self.bars[b].covered && self.message(b).1 == Lead::Song {
             let h = self.bars[b].islands[1];
-            if self.canvas.motion.awake_in(h.0 as isize) || !self.canvas.relight(h, None, self.sound, motif) { self.draw(b, Kind::Pill); }
+            if self.canvas.motion.awake_but(h.0 as isize, LIGHT) || !self.canvas.relight(h, None, self.sound, motif) { self.draw(b, Kind::Pill); }
         } }
     }
     fn set_open(&mut self, h: Option<HWND>) {
@@ -1023,7 +1024,11 @@ impl App {
         if self.hover == (h, hit) { return }
         let old = std::mem::replace(&mut self.hover, (h, hit));
         if old.0 != h && self.find(h).is_some_and(|f| f.1 == Kind::Pill) && self.quiet() { unsafe { SetTimer(Some(self.control), TIMER_HOVER, if self.track.is_some() { 140 } else { 220 }, None); } }
-        for w in [old.0, h] { if let Some((b, k)) = self.find(w) { self.draw(b, k); if k == Kind::Apps || matches!((old.1, hit), (Hit::Tray(_), _) | (_, Hit::Tray(_))) { self.draw(b, Kind::Pill); } } }
+        for w in [old.0, h] { if let Some((b, k)) = self.find(w) {
+            // The next frame draws it, so a mouse that crosses many things does not draw more often than the screen shows.
+            if !self.canvas.motion.on { self.draw(b, k); } else if !self.stale.contains(&(w.0 as isize)) { self.stale.push(w.0 as isize); self.animate(); }
+            if k == Kind::Apps || matches!((old.1, hit), (Hit::Tray(_), _) | (_, Hit::Tray(_))) { self.draw(b, Kind::Pill); }
+        } }
         self.plan_peek();
     }
     /// True when the pill has nothing to say that opening it would hide.
@@ -1871,7 +1876,7 @@ impl App {
     fn take_reel(&mut self) {
         let wound = std::mem::take(&mut *self.wound.lock().unwrap());
         for (worn, v) in wound {
-            if worn == self.worn { self.reel = v.into_iter().map(|(i, ms)| (Rc::new(i), ms)).collect(); (self.turn, self.shown) = (0, (0, usize::MAX)); self.next_frame(); }
+            if worn == self.worn { self.reel = v.into_iter().map(|(i, ms)| (Rc::new(i), ms)).collect(); (self.turn, self.shown) = (0, 0); self.next_frame(); }
         }
     }
     /// Shows the next frame of a moving picture. It stands still while nobody can see the pill, while the screens are off, and while Windows saves energy or does not want things to move.
@@ -1879,15 +1884,15 @@ impl App {
         if self.reel.is_empty() || self.picture.is_none() { unsafe { let _ = KillTimer(Some(self.control), TIMER_REEL); } return }
         let mut wait = 1000;
         if self.canvas.motion.on && self.bars.iter().any(|b| !b.covered && !b.away) && !status::saving() && !DARK.load(SeqCst) {
-            self.shown.0 = self.turn;
+            self.shown = self.turn;
             let frame = self.reel[self.turn].0.clone();
             (self.turn, wait) = image::after(&self.reel.iter().map(|f| f.1).collect::<Vec<_>>(), self.turn);
             let motif = (self.phase, if self.playing().is_some() { self.beat } else { 0. });
             for b in 0..self.bars.len() {
                 let h = self.bars[b].islands[1];
-                // Anything that moves draws the whole pill anyway, with this frame in it.
-                if self.bars[b].covered || self.bars[b].away || self.canvas.motion.awake_in(h.0 as isize) { continue }
-                if !self.canvas.next(h, &frame, self.sound, motif) { self.draw(b, Kind::Pill); }
+                // Anything that moves draws the whole pill anyway, with this frame in it. One that is still coming back is not solid yet, so it cannot be shown without that.
+                if self.bars[b].covered || self.bars[b].away || self.canvas.motion.at_in(h.0 as isize, AWAY, 0) > 0. { continue }
+                if !self.canvas.next(h, &frame, self.sound, motif) && !self.canvas.motion.awake_but(h.0 as isize, LIGHT) { self.draw(b, Kind::Pill); }
             }
         }
         unsafe { SetTimer(Some(self.control), TIMER_REEL, wait, None); }
@@ -2417,7 +2422,8 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); if clip::remember(&mut a.history).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
             TIMER_SOUND => a.hear(),
             TIMER_LANGUAGE => { let _ = KillTimer(Some(h), TIMER_LANGUAGE); a.read_language(); }
-            TIMER_PROGRESS => a.draw_all(Kind::Pill),
+            // Without a song nothing in the open pill changes by the second. A countdown has its own timer.
+            TIMER_PROGRESS => if a.playing().is_some() { if let Some((b, k)) = a.open.and_then(|h| a.find(h)) { a.draw(b, k); } },
             TIMER_PEEK => a.open_peek(),
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
@@ -2704,11 +2710,11 @@ fn main() -> Result<()> {
         if !beside { shell::take_over_taskbar().map_err(|e| Error::new(E_FAIL, e.to_string()))?; }
         let canvas_size = canvas.size();
         let mut app = App { control: hub, canvas, bars: vec![], edge: if args.iter().any(|a| a == "--top") { Edge::Top } else { settings.edge }, alone: false, beside, desks: desks::read(), keyed: None, brink: None, calm: 0, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
-            icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), open: None, moving: false, last_frame: Instant::now(),
+            icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: (0, 0), wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
