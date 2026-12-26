@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/hero.png" alt="Gumdrop at the bottom of a desktop: open apps, a pill with the song that is playing, and the clock. The pill is open above it and shows the song, a timer, notifications and the week.">
+  <img src="docs/hero.png" alt="Gumdrop at the bottom of a desktop: open apps, a pill with the song that is playing, and the clock. The pill is open above it and shows the song, timers, notifications, the week and to-dos.">
 </p>
 
 <h1 align="center">Gumdrop</h1>
@@ -26,7 +26,7 @@
 
 <table>
 <tr>
-<td width="50%"><img src="docs/pill.png" alt="The open pill with a song, its controls, timers, a notification, the week and to-dos"></td>
+<td width="50%"><img src="docs/pill.png" alt="A close look at the open pill, with a song, its controls, timers, focus and notifications"></td>
 <td width="50%">
 
 ### The pill
