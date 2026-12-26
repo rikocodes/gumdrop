@@ -1,5 +1,5 @@
 //! One shared canvas for every island. It is drawn only when something changed, then handed to Windows.
-use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}, skin::{self, Arrive, Fit, Motif}};
+use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}, skin::{self, Arrive, Motif}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*}, UI::WindowsAndMessaging::*}};
 pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
@@ -190,20 +190,19 @@ impl Canvas {
         }
         Ok(())
     }
-    /// A picture of your own on the plate `r`, over all of it or at one end. A `solid` one fades towards the middle, one with a clear background stands there whole.
-    pub fn backdrop(&mut self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
+    /// A picture of your own on the plate `r`, where the style puts it. A `solid` one fades out where it ends on the plate.
+    pub fn backdrop(&mut self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
         self.shadow = true;
-        let (s, w, h) = (unsafe { b.GetSize() }, r.right - r.left, r.bottom - r.top);
-        let k = if fit == Fit::Fill { (w / s.width).max(h / s.height) } else if *solid { (w * 0.6 / s.width).max(h / s.height) } else { (h / s.height).min(w * 0.6 / s.width) };
-        let (spare, low) = (w - s.width * k, h - s.height * k);
-        let (x, y) = match fit { Fit::Fill => (spare / 2., low / 2.), Fit::Left => (0., if *solid { low / 2. } else { low }), Fit::Right => (spare, if *solid { low / 2. } else { low }) };
+        let (s, w) = (unsafe { b.GetSize() }, r.right - r.left);
+        let (k, x, y, (from, to)) = skin.place((s.width, s.height), (w, r.bottom - r.top), *solid);
         unsafe {
-            let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: a * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
-            let fade = *solid && fit != Fit::Fill;
+            let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: skin.show as f32 / 100. * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
+            let (left, right) = (from > 0.5, to < w - 0.5);
+            let fade = *solid && (left || right);
             if fade {
-                let (from, to) = if fit == Fit::Left { (r.left, r.left + w * 0.6) } else { (r.right, r.right - w * 0.6) };
-                let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(from, 0.), endPoint: point(to, 0.) };
-                let mask = self.rt.CreateLinearGradientBrush(&ends, None, &self.stops(&[(0.3, WHITE, 1.), (1., WHITE, 0.)])?)?;
+                let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(r.left + from, 0.), endPoint: point(r.left + to, 0.) };
+                let soft = (w * 0.42 / (to - from)).min(if left && right { 0.45 } else { 0.7 });
+                let mask = self.rt.CreateLinearGradientBrush(&ends, None, &self.stops(&[(0., WHITE, !left as u8 as f32), (soft, WHITE, 1.), (1. - soft, WHITE, 1.), (1., WHITE, !right as u8 as f32)][if left { 0 } else { 2 }..if right { 4 } else { 2 }])?)?;
                 let layer = D2D1_LAYER_PARAMETERS { contentBounds: r, geometricMask: Default::default(), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: windows_numerics(1., 0., 0.), opacity: 1., opacityBrush: std::mem::ManuallyDrop::new(Some(mask.cast()?)), layerOptions: D2D1_LAYER_OPTIONS_NONE };
                 self.rt.PushLayer(&layer, None);
                 drop(std::mem::ManuallyDrop::into_inner(layer.opacityBrush));

@@ -12,11 +12,11 @@ pub const ARRIVALS: [(Arrive, &str); 3] = [(Arrive::Light, "light"), (Arrive::St
 pub enum Fit { #[default] Fill, Left, Right }
 pub const FITS: [(Fit, &str); 3] = [(Fit::Fill, "fill"), (Fit::Left, "left"), (Fit::Right, "right")];
 
-/// `much`, `size`, `speed` and `show` are percentages; `size` and `speed` are normal at 50. Without a colour of its own the pill follows the bar.
+/// `much`, `size`, `speed` and `show` are percentages; `size`, `speed`, `big`, `across` and `down` are normal at 50. Without a colour of its own the pill follows the bar.
 /// `ground` is a hue in degrees and how light it is, in percent. `picture` is a file in the images folder.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Skin { pub pattern: Pattern, pub much: u32, pub size: u32, pub speed: u32, pub accent: Option<[u8; 3]>, pub ground: Option<[u32; 2]>, pub arrive: Arrive, pub picture: String, pub show: u32, pub fit: Fit }
-impl Default for Skin { fn default() -> Self { Self { pattern: Pattern::None, much: 80, size: 50, speed: 50, accent: None, ground: None, arrive: Arrive::Light, picture: String::new(), show: 60, fit: Fit::Fill } } }
+pub struct Skin { pub pattern: Pattern, pub much: u32, pub size: u32, pub speed: u32, pub accent: Option<[u8; 3]>, pub ground: Option<[u32; 2]>, pub arrive: Arrive, pub picture: String, pub show: u32, pub fit: Fit, pub blur: u32, pub big: u32, pub across: u32, pub down: u32 }
+impl Default for Skin { fn default() -> Self { Self { pattern: Pattern::None, much: 80, size: 50, speed: 50, accent: None, ground: None, arrive: Arrive::Light, picture: String::new(), show: 60, fit: Fit::Fill, blur: 0, big: 50, across: 50, down: 50 } } }
 pub fn ready() -> [(&'static str, Skin); 3] {
     [("Plain", Skin::default()),
      ("Channel", Skin { pattern: Pattern::Dots, much: 90, accent: Some([255, 214, 10]), ground: Some([240, 15]), arrive: Arrive::Static, ..Skin::default() }),
@@ -29,6 +29,20 @@ pub fn wear(now: &mut Skin, mine: &mut Option<Skin>, i: usize) {
     if let Some(s) = all.get(i).map(|s| s.1.clone()).or_else(|| mine.clone()) { *now = s; }
 }
 impl Skin {
+    /// How a picture of `pw` by `ph` lies on a plate of `w` by `h`: its scale, its corner, and between which two places across it shows. A `solid` one always covers the whole height.
+    pub fn place(&self, (pw, ph): (f32, f32), (w, h): (f32, f32), solid: bool) -> (f32, f32, f32, (f32, f32)) {
+        let normal = match (self.fit, solid) { (Fit::Fill, _) => (w / pw).max(h / ph), (_, true) => (w * 0.6 / pw).max(h / ph), _ => (h / ph).min(w * 0.6 / pw) };
+        let least = if solid { h / ph } else if self.fit == Fit::Fill { (h / ph).min(w / pw) } else { normal * 0.4 };
+        let z = self.big as f32 / 50.;
+        let k = if z < 1. { least + (normal - least) * z } else { normal * (z * 2. - 1.) };
+        let (spare, low) = (w - pw * k, h - ph * k);
+        let (x, y) = (match self.fit { Fit::Fill => spare / 2., Fit::Left => 0., Fit::Right => spare }, if solid || self.fit == Fit::Fill { low / 2. } else { low });
+        // Half the plate to each side, or as far as there is more of the picture to see.
+        let slide = |from: f32, spare: f32, room: f32, at: u32| { let t = at as f32 / 50. - 1.; from + (if t < 0. { spare.min(0.).min(from - room) } else { spare.max(0.).max(from + room) } - from) * t.abs() };
+        let (nx, ny) = (slide(x, spare, w / 2., self.across), slide(y, low, if solid { 0. } else { h / 2. }, self.down));
+        let ends = (nx, nx + pw * k);
+        (k, nx, ny, match self.fit { Fit::Left if solid => (ends.0, ends.1.min(nx - x + w * 0.6)), Fit::Right if solid => (ends.0.max(nx - x + w * 0.4), ends.1), _ => ends })
+    }
     pub fn patterned(&self) -> bool { self.pattern != Pattern::None && self.much > 0 }
     pub fn moves(&self) -> bool { self.patterned() && self.speed > 0 }
     /// Nothing else glows behind the words then.
@@ -184,6 +198,24 @@ pub fn veil<'a>(frames: impl IntoIterator<Item = &'a [u8]>, pale: bool) -> f32 {
 pub fn dim(bgra: &mut [u8], veil: f32, pale: bool) {
     for px in bgra.chunks_exact_mut(4) { let to = if pale { px[3] as f32 } else { 0. }; for v in &mut px[..3] { *v = (*v as f32 + (to - *v as f32) * veil + 0.5) as u8; } }
 }
+/// Blurs a picture in premultiplied BGRA, `much` in percent.
+pub fn soften(bgra: &mut Vec<u8>, w: usize, much: u32) {
+    let h = bgra.len() / 4 / w.max(1);
+    if much == 0 || h == 0 { return }
+    let r = ((w.min(h) as f32 * 0.12 * (much as f32 / 100.).powf(1.5)).round() as usize).max(1);
+    // The average of the pixels around each one, three times, looks like a real blur. Each round also turns the picture on its side, so rows and columns are the same work.
+    let (mut w, mut h) = (w, h);
+    for _ in 0..6 {
+        let mut to = vec![0; bgra.len()];
+        for (y, row) in bgra.chunks_exact(w * 4).enumerate() { for c in 0..4 {
+            let at = |x: isize| row[x.clamp(0, w as isize - 1) as usize * 4 + c] as u32;
+            let mut sum: u32 = (-(r as isize)..=r as isize).map(at).sum();
+            for x in 0..w { to[(x * h + y) * 4 + c] = ((sum + r as u32) / (2 * r as u32 + 1)) as u8; sum = sum + at((x + r + 1) as isize) - at(x as isize - r as isize); }
+        } }
+        *bgra = to;
+        (w, h) = (h, w);
+    }
+}
 /// The same picture with a clear line around it, so it ends where it ends when it does not fill the pill.
 pub fn framed(bgra: &[u8], w: usize) -> Vec<u8> {
     let wide = (w + 2) * 4;
@@ -244,6 +276,40 @@ mod tests {
         wear(&mut now, &mut mine, 0);
         wear(&mut now, &mut mine, 3);
         assert_eq!(now, own);
+    }
+    #[test] fn a_picture_goes_where_it_is_put() {
+        let plate = (300., 44.);
+        let at = |k: Skin, solid| k.place((200., 100.), plate, solid);
+        let fill = Skin::default();
+        // Normal: over the whole plate, the middle of it.
+        assert_eq!(at(fill.clone(), true), (1.5, 0., -53., (0., 300.)));
+        assert_eq!(at(Skin { down: 0, ..fill.clone() }, true).2, -106.);
+        assert_eq!(at(Skin { down: 100, ..fill.clone() }, true).2, 0.);
+        assert_eq!(at(Skin { across: 100, ..fill.clone() }, true).3, (150., 450.));
+        assert_eq!(at(Skin { big: 100, across: 0, ..fill.clone() }, true).3, (-600., 300.));
+        // The smallest shows all of its height, and can stand at either end.
+        let small = at(Skin { big: 0, across: 0, ..fill.clone() }, true);
+        assert_eq!((small.0, small.2), (0.44, 0.));
+        for (fit, ends) in [(Fit::Left, (0., 180.)), (Fit::Right, (120., 300.))] { let e = at(Skin { fit, ..fill.clone() }, true).3; assert!((e.0 - ends.0).abs() < 0.01 && (e.1 - ends.1).abs() < 0.01, "{e:?}"); }
+        // Never a gap above or below a solid one, whatever the sliders say and however the pill is shaped.
+        for big in [0, 30, 50, 100] { for down in [0, 50, 100] { for fit in [Fit::Fill, Fit::Left, Fit::Right] { for (w, h) in [plate, (380., 440.)] { for (pw, ph) in [(200., 100.), (50., 300.)] {
+            let (k, _, y, _) = Skin { big, down, fit, ..fill.clone() }.place((pw, ph), (w, h), true);
+            assert!(y < 0.01 && y + ph * k > h - 0.01, "{big} {down} {fit:?} {w} {pw}: {y} {k}");
+        } } } } }
+    }
+    #[test] fn a_blur_spreads_and_keeps_the_light() {
+        let (w, h) = (40, 30);
+        let mut b = vec![0u8; w * h * 4];
+        for y in 0..h { for x in 20..w { b[(y * w + x) * 4..][..4].copy_from_slice(&[200, 100, 50, 255]); } }
+        let was = b.clone();
+        soften(&mut b, w, 0);
+        assert_eq!(b, was);
+        soften(&mut b, w, 100);
+        let px = |x: usize, y: usize| b[(y * w + x) * 4];
+        assert!(px(17, 15) > 10 && px(22, 15) < 190 && px(0, 0) < 3 && px(39, 29) > 197, "{} {} {} {}", px(17, 15), px(22, 15), px(0, 0), px(39, 29));
+        assert!((0..h).all(|y| px(20, y) == px(20, 0)), "nothing changes down the picture");
+        assert!(b.chunks_exact(4).all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        soften(&mut vec![9; 4], 1, 50);
     }
     #[test] fn a_frame_is_one_clear_pixel() {
         let v = framed(&[9; 2 * 3 * 4], 2);

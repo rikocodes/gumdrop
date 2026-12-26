@@ -16,7 +16,7 @@ pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show }
+pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flip { Depth, Everywhere, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -45,7 +45,7 @@ fn part(set: &Settings, s: Slide) -> f32 {
     let shade = |c: Option<[u8; 3]>, n: usize| c.map_or(0., |c| { let c = c.map(|c| c as f32 / 255.); let c = hsv(c[0], c[1], c[2]); [c.0, c.1][n] });
     let own = |n| shade(if let Accent::Own(c) = l.accent { Some(c) } else { None }, n);
     match s { Slide::Hue => own(0), Slide::Strength => own(1), Slide::Clear => l.clear as f32 / look::CLEAR as f32, Slide::Tint => l.tint as f32 / 100., Slide::Corners => l.corners as f32 / 100.,
-        Slide::Much => k.much as f32 / 100., Slide::Zoom => k.size as f32 / 100., Slide::Speed => k.speed as f32 / 100., Slide::Show => k.show as f32 / 100., Slide::OwnHue => shade(k.accent, 0), Slide::OwnStrength => shade(k.accent, 1),
+        Slide::Much => k.much as f32 / 100., Slide::Zoom => k.size as f32 / 100., Slide::Speed => k.speed as f32 / 100., Slide::Show => k.show as f32 / 100., Slide::Blur => k.blur as f32 / 100., Slide::Big => k.big as f32 / 100., Slide::Across => k.across as f32 / 100., Slide::Down => k.down as f32 / 100., Slide::OwnHue => shade(k.accent, 0), Slide::OwnStrength => shade(k.accent, 1),
         Slide::GroundHue => k.ground.map_or(0., |g| g[0] as f32 / 359.), Slide::GroundLight => k.ground.map_or(0., |g| g[1] as f32 / 100.) }
 }
 pub fn bytes(c: [f32; 3]) -> [u8; 3] { c.map(|c| (c * 255.).round() as u8) }
@@ -61,7 +61,7 @@ pub fn set(set: &mut Settings, s: Slide, v: f32) {
         Slide::Hue => l.accent = own(rgb(v * 0.997, strong, 1.)),
         Slide::Strength => l.accent = own(rgb(hue, v.max(0.1), 1.)),
         Slide::Clear => l.clear = whole(look::CLEAR), Slide::Tint => l.tint = whole(100), Slide::Corners => l.corners = whole(100),
-        Slide::Much => k.much = whole(100), Slide::Zoom => k.size = whole(100), Slide::Speed => k.speed = whole(100), Slide::Show => k.show = whole(100),
+        Slide::Much => k.much = whole(100), Slide::Zoom => k.size = whole(100), Slide::Speed => k.speed = whole(100), Slide::Show => k.show = whole(100), Slide::Blur => k.blur = whole(100), Slide::Big => k.big = whole(100), Slide::Across => k.across = whole(100), Slide::Down => k.down = whole(100),
         Slide::OwnHue => k.accent = Some(bytes(rgb(v * 0.997, own_strong, 1.))), Slide::OwnStrength => k.accent = Some(bytes(rgb(own_hue, v.max(0.1), 1.))),
         Slide::GroundHue => k.ground = Some([whole(359), k.ground.map_or(0, |g| g[1])]), Slide::GroundLight => k.ground = Some([k.ground.map_or(0, |g| g[0]), whole(100)]),
     }
@@ -94,7 +94,7 @@ impl Setup {
                 v.push(Row::Pick(Pick::Arrive, "When news arrives", words(&["Light", "Static", "Rings"]), k.arrive as usize));
                 let some = !k.picture.is_empty();
                 v.push(Row::Pick(Pick::Picture, "My picture", vec![if some { k.picture.clone() } else { "Choose\u{2026}".into() }, "None".into()], !some as usize));
-                if some { v.extend([Row::Slide(Slide::Show, "Picture strength"), Row::Pick(Pick::Fit, "Picture place", words(&["Fill", "Left", "Right"]), k.fit as usize)]); }
+                if some { v.extend([Row::Slide(Slide::Show, "Picture strength"), Row::Pick(Pick::Fit, "Picture place", words(&["Fill", "Left", "Right"]), k.fit as usize), Row::Slide(Slide::Big, "Picture size"), Row::Slide(Slide::Across, "Left and right"), Row::Slide(Slide::Down, "Up and down"), Row::Slide(Slide::Blur, "Picture blur")]); }
                 v
             }
             2 => {
@@ -274,7 +274,7 @@ fn pill(c: &mut Canvas, k: &Skin, own: Option<&(ID2D1Bitmap, bool)>, p: Palette,
     let (pale, round) = (look::ink(p.back) != WHITE, c.round);
     let b = c.bitmap(&Image { w, h: t, bgra: skin::sample(k, w as usize, t as usize, scale * 0.6, p.back, p.accent, round, pale) })?;
     c.picture(&b, at, 0., 1.)?;
-    if let Some(b) = own { c.backdrop(b, at, 13., k.fit, k.show as f32 / 100.)?; c.shadow = false; }
+    if let Some(b) = own { c.backdrop(b, at, 13., k)?; c.shadow = false; }
     c.fill(rect(at.left + 9., at.top + 11.5, 26., 3.), 1.5, if pale { look::ink(p.back) } else { PEARL }, 0.9)
 }
 /// A small desktop with a bar in that look.
@@ -322,7 +322,7 @@ mod tests {
     }
     #[test] fn sliders_stay_where_they_are_put() {
         let mut l = Settings { look: Look { accent: Accent::Own([255, 0, 0]), ..Default::default() }, skin: Skin { accent: Some([255, 0, 0]), ground: Some([0, 50]), ..Default::default() }, ..Default::default() };
-        for p in [Slide::Strength, Slide::Hue, Slide::Clear, Slide::Tint, Slide::Corners, Slide::Much, Slide::Zoom, Slide::Speed, Slide::Show, Slide::OwnStrength, Slide::OwnHue, Slide::GroundHue, Slide::GroundLight] { set(&mut l, p, 0.4); assert!((part(&l, p) - 0.4).abs() < 0.011, "{p:?}"); }
+        for p in [Slide::Strength, Slide::Hue, Slide::Clear, Slide::Tint, Slide::Corners, Slide::Much, Slide::Zoom, Slide::Speed, Slide::Show, Slide::Blur, Slide::Big, Slide::Across, Slide::Down, Slide::OwnStrength, Slide::OwnHue, Slide::GroundHue, Slide::GroundLight] { set(&mut l, p, 0.4); assert!((part(&l, p) - 0.4).abs() < 0.011, "{p:?}"); }
         set(&mut l, Slide::Strength, 0.);
         assert!((part(&l, Slide::Hue) - 0.4).abs() < 0.03, "grey forgets the colour");
     }

@@ -114,7 +114,7 @@ fn skin(o: &JsonObject) -> Skin {
     let part = |k: &str, d: u32| o.GetNamedNumber(&k.into()).map_or(d, |v| (v as u32).min(100));
     let ground: Vec<u32> = list(o, "ground").iter().filter_map(|v| Some(v.GetNumber().ok()? as u32)).collect();
     Skin { pattern: named(&PATTERNS, &text(o, "pattern")), much: part("much", d.much), size: part("size", d.size), speed: part("speed", d.speed), accent: hex(&text(o, "accent")),
-        ground: <[u32; 2]>::try_from(ground).ok().map(|[h, v]| [h % 360, v.min(100)]), arrive: named(&ARRIVALS, &text(o, "arrive")), picture: text(o, "picture"), show: part("show", d.show), fit: named(&FITS, &text(o, "fit")) }
+        ground: <[u32; 2]>::try_from(ground).ok().map(|[h, v]| [h % 360, v.min(100)]), arrive: named(&ARRIVALS, &text(o, "arrive")), picture: text(o, "picture"), show: part("show", d.show), fit: named(&FITS, &text(o, "fit")), blur: part("blur", d.blur), big: part("big", d.big), across: part("across", d.across), down: part("down", d.down) }
 }
 fn hex(s: &str) -> Option<[u8; 3]> { let n = u32::from_str_radix(s.strip_prefix('#').filter(|a| a.len() == 6)?, 16).ok()?.to_be_bytes(); Some([n[1], n[2], n[3]]) }
 fn parse(t: &str) -> Result<Settings> {
@@ -154,8 +154,8 @@ impl Settings {
         }).collect();
         let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}}}", q(&a.app), q(&a.name))).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
-        let skin = |k: &Skin| format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\"}}",
-            PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1);
+        let skin = |k: &Skin| format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\", \"blur\": {}, \"big\": {}, \"across\": {}, \"down\": {}}}",
+            PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1, k.blur, k.big, k.across, k.down);
         let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin(k)));
         let l = &self.look;
         let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
@@ -183,7 +183,7 @@ mod tests {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
-            skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
+            skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());

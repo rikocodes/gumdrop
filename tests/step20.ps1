@@ -43,6 +43,12 @@ try {
     foreach ($n in 1..3) { Now "$pic-$n"; Pump 170 }; $moves = (Differ "$pic-1-pill" "$pic-2-pill") -or (Differ "$pic-2-pill" "$pic-3-pill"); Say "$pic moves: $moves" ($moves -eq ($pic -eq 'ball.gif'))
     "     closed: $(Spent) ms in 5 s"; $n = Island 'Now' $b; Move-To $n 60 20; Pump 1500; Shot "$pic-open" (Island 'Now' $b) 10; "     open: $(Spent) ms in 5 s, memory $([int]((Get-Process -Id $bar.Id).PrivateMemorySize64 / 1MB)) MB"; Leave $n; Pump 800
   }
+  # Blurred, larger or smaller, and moved.
+  foreach ($k in @('blur', @{ blur = 60 }), @('large-left', @{ big = 100; across = 0 }), @('small-right', @{ big = 0; across = 100 }), @('moved', @{ across = 75; down = 0 })) {
+    Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'sun.png'; show = 100 } + $k[1] }; Start-Bar; Now "place-$($k[0])"
+  }
+  Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'ball.gif'; show = 100; blur = 40; big = 70; across = 30 } }; Start-Bar; Pump 1500
+  foreach ($n in 1..3) { Now "blur-gif-$n"; Pump 170 }; Say 'a blurred and moved GIF still plays' ((Differ 'blur-gif-1-pill' 'blur-gif-2-pill') -or (Differ 'blur-gif-2-pill' 'blur-gif-3-pill'))
   # A window over the whole screen hides the bar, and then nothing has to move.
   $full = New-Object System.Windows.Forms.Form -Property @{ Text = 'Full'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = $b; BackColor = 'Black' }; $full.Show(); $full.Activate(); Pump 2500
   if ([N]::IsWindowVisible((Island 'Now' $b))) { '     not checked: the bar did not hide' } else { $c = Spent; Say "hidden: $c ms in 5 s" ($c -lt 15) }; $full.Close(); Pump 1500

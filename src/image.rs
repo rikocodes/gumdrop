@@ -2,6 +2,7 @@
 use crate::shade::{Cells, CELLS};
 use windows::{core::{w, Interface, Result, HSTRING, PCWSTR}, Win32::{Foundation::{E_FAIL, GENERIC_READ}, Graphics::Imaging::*, System::Com::{StructuredStorage::PROPVARIANT, *}}};
 
+#[derive(Clone)]
 pub struct Image { pub w: u32, pub h: u32, pub bgra: Vec<u8> }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
