@@ -21,7 +21,9 @@ It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/
 
 <img src="docs/pill.png" width="360" alt="The pill opened, with a song, timer, focus, notifications, the week and to-dos">
 
-Right-click the bar for its options. It can stand at any edge of the screen, hide until the mouse reaches that edge, or show on one screen only. You can also group the windows of an app, show names beside icons, add a button for virtual desktops, keep tray icons in the bar, show seconds, and write times the way your Windows region does.
+**Settings**, in the right-click menu or by typing "Gumdrop settings" in search, changes how everything looks while you watch: dark or light, the colour, how see-through and how round. Start from a ready-made look (Gumdrop, Glass, Paper, Ink or Candy) and change what you like.
+
+The bar can stand at any edge of the screen, hide until the mouse reaches that edge, or show on one screen only. You can also group the windows of an app, show names beside icons, add a button for virtual desktops, keep tray icons in the bar, show seconds, and write times the way your Windows region does.
 
 Some things Windows does not let another app do well:
 

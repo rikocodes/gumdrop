@@ -52,8 +52,11 @@ pub fn flow(cells: &Cells, t: f32) -> Field {
         })
     }).collect()
 }
-/// Adds the clouds as light, so dark places glow and white words stay as they are. Nothing falls on `spare`, the cover itself.
-pub fn glow(p: &mut Pixels, s: Shape, spare: Shape, field: &[[f32; 3]], strength: f32) {
+/// Adds the clouds as light, so dark places glow and white words stay as they are. On a `pale` plate they take light away instead, so dark words stay. Nothing falls on `spare`, the cover itself.
+pub fn glow(p: &mut Pixels, s: Shape, spare: Shape, field: &[[f32; 3]], strength: f32, pale: bool) {
+    let turned: Field;
+    // Taking away what a colour lacks leaves that colour.
+    let field = if pale { turned = field.iter().map(|c| { let most = c[0].max(c[1]).max(c[2]); c.map(|v| most - v) }).collect(); &turned } else { field };
     let (left, right) = (s.l.floor().max(0.) as usize, (s.r.ceil() as usize).min(p.w));
     let at = |v: f32, from: f32, to: f32| { let v = ((v + 0.5 - from) / (to - from)).clamp(0., 1.) * (SIDE - 1) as f32; let a = (v as usize).min(SIDE - 2); (a, v - a as f32) };
     let columns: Vec<(usize, f32)> = (left..right).map(|x| at(x as f32, s.l, s.r)).collect();
@@ -80,9 +83,11 @@ pub fn glow(p: &mut Pixels, s: Shape, spare: Shape, field: &[[f32; 3]], strength
         let row = &mut p.bytes[y * p.stride + left * 4..y * p.stride + right * 4];
         // Whole numbers in groups of four pixels, which the processor adds at once.
         let add = |(px, v): (&mut [u8], &[u16])| for ((px, v), step) in px.iter_mut().zip(v).zip(&steps) { *px += (((*v as u32 * ((255 - *px as u16) * 257) as u32 >> 16) as u16 + step) >> 8) as u8; };
+        let take = |(px, v): (&mut [u8], &[u16])| for ((px, v), step) in px.iter_mut().zip(v).zip(&steps) { *px -= (((*v as u32 * (*px as u16 * 257) as u32 >> 16) as u16 + step) >> 8) as u8; };
         let whole = columns.len() / 4 * 16;
-        row[..whole].chunks_exact_mut(16).zip(light[..whole].chunks_exact(16)).for_each(add);
-        add((&mut row[whole..], &light[whole..]));
+        let (a, b) = row.split_at_mut(whole);
+        if pale { a.chunks_exact_mut(16).zip(light[..whole].chunks_exact(16)).for_each(take); take((b, &light[whole..])); }
+        else { a.chunks_exact_mut(16).zip(light[..whole].chunks_exact(16)).for_each(add); add((b, &light[whole..])); }
     }
 }
 
@@ -146,12 +151,20 @@ mod tests {
     #[test] fn glow_stays_inside_and_leaves_white_alone() {
         let field = vec![[100., 100., 100.]; SIDE * SIDE];
         let mut dark = sheet(320, 64, [0, 0, 0, 255]);
-        glow(&mut Pixels { bytes: &mut dark, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &field, 0.5);
+        glow(&mut Pixels { bytes: &mut dark, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &field, 0.5, false);
         let at = |x: usize, y: usize| dark[(y * 320 + x) * 4];
         assert!(at(160, 32) >= 49 && at(5, 32) == 0 && at(11, 11) == 0 && at(110, 30) == 0, "{} {} {}", at(160, 32), at(5, 32), at(11, 11));
         let mut white = sheet(320, 64, [255; 4]);
-        glow(&mut Pixels { bytes: &mut white, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &field, 0.5);
+        glow(&mut Pixels { bytes: &mut white, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &field, 0.5, false);
         assert!(white.iter().all(|v| *v == 255));
+        // On a light plate a red cover leaves red, and black words stay black.
+        let red = vec![[0., 0., 100.]; SIDE * SIDE];
+        glow(&mut Pixels { bytes: &mut white, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &red, 0.5, true);
+        let at = &white[(32 * 320 + 160) * 4..][..4];
+        assert!(at[0] < 210 && at[1] < 210 && at[2] == 255 && at[3] == 255 && white[..4] == [255; 4], "{at:?}");
+        let mut words = sheet(320, 64, [0, 0, 0, 255]);
+        glow(&mut Pixels { bytes: &mut words, stride: 320 * 4, w: 320, h: 64 }, PILL, NONE, &red, 0.5, true);
+        assert!(words.chunks_exact(4).all(|v| *v == [0, 0, 0, 255]));
     }
     #[test] fn the_outline_is_measured_without_jumps() {
         for s in [PILL, Shape { l: 6., t: 6., r: 398., b: 618., radius: 28. }] {

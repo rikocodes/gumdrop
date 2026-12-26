@@ -1,5 +1,5 @@
 //! One shared canvas for every island. It is drawn only when something changed, then handed to Windows.
-use crate::{image::{Image, Palette}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}};
+use crate::{image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*}, UI::WindowsAndMessaging::*}};
 pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
@@ -9,13 +9,17 @@ pub struct Canvas {
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
     pub motion: Motion, pub hold: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
+    pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
 }
 /// What the shaders add to a finished picture: clouds of colour with their strength, how far a light has run around the outline, and sound bars at a place. In units.
 pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4] }
 /// The picture before that, so clouds and bars can move without drawing a single word again.
-struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, bytes: Vec<u8> }
+struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, light: bool, bytes: Vec<u8> }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Font { pub size: f32, pub bold: bool, pub icons: bool, pub centre: bool }
+const WHITE: [f32; 3] = [1.; 3];
+/// White that stays white in a light look, for what lies on a colour of its own.
+pub const PEARL: [f32; 3] = [0.999; 3];
 pub const TEXT: Font = Font { size: 13., bold: false, icons: false, centre: false };
 
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { left: x, top: y, right: x + w, bottom: y + h } }
@@ -32,7 +36,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default() })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0. })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -53,6 +57,8 @@ impl Canvas {
         let r = RECT { left: r.left - e, top: r.top - e, right: r.right + e, bottom: r.bottom + e };
         self.motion.window = h.0 as isize;
         self.last = (r, scale);
+        self.round = self.motion.to(ROUND, 0, self.look.corners as f32 / 100., GLIDE).clamp(0., 1.);
+        self.clear = self.motion.to(CLEAR, 0, self.look.clear as f32 / 100., GLIDE).clamp(0., 1.);
         let size = SIZE { cx: r.right - r.left, cy: r.bottom - r.top };
         self.resize(self.size.cx.max(size.cx), self.size.cy.max(size.cy))?;
         unsafe {
@@ -93,13 +99,14 @@ impl Canvas {
         let shape = |(r, radius): (Rect, f32)| Shape { l: r.left * scale + edge, t: r.top * scale + edge, r: r.right * scale + edge, b: r.bottom * scale + edge, radius: radius * scale };
         let (outline, spare) = (shape(l.outline), shape(l.spare));
         let bars = l.bars.map(|(x, y, c)| (x * scale + edge, y * scale + edge, c));
+        let light = self.ink != WHITE;
         let mut p = self.pixels(at);
         let keep = l.field.is_some() || bars.is_some();
         let bytes = if keep { p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| &row[..p.w * 4]).copied().collect() } else { vec![] };
-        if let Some(f) = &l.field { shade::glow(&mut p, outline, spare, f, l.strength); }
+        if let Some(f) = &l.field { shade::glow(&mut p, outline, spare, f, l.strength, light); }
         if let Some((x, y, c)) = bars { shade::bars(&mut p, scale, (x, y), l.sound, c); }
         if let Some((at, c)) = l.run { shade::edge(&mut p, outline, scale, at, c); }
-        if keep { self.unlit.push(Unlit { window, at, outline, spare, scale, bars, bytes }); }
+        if keep { self.unlit.push(Unlit { window, at, outline, spare, scale, bars, light, bytes }); }
     }
     /// Moves the clouds or bars on in a window that is otherwise at rest. False when it has to be drawn instead.
     pub fn relight(&mut self, window: HWND, field: Option<(&Field, f32)>, sound: [f32; 4]) -> bool {
@@ -107,7 +114,7 @@ impl Canvas {
         let u = self.unlit.swap_remove(n);
         let mut p = self.pixels(u.at);
         for (to, from) in p.bytes.chunks_exact_mut(p.stride).zip(u.bytes.chunks_exact(p.w * 4)) { to[..from.len()].copy_from_slice(from); }
-        if let Some((f, strength)) = field { shade::glow(&mut p, u.outline, u.spare, f, strength); }
+        if let Some((f, strength)) = field { shade::glow(&mut p, u.outline, u.spare, f, strength, u.light); }
         if let Some((x, y, c)) = u.bars { shade::bars(&mut p, u.scale, (x, y), sound, c); }
         let r = unsafe { self.show(window, u.at) };
         self.unlit.push(u);
@@ -117,11 +124,26 @@ impl Canvas {
         let p = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96. };
         unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: i.w, height: i.h }, Some(i.bgra.as_ptr() as _), i.w * 4, &p) }
     }
+    /// Everything on a plate is white, or the amber that asks for attention. On a light plate both are dark.
+    fn on_plate(&self, c: [f32; 3]) -> [f32; 3] { if self.ink == WHITE { c } else if c == WHITE { self.ink } else if c == crate::AMBER { [0.70, 0.35, 0.] } else { c } }
     fn brush(&self, c: [f32; 3], a: f32) -> Result<ID2D1SolidColorBrush> {
+        let c = self.on_plate(c);
         unsafe { self.rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: c[0], g: c[1], b: c[2], a: a * self.alpha }, None) }
     }
+    /// Corners follow the look. Small things that are all round, such as dots and knobs, stay so.
+    fn corner(&self, r: &Rect, radius: f32) -> f32 { let side = (r.right - r.left).min(r.bottom - r.top); if side <= 32. && radius * 2. >= side - 1. { radius } else { radius * self.round } }
     pub fn fill(&self, r: Rect, radius: f32, c: [f32; 3], a: f32) -> Result<()> {
+        self.shape(r, self.corner(&r, radius), c, a)
+    }
+    /// The same with exactly this radius, whatever the look.
+    pub fn shape(&self, r: Rect, radius: f32, c: [f32; 3], a: f32) -> Result<()> {
         unsafe { self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &self.brush(c, a)?); }
+        Ok(())
+    }
+    /// Only the outline.
+    pub fn frame(&self, r: Rect, radius: f32, c: [f32; 3], a: f32) -> Result<()> {
+        let radius = self.corner(&r, radius);
+        unsafe { self.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &self.brush(c, a)?, 2., None); }
         Ok(())
     }
     /// A dot that is solid at `hollow` 0 and a thin ring at 1.
@@ -134,7 +156,7 @@ impl Canvas {
     }
     /// Centre-crops the picture into `r` with rounded corners.
     pub fn picture(&self, b: &ID2D1Bitmap, r: Rect, radius: f32, a: f32) -> Result<()> {
-        let a = a * self.alpha;
+        let (a, radius) = (a * self.alpha, self.corner(&r, radius));
         unsafe {
             let s = b.GetSize();
             let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -207,23 +229,30 @@ impl Canvas {
         let v: Vec<_> = v.iter().map(|(p, c, a)| D2D1_GRADIENT_STOP { position: *p, color: D2D1_COLOR_F { r: c[0], g: c[1], b: c[2], a: a * self.alpha } }).collect();
         unsafe { self.rt.CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
     }
-    /// What everything sits on: dark, lit from above, with a soft shadow of `edge` units and a rim that catches light near the mouse.
+    /// Words from here on lie on this background.
+    pub fn on(&mut self, pal: Palette) { self.ink = look::ink(pal.back); }
+    /// Makes what was drawn there see-through again.
+    pub fn wipe(&self) { unsafe { self.rt.Clear(Some(&D2D1_COLOR_F::default())); } }
+    /// What everything sits on: lit from above, with a soft shadow of `edge` units and a rim that catches light near the mouse.
     pub fn plate(&mut self, r: Rect, radius: f32, edge: f32, pal: Palette) -> Result<()> {
+        self.on(pal);
+        let (radius, light, flat) = (radius * self.round, self.ink != WHITE, self.look.flat);
+        let dark = if flat || light { 0.18 } else { 0.30 };
         let round = |r: Rect, k: f32| D2D1_ROUNDED_RECT { rect: Rect { left: r.left - k, top: r.top - k, right: r.right + k, bottom: r.bottom + k }, radiusX: radius + k, radiusY: radius + k };
         let drop = edge * 0.2;
         let below = Rect { top: r.top + drop, bottom: r.bottom + drop, ..r };
         let reach = edge - drop;
         unsafe {
-            self.rt.FillRoundedRectangle(&round(below, 0.), &self.brush([0.; 3], 0.30)?);
+            self.rt.FillRoundedRectangle(&round(below, 0.), &self.brush([0.; 3], dark)?);
             // Rings instead of a blur: only the outline costs anything.
-            for i in 0..reach as i32 { let k = 1. - (i as f32 + 0.5) / reach; self.rt.DrawRoundedRectangle(&round(below, i as f32 + 0.5), &self.brush([0.; 3], 0.30 * k * k)?, 1., None); }
+            for i in 0..reach as i32 { let k = 1. - (i as f32 + 0.5) / reach; self.rt.DrawRoundedRectangle(&round(below, i as f32 + 0.5), &self.brush([0.; 3], dark * k * k)?, 1., None); }
             let line = |a: &ID2D1GradientStopCollection| self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(0., r.top), endPoint: point(0., r.bottom) }, None, a);
-            self.rt.FillRoundedRectangle(&round(r, 0.), &line(&self.stops(&[(0., pal.back.map(|c| c + 0.045), 1.), (1., pal.back, 1.)])?)?);
+            self.rt.FillRoundedRectangle(&round(r, 0.), &line(&self.stops(&[(0., pal.back.map(|c| c + if flat || light { 0. } else { 0.045 }), 1. - self.clear), (1., pal.back, 1. - self.clear)])?)?);
             let rim = round(r, -0.5);
-            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&[(0., [1.; 3], 0.20), (0.5, [1.; 3], 0.07), (1., [1.; 3], 0.05)])?)?, 1., None);
+            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.6 * self.clear), (0.5, WHITE, 0.07 + 0.4 * self.clear), (1., WHITE, 0.05 + 0.4 * self.clear)] })?)?, 1., None);
             let lit = self.motion.at(LIGHT, 2);
-            if lit > 0.01 {
-                let glow = self.stops(&[(0., pal.accent.map(|c| mix(c, 1., 0.35)), 0.85 * lit), (1., pal.accent, 0.)])?;
+            if lit > 0.01 && !flat {
+                let glow = self.stops(&[(0., pal.accent.map(|c| if light { c } else { mix(c, 1., 0.35) }), 0.85 * lit), (1., pal.accent, 0.)])?;
                 let at = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: point(self.motion.at(LIGHT, 0), self.motion.at(LIGHT, 1)), gradientOriginOffset: point(0., 0.), radiusX: 90., radiusY: 60. };
                 self.rt.DrawRoundedRectangle(&rim, &self.rt.CreateRadialGradientBrush(&at, None, &glow)?, 1., None);
             }
@@ -311,7 +340,7 @@ impl Canvas {
         unsafe { self.rt.DrawBitmap(b, Some(&r), self.alpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&from)); }
     }
 }
-const LIGHT: u32 = 1000;
+const LIGHT: u32 = 1000; const ROUND: u32 = 1001; const CLEAR: u32 = 1002;
 fn point(x: f32, y: f32) -> windows_numerics::Vector2 { windows_numerics::Vector2 { X: x, Y: y } }
 unsafe fn surface(dc: HDC, w: i32, h: i32) -> Result<(HBITMAP, *mut u8)> {
     let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };

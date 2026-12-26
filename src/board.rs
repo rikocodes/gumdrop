@@ -386,7 +386,7 @@ impl Board {
         for (p, r) in self.parts(s).0 {
             let kept = self.name(p).is_some_and(|n| s.bar.contains(&n));
             if only.is_some_and(|o| !o.contains(&p)) { continue }
-            if only.is_some() { c.clip(r, |c| c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal))?; }
+            if only.is_some() { c.clip(r, |c| { c.wipe(); c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal) })?; }
             c.fill(r, 12., WHITE, 0.055)?;
             let w = r.right - r.left - 24.;
             let line = |y: f32, h: f32| rect(r.left + 12., r.top + y, w, h);

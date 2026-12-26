@@ -1,5 +1,5 @@
 //! What the app remembers, in one readable file: %APPDATA%\Gumdrop\settings.json.
-use crate::calendar::{civil, days, DAY};
+use crate::{calendar::{civil, days, DAY}, look::{self, Accent, Look, MODES}};
 use std::path::{Path, PathBuf};
 use windows::{core::*, Data::Json::*};
 
@@ -36,6 +36,7 @@ pub struct Settings {
     pub tray: Vec<String>,
     /// Choices that are off until you turn them on, by name. See `CHOICES` in main.rs.
     pub on: Vec<String>,
+    pub look: Look,
 }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Pin { pub app: String, pub name: String }
@@ -86,11 +87,19 @@ pub fn load() -> Settings {
         Settings::default()
     })
 }
+/// Anything missing or wild gives the look the app comes with.
+fn looks(o: &JsonObject) -> Look {
+    let (d, accent) = (Look::default(), text(o, "accent"));
+    let part = |k: &str, most: u32, d: u32| o.GetNamedNumber(&k.into()).map_or(d, |v| (v as u32).min(most));
+    let own = || { let n = u32::from_str_radix(accent.strip_prefix('#').filter(|a| a.len() == 6)?, 16).ok()?.to_be_bytes(); Some(Accent::Own([n[1], n[2], n[3]])) };
+    Look { mode: MODES.iter().find(|m| m.1 == text(o, "mode")).map_or(d.mode, |m| m.0), accent: if accent == "windows" { Accent::Windows } else { own().unwrap_or_default() },
+        clear: part("clear", look::CLEAR, d.clear), tint: part("tint", 100, d.tint), corners: part("corners", 100, d.corners), flat: o.GetNamedBoolean(h!("flat")).unwrap_or(d.flat) }
+}
 fn parse(t: &str) -> Result<Settings> {
     let o = JsonObject::Parse(&t.into())?;
     Ok(Settings {
         city: text(&o, "city"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
-        bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"),
+        bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name") }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         todos: objects(&o, "todos").iter().map(|t| (text(t, "text"), t.GetNamedBoolean(h!("done")).unwrap_or(false))).collect(),
@@ -122,8 +131,10 @@ impl Settings {
         }).collect();
         let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}}}", q(&a.app), q(&a.name))).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
-        format!("{{\n  \"apps\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.screen), all(&self.on), all(&self.tray), q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        let l = &self.look;
+        let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
+        format!("{{\n  \"apps\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}}},\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
     }
 }
 
@@ -145,11 +156,12 @@ mod tests {
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
-            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()],
+            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());
         assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));
+        assert_eq!(parse(r##"{"look": {"mode": "loud", "accent": "#12", "clear": 900, "corners": -5}}"##).unwrap().look, Look { clear: look::CLEAR, corners: 0, ..Default::default() });
         assert!(parse("{\"city\":").is_err());
     }
 }

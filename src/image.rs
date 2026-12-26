@@ -67,14 +67,14 @@ pub fn palette(i: &Image) -> Palette {
 }
 fn palette_for(hue: f32, sat: f32) -> Palette { Palette { back: rgb(hue, sat, 0.11), accent: rgb(hue, sat, 1.0) } }
 
-fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+pub fn hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let (max, min) = (r.max(g).max(b), r.min(g).min(b));
     let d = max - min;
     if d == 0. { return (0., 0., max) }
     let h = if max == r { (g - b) / d } else if max == g { (b - r) / d + 2. } else { (r - g) / d + 4. };
     ((h / 6.).rem_euclid(1.), d / max, max)
 }
-fn rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
+pub fn rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
     [5., 3., 1.].map(|n: f32| { let k = (n + h * 6.) % 6.; v - v * s * k.min(4. - k).clamp(0., 1.) })
 }
 

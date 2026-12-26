@@ -172,11 +172,7 @@ impl Panel {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
             let near = c.motion.to(OVER, 1, (self.hover == Hit::Switch) as u8 as f32, TOUCH);
-            c.fill(r, 11., WHITE, 0.16 + 0.05 * near)?;
-            c.fill(r, 11., pal.accent, k.clamp(0., 1.))?;
-            let size = 7. + near;
-            let x = r.left + 11. + 18. * k;
-            c.fill(rect(x - size, r.top + 11. - size, size * 2., size * 2.), size, if k > 0.5 { pal.back } else { WHITE }, 1.)?;
+            toggle(c, pal, r, k, near)?;
         }
         c.clip(rect(0., HEAD, WIDTH, self.length().min(VIEW)), |c| {
             let open = c.motion.to(ASK, 1, asked.is_some() as u8 as f32, FOLD);
@@ -317,11 +313,22 @@ fn slider(c: &mut Canvas, pal: Palette, n: isize, y: f32, glyph: &str, v: f32, (
     // The line thickens when the mouse is near and the knob grows when it is held.
     let near = c.motion.to(KNOB, n, if drag { 1.6 } else if hover { 1. } else { 0. }, GLIDE);
     let v = c.motion.to(FILL, n, v, if drag { (0.05, 0.) } else { GLIDE }).clamp(0., 1.);
+    line(c, pal, (a, b), mid, v, near)
+}
+/// A line to drag along, from `a` to `b`, that is at `v`.
+pub fn line(c: &mut Canvas, pal: Palette, (a, b): (f32, f32), mid: f32, v: f32, near: f32) -> Result<()> {
     let (thick, knob, x) = (5. + near * 1.6, 7. + near * 1.4, a + (b - a) * v);
     c.fill(rect(a, mid - thick / 2., b - a, thick), thick / 2., WHITE, 0.14)?;
     c.fill(rect(a, mid - thick / 2., x - a, thick), thick / 2., pal.accent, 1.)?;
     c.fill(rect(x - knob - 1., mid - knob, knob * 2. + 2., knob * 2. + 2.), knob + 1., [0.; 3], 0.25)?;
-    c.fill(rect(x - knob, mid - knob, knob * 2., knob * 2.), knob, WHITE, 1.)
+    c.fill(rect(x - knob, mid - knob, knob * 2., knob * 2.), knob, PEARL, 1.)
+}
+/// A switch, 40 by 22, that is on when `k` is 1.
+pub fn toggle(c: &mut Canvas, pal: Palette, r: Rect, k: f32, near: f32) -> Result<()> {
+    c.fill(r, 11., WHITE, 0.16 + 0.05 * near)?;
+    c.fill(r, 11., pal.accent, k.clamp(0., 1.))?;
+    let (size, x) = (7. + near, r.left + 11. + 18. * k);
+    c.fill(rect(x - size, r.top + 11. - size, size * 2., size * 2.), size, if k > 0.5 { pal.back } else { PEARL }, 1.)
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ public class N {
   /// Windows of a program with this class, and this title unless it is empty.
   public static IntPtr[] Of(uint pid, string cls, string title) { var v = new List<IntPtr>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if ((pid == 0 || p == pid) && Class(h) == cls && (title == "" || Title(h) == title)) v.Add(h); return true; }, IntPtr.Zero); return v.ToArray(); }
   /// Without the shadow around it.
-  public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); string n = Class(h); int e = (int)Math.Round((n == "BarIsland" ? 6 : n == "BarPanel" || n == "BarBoard" || n == "BarSearch" || n == "BarList" ? 22 : 0) * GetDpiForWindow(h) / 96.0); r.L += e; r.T += e; r.R -= e; r.B -= e; return r; }
+  public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); string n = Class(h); int e = (int)Math.Round((n == "BarIsland" ? 6 : n == "BarPanel" || n == "BarBoard" || n == "BarSearch" || n == "BarList" || n == "BarSettings" ? 22 : 0) * GetDpiForWindow(h) / 96.0); r.L += e; r.T += e; r.R -= e; r.B -= e; return r; }
   public static int Edge(IntPtr h) { RECT r; GetWindowRect(h, out r); return Rect(h).L - r.L; }
   public static void Send(IntPtr h, uint m, int w, int x, int y) { PostMessageW(h, m, (IntPtr)w, (IntPtr)((y << 16) | (x & 0xFFFF))); }
 }
