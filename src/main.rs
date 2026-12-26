@@ -199,6 +199,9 @@ fn screens() -> Vec<HMONITOR> {
     v
 }
 fn covers(w: &RECT, m: &RECT) -> bool { w.left <= m.left && w.top <= m.top && w.right >= m.right && w.bottom >= m.bottom }
+/// A maximised window can cover the monitor too, but it has a frame. A browser that was maximised stays so during a fullscreen video, and only takes its frame off.
+fn fills(h: HWND, m: &RECT) -> bool { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok() && covers(&r, m) && !(IsZoomed(h).as_bool() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0) } }
+fn on_top(h: HWND) -> bool { unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 } }
 
 impl App {
     /// The buttons in the open pill, relative to its top left: what they look like, what they are called and whether they are on.
@@ -396,9 +399,9 @@ impl App {
         let front = unsafe { GetForegroundWindow() };
         if shell::class(front) != "BarIsland" { self.active = front; self.recent.retain(|h| *h != front); self.recent.insert(0, front); }
         for i in 0..self.bars.len() {
-            // Game mode: the frontmost window on this monitor fills it completely.
-            let covered = now.iter().filter(|w| w.monitor == self.bars[i].monitor).find(|w| unsafe { !IsIconic(w.hwnd).as_bool() })
-                .is_some_and(|w| { let mut r = RECT::default(); unsafe { GetWindowRect(w.hwnd, &mut r).is_ok() && !IsZoomed(w.hwnd).as_bool() && covers(&r, &self.bars[i].area) } });
+            // Game mode: the frontmost window on this monitor fills it completely. Small windows that always stay on top do not count.
+            let covered = now.iter().filter(|w| w.monitor == self.bars[i].monitor && unsafe { !IsIconic(w.hwnd).as_bool() })
+                .map(|w| (fills(w.hwnd, &self.bars[i].area), on_top(w.hwnd))).find(|(full, top)| *full || !top).is_some_and(|w| w.0);
             if covered != self.bars[i].covered { self.bars[i].covered = covered; let _ = self.feed.send(board::Cmd::Seen(self.bars.iter().any(|b| !b.covered))); self.arm_tick(); self.arm_sound(); self.show(i); self.draw(i, Kind::Pill); self.draw(i, Kind::Clock); }
         }
         // Keep the order icons first appeared in, instead of front to back.
@@ -2316,7 +2319,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 (6, true) => { if win != a.active && !a.flashing.contains(&win) { a.flashing.push(win); for b in 0..a.bars.len() { a.canvas.motion.window = a.bars[b].islands[0].0 as isize; for i in a.items(b).iter().filter(|i| i.windows.contains(&win)) { a.canvas.motion.knock(JUMP, i.id, 150.); } } a.draw_all(Kind::Apps); } }
                 // A title change matters only for a window that had no title when it was created.
                 (6, false) if a.windows.iter().any(|x| x.hwnd == win) => if a.settings.has("names") { a.draw_all(Kind::Apps) },
-                (1 | 2 | 4 | 6 | 16, _) => a.refresh(),
+                (1 | 2 | 4 | 6 | 16 | 53 | 54, _) => a.refresh(), // 53 and 54: a window goes fullscreen and comes back
                 _ => {}
             }
         }
