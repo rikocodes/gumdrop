@@ -1,6 +1,6 @@
 # Clicks through the Wi-Fi and sound output lists. It never joins a network or turns Wi-Fi off. Sound moves to another output for a second and back.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Devices {}
@@ -53,13 +53,15 @@ function Point-At($h, $x, $y) { $r = [Q]::Rect($h); $k = [Q]::GetDpiForWindow($h
 function Click { [Q]::Mouse(2, 0); Pump 30; [Q]::Mouse(4, 0); Pump 350 }
 function Size($h) { $r = [Q]::Rect($h); [int](($r.B - $r.T) * 96 / [Q]::GetDpiForWindow($h)) }
 function Key($v) { [Q]::keybd_event($v, 0, 0, [UIntPtr]::Zero); [Q]::keybd_event($v, 0, 2, [UIntPtr]::Zero); Pump 450 }
+New-Item -ItemType Directory -Force $Out | Out-Null
 if (Get-Process gumdrop, bar -ErrorAction SilentlyContinue) { 'a bar is already running, not touching it'; exit 1 }
 $mouse = [System.Windows.Forms.Cursor]::Position; $was = [Q]::Output(1); $calls = [Q]::Output(2)
 $bar = Start-Process $Exe -PassThru
 try {
   Pump 3000; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $clock = [Q]::Find('BarIsland', 'Clock', $b.Left, $b.Right)
-  Point-At $clock 24 20; Click; Pump 600
+  # By name, since the language label can come first.
+  $A = [System.Windows.Automation.AutomationElement]; ($A::FromHandle($clock).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Quick controls' }).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Pump 1000
   $panel = [Q]::Find('BarPanel', 'Quick controls', -99999, 99999); $main = Size $panel; Shot 'lists-main' $panel
   # A double click must open the list and join nothing.
   $net = Get-NetConnectionProfile | Where-Object InterfaceAlias -match 'Wi-?Fi' | Select-Object -ExpandProperty Name
@@ -67,7 +69,7 @@ try {
   "Wi-Fi list opened: $((Size $panel) -ne $main), panel $main then $(Size $panel) high"; Pump 5000; Shot 'lists-wifi' $panel
   Point-At $panel 160 200; for ($i = 0; $i -lt 3; $i++) { [Q]::Mouse(0x800, -120); Pump 60 }; Pump 500; Shot 'lists-scrolled' $panel
   Key 27; "escape goes back: $((Size $panel) -eq $main -and [Q]::IsWindowVisible($panel))"
-  Point-At $panel 301 96; Click; Pump 400; Shot 'lists-sound' $panel; $n = [Q]::Outputs(); "outputs listed: $n"
+  Point-At $panel 301 $(if (Get-CimInstance Win32_Battery) { 222 } else { 158 }); Click; Pump 400; Shot 'lists-sound' $panel; $n = [Q]::Outputs(); "outputs listed: $n"
   # From the last row to the first, until the sound is somewhere else, and then back.
   for ($i = $n - 1; $i -ge 0 -and [Q]::Output(1) -eq $was; $i--) { Point-At $panel 120 (54 + 50 * $i + 25); Click; Pump 500 }
   "sound moved: $([Q]::Output(1) -ne $was), calls moved with it: $([Q]::Output(2) -eq [Q]::Output(1))"; Shot 'lists-sound-moved' $panel
