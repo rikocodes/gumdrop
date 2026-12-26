@@ -21,14 +21,16 @@ const WHITE: [f32; 3] = [1.; 3];
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Back, Switch, Line(usize), Reveal, Join, None }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Main, Networks, Devices, Outputs, Languages }
+pub enum Page { Main, Networks, Devices, Outputs, Languages, Apps }
+/// An app that has no room in the bar: a window, or a pinned app that is closed.
+pub struct More { pub id: isize, pub window: HWND, pub app: String, pub name: String, pub note: String, pub on: bool, pub picture: Option<ID2D1Bitmap> }
 /// One row of a list. `key` names it for the things that move.
 struct Line { key: isize, sign: &'static str, name: String, note: String, end: &'static str, on: bool }
 pub struct Panel {
     pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub drag: Hit, pub down: Hit, pub status: Status, pub icons: Vec<Icon>, pub monitor: isize,
     pub page: Page, last: Page, top: f32, // the list slides away while the main page is back already
     pub ask: Option<String>, pub typed: String, pub shown: bool, // the network that wants a password
-    pub languages: Vec<Layout>, pub language: isize, pub front: HWND, // the window that had the keyboard before this one
+    pub languages: Vec<Layout>, pub language: isize, pub more: Vec<More>, pub front: HWND, // the window that had the keyboard before this one
     pictures: HashMap<usize, ID2D1Bitmap>, // by address of the icon's image
 }
 fn track() -> (f32, f32) { (PAD + 44., WIDTH - PAD - 44.) }
@@ -37,8 +39,8 @@ fn switch() -> Rect { rect(WIDTH - PAD - 48., PAD + 6., 40., 22.) }
 fn back() -> Rect { rect(PAD - 2., PAD, 34., 34.) }
 
 impl Panel {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, front: HWND::default(), pictures: HashMap::new() } }
-    pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.go(Page::Main); }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, more: vec![], front: HWND::default(), pictures: HashMap::new() } }
+    pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.more.clear(); self.go(Page::Main); }
     pub fn go(&mut self, p: Page) { self.page = p; if p != Page::Main { self.last = p; self.top = 0.; } self.ask(None); self.hover = Hit::None; }
     pub fn ask(&mut self, name: Option<String>) {
         (self.ask, self.shown) = (name, false);
@@ -62,6 +64,7 @@ impl Panel {
         if self.last == Page::Languages {
             return self.languages.iter().map(|l| { let on = l.id == self.language; Line { key: l.id, sign: "\u{E765}", name: l.name.clone(), note: l.keys.clone(), end: if on { "\u{E73E}" } else { "" }, on } }).collect()
         }
+        if self.last == Page::Apps { return self.more.iter().map(|m| Line { key: m.id, sign: "\u{E737}", name: m.name.clone(), note: m.note.clone(), end: "", on: m.on }).collect() }
         let n = &s.near;
         let hover = if let Hit::Line(i) = self.hover { i } else { usize::MAX };
         let say = |key, sign, name: &str, note: &str| vec![Line { key, sign, name: name.into(), note: note.into(), end: "", on: false }];
@@ -158,7 +161,7 @@ impl Panel {
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Back) as u8 as f32, TOUCH);
         c.fill(back(), 12., WHITE, 0.12 * over)?;
         c.text("\u{E72B}", back(), Font { size: 13., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", _ => "Sound output" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => "More apps", _ => "Sound output" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
         if matches!(self.last, Page::Networks | Page::Devices) {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
@@ -184,9 +187,9 @@ impl Panel {
                 if y + LINE < HEAD || y > HEAD + VIEW { continue }
                 c.moved(k, (WIDTH / 2., y + LINE / 2.), (0., 0.), seen, |c| {
                     let round = rect(PAD + 8., y + 10., 30., 30.);
-                    c.fill(round, 15., WHITE, 0.08 * (1. - lit))?;
-                    c.fill(round, 15., pal.accent, 0.95 * lit)?;
-                    c.text(l.sign, round, Font { size: 14., icons: true, centre: true, bold: false }, if lit > 0.5 { pal.back } else { WHITE }, 0.95)?;
+                    let own = if self.last == Page::Apps { self.more.get(i).and_then(|m| m.picture.as_ref()) } else { None };
+                    if own.is_none() { c.fill(round, 15., WHITE, 0.08 * (1. - lit))?; c.fill(round, 15., pal.accent, 0.95 * lit)?; }
+                    if let Some(b) = own { c.picture(b, rect(PAD + 11., y + 13., 24., 24.), 0., 1.)? } else { c.text(l.sign, round, Font { size: 14., icons: true, centre: true, bold: false }, if lit > 0.5 { pal.back } else { WHITE }, 0.95)? }
                     let w = WIDTH - PAD * 2. - 48. - 34.;
                     c.text(&l.name, rect(PAD + 48., y + 6., w, 20.), Font { bold: l.on, ..TEXT }, WHITE, 1.)?;
                     let (old, turn) = c.motion.swap(SAYS, l.key, &l.note);

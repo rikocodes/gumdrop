@@ -74,8 +74,9 @@ fn may_end(exe: &str) -> bool { let n = exe.rsplit('\\').next().unwrap_or("").to
 pub fn end(pid: u32) -> Result<()> { unsafe { let p = OpenProcess(PROCESS_TERMINATE, false, pid)?; let r = TerminateProcess(p, 1); let _ = CloseHandle(p); r } }
 /// Clears the desktop, or brings the windows back when it is clear.
 pub fn toggle_desktop() {
-    // Its own thread, because Explorer answers only when all windows are on their way.
-    std::thread::spawn(|| unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); let _ = CoCreateInstance::<_, IShellDispatch4>(&Shell, None, CLSCTX_ALL).and_then(|s| s.ToggleDesktop()); });
+    // Straight to Explorer's own taskbar. The documented way asks the first taskbar it finds, which can be the window of our tray.
+    const TOGGLE: usize = 407;
+    if let Some(t) = taskbars().first() { unsafe { let _ = PostMessageW(Some(*t), WM_COMMAND, WPARAM(TOGGLE), LPARAM(0)); } }
 }
 pub fn icon(app: &str, size: i32) -> Option<Image> {
     let (id, exe) = app.split_once('|')?;

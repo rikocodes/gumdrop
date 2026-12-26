@@ -1,12 +1,40 @@
 //! The icons apps leave in the tray. Apps look for a window called Shell_TrayWnd and send it their icon,
 //! so ours stands in front, takes a copy, and passes every message on to the real one.
 use crate::{image::Image, shell};
-use std::sync::{atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst}, Arc, Mutex, OnceLock};
+use std::{collections::HashMap, sync::{atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst}, Arc, Mutex, OnceLock}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::*, System::{DataExchange::COPYDATASTRUCT, LibraryLoader::GetModuleHandleW}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 #[derive(Clone)]
 pub struct Icon { pub owner: isize, pub id: u32, pub tip: String, callback: u32, version: u32, hidden: bool, added: bool, pub image: Option<Arc<Image>> }
 pub type Shared = Arc<Mutex<Vec<Icon>>>;
+
+/// What an app shows on its icon: a small picture, and how far something is.
+#[derive(Clone, Default)]
+pub struct Sign { pub badge: Option<Arc<Image>>, pub state: u32, pub part: f32 }
+pub const STILL: u32 = 0; pub const UNKNOWN: u32 = 1; pub const FAILED: u32 = 4; pub const PAUSED: u32 = 8; // Windows' own numbers
+static SIGNS: Mutex<Option<HashMap<isize, Sign>>> = Mutex::new(None);
+/// Only of windows that are still there.
+pub fn signs() -> HashMap<isize, Sign> {
+    let mut s = SIGNS.lock().unwrap();
+    let all = s.get_or_insert_default();
+    all.retain(|w, _| unsafe { IsWindow(Some(HWND(*w as _))).as_bool() });
+    all.clone()
+}
+/// One message from ITaskbarList. The numbers are not documented; Cairo's taskbar reads the same ones.
+pub fn sign(m: u32, w: usize, l: isize) -> bool {
+    const PART: u32 = WM_USER + 64; const STATE: u32 = WM_USER + 65; const BADGE: u32 = WM_USER + 79;
+    if !matches!(m, PART | STATE | BADGE) { return false }
+    let badge = if m == BADGE && l != 0 { picture(HICON(l as _)).map(Arc::new) } else { None }; // before the lock, because it can take a moment
+    let mut all = SIGNS.lock().unwrap();
+    let s = all.get_or_insert_default().entry(w as isize).or_default();
+    match m {
+        // An app that only tells how far it is means that it is at work.
+        PART => { s.part = l as f32 / 65534.; if matches!(s.state, STILL | UNKNOWN) { s.state = 2; } }
+        STATE => { s.state = l as u32; if s.state == STILL { s.part = 0.; } }
+        _ => s.badge = badge,
+    }
+    true
+}
 
 static OURS: AtomicIsize = AtomicIsize::new(0);
 static REAL: AtomicIsize = AtomicIsize::new(0);
@@ -24,8 +52,13 @@ pub fn start(hub: HWND, msg: u32) -> Shared {
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None) else { return };
         OURS.store(h.0 as isize, SeqCst);
         stay_first();
+        // Where apps send the badges and progress of their icons.
+        let _ = SetPropW(h, w!("TaskbandHWND"), Some(HANDLE(h.0)));
         ASKED.store(true, SeqCst);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        // Apps give their icons badges only after they hear this. Explorer says it when a window is new, so older ones hear it from us.
+        let ready = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
+        for w in shell::windows() { let _ = SendNotifyMessageW(w.hwnd, ready, WPARAM(0), LPARAM(0)); }
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() { DispatchMessageW(&m); }
     });
@@ -40,6 +73,12 @@ pub fn stay_first() {
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if (WM_USER + 50..WM_USER + 100).contains(&m) {
+        if sign(m, w.0, l.0) { if let Some((_, hub, msg)) = STATE.get() { let _ = PostMessageW(Some(HWND(*hub as _)), *msg, WPARAM(1), LPARAM(0)); } }
+        // Explorer hears it too, so its own taskbar is right when it comes back.
+        if let Some(b) = shell::taskbars().first().map(|t| GetPropW(*t, w!("TaskbandHWND"))).filter(|b| !b.is_invalid()) { return SendMessageW(HWND(b.0), m, Some(w), Some(l)) }
+        return LRESULT(0)
+    }
     if m != WM_COPYDATA { return DefWindowProcW(h, m, w, l) }
     let c = &*(l.0 as *const COPYDATASTRUCT);
     let icon = if c.dwData == 1 && !c.lpData.is_null() { std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize) } else { &[] };
@@ -178,6 +217,16 @@ mod tests {
     #[test] fn answers() {
         let (mut v, say) = (vec![], |v: &mut Vec<Icon>, a: NOTIFY_ICON_MESSAGE| { let d = message(a.0, NIF_TIP.0, "Hello"); record(v, &d); ours(v, &d) });
         assert_eq!([NIM_SETVERSION, NIM_MODIFY, NIM_ADD, NIM_MODIFY, NIM_ADD, NIM_DELETE].map(|a| say(&mut v, a)), [None, Some(false), Some(true), None, Some(true), None]);
+    }
+    #[test] fn progress() {
+        let me = 0; // no window, so nothing real is touched
+        sign(WM_USER + 64, me, 32767);
+        let now = || SIGNS.lock().unwrap().as_ref().unwrap().get(&0).map(|s| (s.state, (s.part * 10.).round())).unwrap();
+        assert_eq!(now(), (2, 5.));
+        sign(WM_USER + 65, me, PAUSED as isize); sign(WM_USER + 64, me, 65534);
+        assert_eq!(now(), (PAUSED, 10.));
+        sign(WM_USER + 65, me, 0);
+        assert!(now() == (STILL, 0.) && !sign(WM_USER + 50, me, 1));
     }
     #[test] fn nonsense_is_ignored() { let mut v = vec![]; assert!(!record(&mut v, &[1, 2, 3]) && !record(&mut v, &[0; 964]) && v.is_empty()); }
 }

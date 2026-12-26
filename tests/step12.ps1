@@ -10,7 +10,7 @@ try {
   $apps = Island 'Apps' $b; $peek = [N]::Of($bar.Id, 'BarPeek', '')[0]
   Move-To $apps (Last-Icon $apps) 20; Pump 200; "previews wait: $(-not [N]::IsWindowVisible($peek))"
   Pump 900; "previews came: $([N]::IsWindowVisible($peek))"; Shot 'peek' $peek 12
-  Move-To $peek 60 80; Leave $apps; Pump 500; "stay while the mouse is on them: $([N]::IsWindowVisible($peek))"; Shot 'peek-over' $peek 12
+  1..9 | ForEach-Object { Move-To $peek (60 + $_ % 2) 80; if ($_ -eq 1) { Leave $apps } }; "stay while the mouse is on them: $([N]::IsWindowVisible($peek))"; Shot 'peek-over' $peek 12
   Leave $peek; Pump 500; "go when it leaves: $(-not [N]::IsWindowVisible($peek))"
   [void][N]::ShowWindow($w, 7); Pump 500; Move-To $apps (Last-Icon $apps) 20; Pump 900; Shot 'peek-small' $peek 12
   Click $peek 60 80; Pump 300; "a click brings a minimized window back: $(-not [N]::IsIconic($w)), previews gone: $(-not [N]::IsWindowVisible($peek))"
