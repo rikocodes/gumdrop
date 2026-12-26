@@ -10,15 +10,18 @@ function Cost($n) { $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "processor ${
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public class F {
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  static string Class(IntPtr h) { var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64); return s.ToString(); }
   [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
-  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out N.RECT r);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
   [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint n);
-  public static void Move(IntPtr h, int x, int y) { N.RECT r; GetWindowRect(h, out r); SetWindowPos(h, IntPtr.Zero, r.L + x, r.T + y, 0, 0, 0x15); }
-  public static string Place(IntPtr h) { N.RECT r; GetWindowRect(h, out r); return r.L + " " + r.T + " " + r.R + " " + r.B; }
-  public static string Behind(IntPtr h) { h = GetWindow(h, 2); return N.Class(h) + " " + Place(h); }
-  public static string Corner(IntPtr h) { N.RECT r; GetWindowRect(h, out r); return N.Class(WindowFromPoint(new P { X = r.L, Y = r.B - 1 })); }
+  public static void Move(IntPtr h, int x, int y) { Box r; GetWindowRect(h, out r); SetWindowPos(h, IntPtr.Zero, r.L + x, r.T + y, 0, 0, 0x15); }
+  public static string Place(IntPtr h) { Box r; GetWindowRect(h, out r); return r.L + " " + r.T + " " + r.R + " " + r.B; }
+  public static string Behind(IntPtr h) { h = GetWindow(h, 2); return Class(h) + " " + Place(h); }
+  public static string Corner(IntPtr h) { Box r; GetWindowRect(h, out r); return Class(WindowFromPoint(new P { X = r.L, Y = r.B - 1 })); }
 }
 '@
 $mouse = [System.Windows.Forms.Cursor]::Position; $here = [System.Windows.Forms.Screen]::AllScreens | Where-Object { $_.Bounds.Contains($mouse) -ne [bool]$Other } | Select-Object -First 1 | ForEach-Object Bounds
