@@ -29,6 +29,7 @@ try {
   Pick 'Clock and tray, page*'; Shot 'clock-page' $set 20; Pick 'Show seconds*'; Pump 400; "seconds saved: $((Saved).options -contains 'seconds')"; Pick 'Show seconds*'
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "processor while it stands open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $set 27; Pump 500; "escape closes it: $(-not [N]::IsWindowVisible($set))"
+  $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "and once it is closed: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))%"
   # The other windows in the light look.
   Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; bar = @('processor', 'memory'); todos = @(@{ text = 'Buy milk'; done = $false }); look = @{ mode = 'light' } }; Start-Bar
   $clock = Island 'Clock' $here; $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]

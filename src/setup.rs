@@ -230,7 +230,7 @@ fn sample(c: &mut Canvas, l: &Look, wall: Palette, system: System, r: Rect) -> R
     let ink = if look::ink(p.back) == WHITE { PEARL } else { look::ink(p.back) };
     let (h, s, _) = hsv(wall.accent[0], wall.accent[1], wall.accent[2]);
     c.fill(r, 11., rgb(h, s * 0.9, 0.62), 1.)?;
-    c.clip(r, |c| c.fill(rect(r.left + 26., r.top + 8., 70., 70.), 35., rgb((h + 0.08) % 1., s, 0.85), 0.35))?;
+    c.shape(rect(r.left + 14., r.top + 6., 52., 52.), 26., rgb((h + 0.08) % 1., s, 0.85), 0.35)?;
     let island = |c: &mut Canvas, x: f32, y: f32, w: f32, h: f32| -> Result<()> {
         let round = h.min(16.) / 2. * l.corners as f32 / 100.;
         if !l.flat { c.shape(rect(x - 1., y, w + 2., h + 2.), round + 1., [0.; 3], 0.22)?; }
