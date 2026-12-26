@@ -232,9 +232,9 @@ impl Weave {
         let h = under.len() / 4 / w.max(1);
         // The first of the two pixels it lies between, and how far it is to the second, in 256ths.
         let look = |n: usize, (from, step): (f32, f32), most: u32| -> Vec<(u32, u32)> { (0..n).map(|i| { let v = (from + step * (i as f32 + 0.5) - 0.5).clamp(0., most as f32 - 1.); let a = (v as u32).min(most.saturating_sub(2)); (a, ((v - a as f32) * 256.).round() as u32) }).collect() };
-        let all = |b: &[u8], f: fn(u8) -> u8| b.chunks_exact(4).flat_map(|p| [f(p[3]); 4]).collect();
+        let all = |b: &[u8], flip: u8| { let mut v = vec![0; b.len()]; for (v, p) in v.chunks_exact_mut(4).zip(b.chunks_exact(4)) { v.fill(p[3] ^ flip); } v };
         let columns = look(w, at[0], of.0);
-        Self { turn: columns.iter().flat_map(|c| [c.1 as u16; 4]).collect(), keep: all(&over, |a| 255 - a), show: all(mask, |a| a), under, over, columns, rows: look(h, at[1], of.1), of }
+        Self { turn: columns.iter().flat_map(|c| [c.1 as u16; 4]).collect(), keep: all(&over, 255), show: all(mask, 0), under, over, columns, rows: look(h, at[1], of.1), of }
     }
     /// Puts a picture in between. False when it is not the size this was made for.
     pub fn put(&self, p: &mut Pixels, (w, h): (u32, u32), bgra: &[u8]) -> bool {

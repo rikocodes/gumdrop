@@ -165,7 +165,9 @@ impl Canvas {
     }
     fn copy(&mut self, at: RECT) -> Vec<u8> {
         let p = self.pixels(at);
-        p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| &row[..p.w * 4]).copied().collect()
+        let mut v = Vec::with_capacity(p.w * p.h * 4);
+        for row in p.bytes.chunks_exact(p.stride).take(p.h) { v.extend_from_slice(&row[..p.w * 4]); }
+        v
     }
     /// Finishes a picture that was drawn in two parts, and keeps the parts. `edge` is in units.
     fn weave(&mut self, u: Under, at: RECT, scale: f32, edge: f32) -> Result<skin::Weave> {
