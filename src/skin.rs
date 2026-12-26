@@ -169,7 +169,7 @@ pub fn arrival(p: &mut Pixels, s: Shape, scale: f32, how: Arrive, at: f32, colou
 
 /// How far a picture of your own, or all frames of one, must go towards black for white words with a shadow on it to be read, or towards white on a `pale` plate. It is one amount for all of it, so its colours stay what they are.
 pub fn veil<'a>(frames: impl IntoIterator<Item = &'a [u8]>, pale: bool) -> f32 {
-    const MOST: f32 = 170.;
+    const MOST: f32 = 150.;
     let mut count = [0u32; 256];
     for px in frames.into_iter().flat_map(|f| f.chunks_exact(4)).filter(|p| p[3] > 31) {
         let lum = (px[0] as f32 * 0.11 + px[1] as f32 * 0.59 + px[2] as f32 * 0.3) * 255. / px[3] as f32;
@@ -178,7 +178,7 @@ pub fn veil<'a>(frames: impl IntoIterator<Item = &'a [u8]>, pale: bool) -> f32 {
     // A few bright specks do not darken the rest.
     let (few, mut seen) = (count.iter().sum::<u32>() / 100, 0);
     let top = (0..256).rev().find(|n| { seen += count[*n]; seen > few }).unwrap_or(0) as f32;
-    1. - (if pale { MOST * 0.7 } else { MOST } / top.max(1.)).min(1.)
+    1. - (if pale { MOST * 0.8 } else { MOST } / top.max(1.)).min(1.)
 }
 /// Lays that over a picture in premultiplied BGRA.
 pub fn dim(bgra: &mut [u8], veil: f32, pale: bool) {
@@ -268,7 +268,7 @@ mod tests {
             let lum = |p: &[u8]| (p[0] as f32 * 0.11 + p[1] as f32 * 0.59 + p[2] as f32 * 0.3) / (p[3] as f32 / 255.);
             assert_eq!(p[3], c[3]);
             assert!(p[..3].iter().all(|v| *v <= p[3]), "stays premultiplied: {p:?}");
-            if c[3] > 0 { assert!(if pale { lum(&p) > 134. } else { lum(&p) < 173. }, "{c:?} {p:?}"); }
+            if c[3] > 0 { assert!(if pale { lum(&p) > 134. } else { lum(&p) < 153. }, "{c:?} {p:?}"); }
         } }
     }
 }

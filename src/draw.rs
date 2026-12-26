@@ -8,7 +8,7 @@ pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
-    pub motion: Motion, pub hold: bool, shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
+    pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
@@ -228,13 +228,15 @@ impl Canvas {
         }
     }
     pub fn text(&mut self, s: &str, r: Rect, f: Font, c: [f32; 3], a: f32) -> Result<()> {
+        // On a picture the words are less grey and get a thin shadow, so they stay readable without darkening the picture much.
+        let on = self.shadow && c == WHITE;
+        let a = if on { a.max(0.).sqrt() } else { a };
         let (t, b) = (self.format(f)?, self.brush(c, a)?);
         let s: Vec<u16> = s.encode_utf16().collect();
-        // On a picture the words get a thin shadow, so they stay readable without darkening the picture much.
-        if self.shadow && c == WHITE {
+        if on {
             let v = if self.ink == WHITE { 0. } else { 1. };
-            let under = unsafe { self.rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: v, g: v, b: v, a: a * self.alpha * 0.5 }, None)? };
-            for (x, y) in [(0.7, 0.9), (-0.7, 0.4)] { unsafe { self.rt.DrawText(&s, &t, &Rect { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }, &under, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL); } }
+            let under = unsafe { self.rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: v, g: v, b: v, a: a * self.alpha * 0.8 }, None)? };
+            unsafe { self.rt.DrawText(&s, &t, &Rect { top: r.top + 1., bottom: r.bottom + 1., ..r }, &under, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL); }
         }
         unsafe { self.rt.DrawText(&s, &t, &r, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
         Ok(())
