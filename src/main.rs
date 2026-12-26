@@ -30,6 +30,7 @@ mod shade;
 mod shell;
 mod skin;
 mod spaces;
+mod startup;
 mod stash;
 mod status;
 mod store;
@@ -1931,6 +1932,7 @@ impl App {
         self.come_all(); // a hidden bar could not show what changes
         self.setup.screens = screens().into_iter().map(|m| screen(m).0).collect();
         self.setup.programs = self.programs();
+        self.setup.startup = startup::on();
         let ht = self.setup.height(&self.settings);
         self.arrive(self.setup.window, (setup::WIDTH / 2., ht / 2.), 0.24, self.setup.pieces(&self.settings), self.bars[b].palette, App::draw_setup);
     }
@@ -1979,6 +1981,7 @@ impl App {
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),
             Flip(Flip::Everywhere) => self.everywhere(),
+            Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
             Flip(Flip::Choice(i)) => self.choose(i),
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
@@ -2408,6 +2411,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     // The tests send these here, because next to a bar in use there is no tray of our own.
     if BESIDE.load(SeqCst) && tray::sign(m, w.0, l.0) { with(App::read_signs); return LRESULT(0) }
     if m == WM_POWERBROADCAST && w.0 as u32 == PBT_POWERSETTINGCHANGE { let s = &*(l.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING); if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE { DARK.store(s.Data[0] == 0, SeqCst); } return LRESULT(1) }
+    if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
     // Outside of `with`, because a menu runs until it is closed.
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
@@ -2689,9 +2693,11 @@ fn main() -> Result<()> {
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         clock::follow(&settings);
+        startup::follow();
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
         if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
             for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
+            startup::first();
             settings.brought = true;
             settings.save();
         }
