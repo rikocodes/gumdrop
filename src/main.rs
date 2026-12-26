@@ -1890,8 +1890,8 @@ impl App {
             let motif = (self.phase, if self.playing().is_some() { self.beat } else { 0. });
             for b in 0..self.bars.len() {
                 let h = self.bars[b].islands[1];
-                // Anything that moves draws the whole pill anyway, with this frame in it.
-                if self.bars[b].covered || self.bars[b].away { continue }
+                // Anything that moves draws the whole pill anyway, with this frame in it. One that is still coming back is not solid yet, so it cannot be shown without that.
+                if self.bars[b].covered || self.bars[b].away || self.canvas.motion.at_in(h.0 as isize, AWAY, 0) > 0. { continue }
                 if !self.canvas.next(h, &frame, self.sound, motif) && !self.canvas.motion.awake_but(h.0 as isize, LIGHT) { self.draw(b, Kind::Pill); }
             }
         }
