@@ -335,11 +335,12 @@ mod tests {
         (c.hold, c.motion.on) = (true, true);
         p.go(1);
         let (pal, h) = (s.look.wear(p.wall, p.system), p.height(&s));
-        for up in [false, true] {
+        // Down and up once first, because a highlight fades in the first time its row is seen.
+        for (n, up) in [false, true, false, true].into_iter().flat_map(|up| [up; 12]).enumerate() {
             let mut show = |p: &Setup| { c.paint(HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: WIDTH as i32, bottom: h as i32 }, crate::SHADE, 1., |c| p.draw(c, &s, pal, h)).unwrap(); c.motion.step(0.02) };
             while !show(&p).is_empty() {}
             p.wheel(&s, up);
-            for (_, what) in show(&p) { assert!(what.iter().all(|w| *w == SCROLL), "{what:?} moved too"); }
+            for (_, what) in show(&p) { assert!(n < 24 || what.iter().all(|w| *w == SCROLL), "{what:?} moved too"); }
             assert!(p.top(&s) > 0. || up, "the page is too short to scroll");
         }
     }
