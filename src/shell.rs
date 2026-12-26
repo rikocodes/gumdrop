@@ -49,7 +49,7 @@ fn app_id(h: HWND) -> String {
         format!("{id}|{}", program(h))
     }
 }
-fn program(h: HWND) -> String { program_of(process(h)) }
+pub fn program(h: HWND) -> String { program_of(process(h)) }
 fn process(h: HWND) -> u32 { let mut pid = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut pid)); } pid }
 fn program_of(pid: u32) -> String {
     unsafe {

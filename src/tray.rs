@@ -132,7 +132,7 @@ unsafe fn reserve(real: HWND, w: WPARAM, c: &COPYDATASTRUCT) -> LRESULT {
 }
 
 /// Reads one message: a marker, the action, then NOTIFYICONDATAW with 32-bit handles. True when something visible changed.
-fn record(all: &mut Vec<Icon>, d: &[u8]) -> bool {
+pub fn record(all: &mut Vec<Icon>, d: &[u8]) -> bool {
     let u = |o: usize| d.get(o..o + 4).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
     if u(0) != 0x34753423 { return false }
     let (action, owner, id, flags) = (NOTIFY_ICON_MESSAGE(u(4)), u(12) as i32 as isize, u(16), NOTIFY_ICON_DATA_FLAGS(u(20)));
@@ -176,6 +176,8 @@ fn picture(icon: HICON) -> Option<Image> {
 }
 
 impl Icon {
+    /// The program it belongs to, which stays the same when that starts again.
+    pub fn program(&self) -> String { shell::program(HWND(self.owner as _)).rsplit('\\').next().unwrap_or("").to_lowercase() }
     pub fn shown(&self) -> bool { !self.hidden && self.image.is_some() && unsafe { IsWindow(Some(HWND(self.owner as _))).as_bool() } }
     /// Passes a click on, in the form this icon asked for.
     pub fn click(&self, events: &[u32]) {

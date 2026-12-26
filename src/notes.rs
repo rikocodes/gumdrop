@@ -1,11 +1,25 @@
-//! Notifications from other apps, and the login codes inside them. Nothing is stored or sent anywhere.
+//! Notifications from other apps, and the login codes inside them. Nothing is stored or sent anywhere: what was there
+//! before the bar started is read again from Windows, and what Windows drops is dropped here.
+//! Windows lets a listener see only the words of a notification, so there is no way to press its buttons or to answer it.
 use std::sync::{mpsc::*, Arc, Mutex};
 use windows::{core::*, Foundation::TypedEventHandler, UI::Notifications::{Management::*, *}, Win32::{Foundation::*, System::Com::*, UI::WindowsAndMessaging::PostMessageW}};
 
 /// `window` is where a click goes, or 0. `sign` is drawn in front, or a bell when it is empty.
+/// `id` is Windows' number for it, or 0 when it is our own. `app` is who sent it, and `old` ones were there before the bar.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Note { pub title: String, pub body: String, pub code: Option<String>, pub window: isize, pub sign: &'static str }
+pub struct Note { pub title: String, pub body: String, pub code: Option<String>, pub window: isize, pub sign: &'static str, pub id: u32, pub app: String, pub old: bool }
 pub type Inbox = Arc<Mutex<Vec<Note>>>;
+/// Numbers of those that Windows no longer has.
+pub static GONE: Mutex<Vec<u32>> = Mutex::new(vec![]);
+
+/// Takes one away from Windows too, or all of them.
+pub fn dismiss(id: Option<u32>) {
+    if crate::BESIDE.load(std::sync::atomic::Ordering::SeqCst) { return } // a bar under test must not touch real messages
+    std::thread::spawn(move || {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let _ = UserNotificationListener::Current().and_then(|l| match id { Some(id) => l.RemoveNotification(id), None => l.ClearNotifications() });
+    });
+}
 
 /// New notes land in the inbox, then `msg` is posted. Needs the app to be registered with Windows (see package\register.ps1).
 pub fn start(hub: HWND, msg: u32) -> Inbox {
@@ -22,10 +36,15 @@ fn listen(out: &Inbox, changed: impl Fn()) -> Result<()> {
     if l.RequestAccessAsync()?.join()? != UserNotificationListenerAccessStatus::Allowed { return Ok(()) }
     let (tx, rx) = channel();
     l.NotificationChanged(&TypedEventHandler::new(move |_, a: Ref<UserNotificationChangedEventArgs>| {
-        if let Some(a) = a.as_ref() { if a.ChangeKind()? == UserNotificationChangedKind::Added { let _ = tx.send(a.UserNotificationId()?); } }
+        if let Some(a) = a.as_ref() { let _ = tx.send((a.UserNotificationId()?, a.ChangeKind()? == UserNotificationChangedKind::Added)); }
         Ok(())
     }))?;
-    while let Ok(id) = rx.recv() {
+    let mut before: Vec<UserNotification> = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?.into_iter().collect();
+    before.sort_by_key(|n| n.CreationTime().map_or(0, |t| t.UniversalTime));
+    out.lock().unwrap().extend(before.iter().filter_map(|n| Some(Note { old: true, ..read(n).ok()? })));
+    changed();
+    while let Ok((id, new)) = rx.recv() {
+        if !new { GONE.lock().unwrap().push(id); changed(); continue }
         if let Ok(n) = l.GetNotification(id).and_then(|n| read(&n)) { out.lock().unwrap().push(n); changed(); }
     }
     Ok(())
@@ -36,7 +55,8 @@ fn read(n: &UserNotification) -> Result<Note> {
     let title = lines.next().unwrap_or_default();
     let body = lines.collect::<Vec<_>>().join(" ");
     let code = code(&format!("{title} {body}"));
-    Ok(Note { title, body, code, ..Default::default() })
+    let app = n.AppInfo().and_then(|a| a.AppUserModelId()).map(|a| a.to_string()).unwrap_or_default();
+    Ok(Note { title, body, code, app, id: n.Id()?, ..Default::default() })
 }
 
 /// Finds a 4 to 8 digit code in text that talks about one. "123 456" and "123-456" count as one code.

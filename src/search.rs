@@ -22,18 +22,19 @@ pub enum Action {
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Power { Lock, Sleep, Restart, Off }
+pub enum Power { Lock, Sleep, SignOut, Restart, Off }
 #[derive(Clone, Debug)]
 pub struct Found { pub title: String, pub note: String, pub action: Action, icon: Picture }
 #[derive(Clone, PartialEq, Debug)]
 enum Picture { App(String), Glyph(&'static str) }
 
 type Apps = Arc<Mutex<Vec<(String, String)>>>; // name, id
+type Recent = Arc<Mutex<Vec<String>>>; // paths, the newest first
 type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
-    apps: Apps, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
+    apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
     top: usize, pub clips: Vec<(String, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub sure: bool, // sure: the next press really restarts or turns off
 }
 
@@ -44,16 +45,20 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], sure: false };
         s.load_apps();
         s
     }
     /// Runs in the background each time the box opens, so new apps appear without a restart.
     fn load_apps(&self) {
-        let (out, to, msg) = (self.apps.clone(), self.hub.0 as usize, self.msg);
+        let (out, recent, to, msg) = (self.apps.clone(), self.recent.clone(), self.hub.0 as usize, self.msg);
         std::thread::spawn(move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
-            if let Ok(a) = installed() { *out.lock().unwrap() = a; unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); } }
+            let ready = || unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); };
+            if let Ok(a) = installed() { *out.lock().unwrap() = a; ready(); }
+            let r = opened(); // slower, so the apps go first
+            *recent.lock().unwrap() = r;
+            ready();
         });
     }
     pub fn open(&mut self) { self.query.clear(); self.at = 0; self.update(); self.load_apps(); }
@@ -64,13 +69,14 @@ impl Search {
         if self.home() { return INPUT + self.lines() * CELL.1 + FOOT }
         INPUT + if self.found.is_empty() { 0. } else { self.found.len().min(ROWS) as f32 * ROW + 8. }
     }
-    /// Where item `i` of the start panel is: pinned apps, then All apps, then the four buttons.
+    /// Where item `i` of the start panel is: pinned apps, then All apps and Recent files, then the five buttons.
     fn seat(&self, i: usize) -> Rect {
         let y = INPUT + self.lines() * CELL.1 + 8.;
         match i.checked_sub(self.pins.len()) {
             None => rect(12. + (i % ACROSS) as f32 * CELL.0, INPUT + (i / ACROSS) as f32 * CELL.1, CELL.0, CELL.1),
             Some(0) => rect(12., y, 104., 36.),
-            Some(n) => rect(WIDTH - 12. - (5 - n) as f32 * 40. + 4., y, 36., 36.),
+            Some(1) => rect(120., y, 124., 36.),
+            Some(n) => rect(WIDTH - 12. - (7 - n) as f32 * 40. + 4., y, 36., 36.),
         }
     }
     pub fn row(&self, x: f32, y: f32) -> Option<usize> {
@@ -108,8 +114,8 @@ impl Search {
         if q.is_empty() {
             let one = |title: &str, action, g| Found { title: title.into(), note: String::new(), action, icon: Picture::Glyph(g) };
             self.found.extend(self.pins.iter().map(|p| Found { title: p.name.clone(), note: String::new(), action: Action::Launch(p.app.clone()), icon: Picture::App(format!("*{}", p.app)) }));
-            self.found.extend([one("All apps", Action::Type("apps "), "\u{E71D}"), one("Lock", Action::Power(Power::Lock), "\u{E72E}"), one("Sleep", Action::Power(Power::Sleep), "\u{E708}"),
-                one("Restart", Action::Power(Power::Restart), "\u{E72C}"), one("Shut down", Action::Power(Power::Off), "\u{E7E8}")]);
+            self.found.extend([one("All apps", Action::Type("apps "), "\u{E71D}"), one("Recent files", Action::Type("recent "), "\u{E81C}"), one("Lock", Action::Power(Power::Lock), "\u{E72E}"), one("Sleep", Action::Power(Power::Sleep), "\u{E708}"),
+                one("Sign out", Action::Power(Power::SignOut), "\u{F3B1}"), one("Restart", Action::Power(Power::Restart), "\u{E72C}"), one("Shut down", Action::Power(Power::Off), "\u{E7E8}")]);
             // Nothing is chosen at first, so Enter in an empty box does nothing.
             if before != self.found.len() { self.at = self.found.len(); }
             return
@@ -177,8 +183,12 @@ impl Search {
             let mut a: Vec<_> = self.apps.lock().unwrap().iter().filter(|a| f.is_empty() || rank(&a.0, &f).is_some()).cloned().collect();
             a.sort_by_key(|a| (rank(&a.0, &f).filter(|_| !f.is_empty()), a.0.to_lowercase()));
             v.extend(a.into_iter().map(|(n, id)| Found { title: n, note: "Ctrl+P pins it to the bar".into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }));
-        } else if let Some(f) = after(&q, "bar").filter(|f| board::BRIEF.iter().any(|b| b.0.starts_with(&f.to_lowercase()))) {
-            v.extend(board::BRIEF.iter().filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+        } else if let Some(f) = after(&q, "recent") {
+            let f = f.to_lowercase();
+            v.extend(self.recent.lock().unwrap().iter().filter(|p| name(p).to_lowercase().contains(&f)).map(|p| Found { title: name(p).into(), note: p.rsplit_once('\\').map_or("", |x| x.0).into(), icon: Picture::App(format!("|{p}")), action: Action::Open(p.clone()) }));
+            if v.is_empty() { v.push(row(if f.is_empty() { "No recent files" } else { "No recent file matches" }.into(), "Windows keeps this list, and can be told not to in its privacy settings", Action::Nothing, "\u{E81C}")); }
+        } else if let Some(f) = after(&q, "bar").filter(|f| board::briefs().any(|b| b.1.0.starts_with(&f.to_lowercase()))) {
+            v.extend(board::briefs().map(|b| b.1).filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
         } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
             let old = self.spaces.iter().any(|s| s.eq_ignore_ascii_case(n));
             v.push(row(format!("{} workspace {n}", if old { "Replace" } else { "Save" }), "Remembers which windows are open, and where", Action::SaveSpace(n.into()), "\u{E74E}"));
@@ -216,7 +226,7 @@ impl Search {
                     else if self.icons.contains_key(a) { c.text("\u{E737}", rect(mid.0 - 16., r.top + 14., 32., 32.), icons(24.), WHITE, 0.7)?; }
                     c.text(&f.title, rect(r.left + 6., r.top + 54., CELL.0 - 12., 20.), Font { centre: true, ..small }, WHITE, 0.85)?;
                 }
-                Picture::Glyph(g) if f.title == "All apps" => { c.text(g, rect(r.left + 10., r.top, 20., 36.), icons(14.), pal.accent, 1.)?; c.text(&f.title, rect(r.left + 38., r.top, 62., 36.), TEXT, WHITE, 0.9)?; }
+                Picture::Glyph(g) if matches!(f.action, Action::Type(_)) => { c.text(g, rect(r.left + 10., r.top, 20., 36.), icons(14.), pal.accent, 1.)?; c.text(&f.title, rect(r.left + 38., r.top, r.right - r.left - 42., 36.), TEXT, WHITE, 0.9)?; }
                 Picture::Glyph(g) => c.moved(1. + 0.1 * up, mid, (0., 0.), 1., |c| c.text(g, r, icons(15.), WHITE, 0.75 + 0.25 * up))?,
             }
         }
@@ -225,7 +235,7 @@ impl Search {
         let shown = c.motion.to(LABEL, 0, named.is_some() as u8 as f32, TOUCH);
         if let Some(f) = named {
             let t = if self.sure { format!("Press again to {}", f.title.to_lowercase()) } else { f.title.clone() };
-            let (w, x) = (c.width(&t, small), self.seat(self.pins.len() + 1));
+            let (w, x) = (c.width(&t, small), self.seat(self.pins.len() + 2));
             c.text(&t, rect(x.left - w - 12. + 4. * (1. - shown), x.top, w + 4., 36.), small, if self.sure { [1., 0.62, 0.2] } else { WHITE }, 0.8 * shown)?;
         }
         Ok(())
@@ -263,6 +273,7 @@ fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
 }
 const HELP: &[(&str, &str, &str, &str)] = &[
     ("apps", "Every app on this PC, by name", "apps ", "\u{E71D}"),
+    ("recent", "Files you opened lately", "recent ", "\u{E81C}"),
     ("clip", "Text you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
     ("todo buy milk", "Adds a to-do to the board", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
@@ -301,12 +312,35 @@ pub fn run(a: &Action) {
         match a {
             Action::Open(p) => { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_str()), None, None, SW_SHOWNORMAL); }
             Action::Copy(t) => clip::copy(t),
+            Action::Power(_) if crate::BESIDE.load(std::sync::atomic::Ordering::SeqCst) => {} // a bar under test never ends your work
             Action::Power(Power::Lock) => { let _ = LockWorkStation(); }
             Action::Power(Power::Sleep) => { std::thread::spawn(|| SetSuspendState(false, false, false)); } // returns when the PC wakes up
             // Windows' own command. It asks programs with unsaved work first.
-            Action::Power(p) => { ShellExecuteW(None, None, w!("shutdown.exe"), if *p == Power::Off { w!("/s /t 0") } else { w!("/r /t 0") }, None, SW_HIDE); }
+            Action::Power(p) => { ShellExecuteW(None, None, w!("shutdown.exe"), match p { Power::Off => w!("/s /t 0"), Power::SignOut => w!("/l"), _ => w!("/r /t 0") }, None, SW_HIDE); }
             _ => {} // the bar itself does the rest
         }
+    }
+}
+/// The files opened last, from the shortcuts that Windows itself keeps. Those that are gone are left out, and so are folders.
+fn opened() -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(format!("{}\\Microsoft\\Windows\\Recent", std::env::var("APPDATA").unwrap_or_default())) else { return vec![] };
+    let mut all: Vec<_> = dir.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
+    all.sort_by(|a, b| b.cmp(a));
+    let mut v: Vec<String> = vec![];
+    for (_, l) in all.into_iter().take(120) {
+        if let Some(p) = target(&l).filter(|p| !v.contains(p) && std::path::Path::new(p).is_file()) { v.push(p); }
+        if v.len() == 40 { break }
+    }
+    v
+}
+fn target(link: &std::path::Path) -> Option<String> {
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(link), STGM_READ).ok()?;
+        let mut b = [0u16; 1024];
+        l.GetPath(&mut b, std::ptr::null_mut(), 0).ok()?;
+        let p = String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0)?]);
+        (!p.is_empty() && !p.starts_with("\\\\")).then_some(p) // a file on another PC could keep us waiting
     }
 }
 /// Everything in the Start menu's app list.
@@ -405,6 +439,8 @@ const SETTINGS: &[(&str, &str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Only counts, so no names of files are printed. cargo test recent_files -- --ignored --nocapture
+    #[test] #[ignore] fn recent_files() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } let t = std::time::Instant::now(); let v = opened(); println!("{} files in {} ms", v.len(), t.elapsed().as_millis()); assert!(v.iter().all(|p| std::path::Path::new(p).is_file())); }
     #[test] fn ranking() {
         assert_eq!(rank("Discord", "discord"), Some(0));
         assert_eq!(rank("Discord", "dis"), Some(1));

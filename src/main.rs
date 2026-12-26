@@ -11,6 +11,7 @@ mod day;
 mod draw;
 mod image;
 mod access;
+mod clock;
 mod desks;
 mod jump;
 mod keys;
@@ -34,6 +35,7 @@ mod wifi;
 use draw::*;
 use media::{Cmd, Track};
 use day::Row;
+use clock::{date, time};
 use store::Edge;
 use motion::{FOLD, GLIDE, GROW, POP, TOUCH};
 use notes::Note;
@@ -75,6 +77,8 @@ const TIMER_LANGUAGE: usize = 9;
 const TIMER_PEEK: usize = 10;
 const TIMER_UNPEEK: usize = 11;
 const TIMER_AWAY: usize = 12;
+const TIMER_SECOND: usize = 13;
+const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
@@ -87,7 +91,7 @@ const KEEP: usize = 20; // notes you can scroll back through
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Apps, Pill, Clock }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { Start, Desks, App(usize), More, Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
+enum Hit { Start, Desks, App(usize), More, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
 /// One place in the apps island: a pinned app that is not running here, or a window.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Slot { Pin(usize), Win(usize) }
@@ -119,7 +123,7 @@ struct App {
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
     hover: (HWND, Hit), open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
-    language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared,
+    language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -136,6 +140,8 @@ thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 /// Windows can call back into us while we are calling it. Those nested messages are skipped.
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> { APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f)) }
 
+/// Where tray icon `n` starts, after the readings.
+fn kept_spot(lead: f32, n: usize) -> f32 { lead + 8. + n as f32 * KEPT }
 /// Left edge of icon `n` inside its island. The first one is at `base`.
 fn seat(base: f32, items: &[Item], n: usize) -> f32 { base + items.iter().take(n).map(Item::wide).sum::<f32>() }
 /// How many fit in `width`. When some do not, there is room for the count of them too.
@@ -189,11 +195,6 @@ fn screens() -> Vec<HMONITOR> {
     v
 }
 fn covers(w: &RECT, m: &RECT) -> bool { w.left <= m.left && w.top <= m.top && w.right >= m.right && w.bottom >= m.bottom }
-fn date() -> String {
-    let t = unsafe { GetLocalTime() };
-    format!("{} {} {}", board::DAYS[(t.wDayOfWeek as usize + 6) % 7], t.wDay, board::MONTHS[(t.wMonth as usize + 11) % 12])
-}
-fn time() -> String { let t = unsafe { GetLocalTime() }; format!("{:02}:{:02}", t.wHour, t.wMinute) }
 
 impl App {
     /// The buttons in the open pill, relative to its top left: what they look like, what they are called and whether they are on.
@@ -258,6 +259,7 @@ impl App {
             if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (format!("{}  \u{2022}  {} of {}", self.desks.names[self.desks.at], self.desks.at + 1, self.desks.names.len()), Lead::Name) }
+        if let (Some((b, Kind::Clock)), Hit::Tray(i)) = (self.find(self.hover.0), self.hover.1) { if let (true, Some(t)) = (b == bar, self.kept.get(i).and_then(|k| k.0.tip.lines().next()).filter(|t| !t.is_empty())) { return (t.into(), Lead::Name) } }
         if self.drop_here { return ("Drop to keep it here".into(), Lead::Sign("\u{E896}")) }
         if let Some(t) = &self.told { return (t.clone(), Lead::Sign("\u{E73E}")) }
         if let Some(n) = self.note.and_then(|n| self.notes.get(n)) {
@@ -437,7 +439,8 @@ impl App {
         let (across, down) = ((area.right - area.left) as f32 / s, (area.bottom - area.top) as f32 / s);
         let full = if side { down } else { across };
         let target = if kind == Kind::Pill { self.target(i) } else { Default::default() };
-        let time_width = if side { time().split(':').count() as f32 * 17. - 12. } else if kind == Kind::Clock { self.canvas.width(&time(), Font { bold: true, ..TEXT }) } else { 0. };
+        // Measured with noughts, so the island holds still while the seconds change.
+        let time_width = if side { clock::stack(&time()).len() as f32 * 17. - 12. } else if kind == Kind::Clock { self.canvas.width(&time().chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>(), Font { bold: true, ..TEXT }) } else { 0. };
         let mut pal = self.bars[i].palette;
         // The pill takes on the colours of the song's cover.
         if let (Kind::Pill, Some(p), true) = (kind, self.cover_colours, self.playing().is_some() || self.open == Some(h)) { pal = p; }
@@ -463,7 +466,7 @@ impl App {
             Kind::Clock => { 
                 let over = if let (true, Hit::Number(n)) = (self.hover.0 == h, self.hover.1) { Some(n) } else { None };
                 for (i, n) in self.numbers.iter().enumerate() { self.canvas.motion.from(SPREAD, n.id, 0., if side { HEIGHT } else { n.width() + if over == Some(i) { n.more + 8. } else { 0. } }, GLIDE); }
-                let long = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.language_room() + self.status_width() + time_width + 28., GLIDE);
+                let long = self.lead(h) + self.canvas.motion.to(WIDE, 0, self.tray_room() + self.language_room() + self.status_width() + time_width + 28., GLIDE);
                 if side { (full - long - GAP, HEIGHT, long) } else { (full - long - GAP, long, HEIGHT) }
             }
         };
@@ -478,7 +481,8 @@ impl App {
         let code_left = self.note_until.map_or(0., |t| t.saturating_duration_since(Instant::now()).as_secs_f32() / CODE);
         let ring = self.timer.map(|t| self.left(t).as_secs_f32() / self.timer_length.max(1.));
         let (lead_width, glyphs) = (self.lead(h), self.glyphs());
-        let (quick, language) = (lead_width + self.language_room(), &self.language.0);
+        let kept_end = lead_width + self.tray_room();
+        let (quick, language, kept) = (kept_end + self.language_room(), &self.language.0, &self.kept);
         let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let seek = self.seek;
@@ -494,6 +498,16 @@ impl App {
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
             let lead_room = if kind == Kind::Clock { lead_width } else { 0. };
             c.plate(if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open, LIP, pal)?;
+            // The tray icons that stay in the bar.
+            let keep = |c: &mut Canvas| -> Result<()> {
+                for (n, (_, b)) in kept.iter().enumerate() {
+                    let (v, on) = (kept_spot(lead_width, n), pressed == Hit::Tray(n));
+                    let (x, y) = if side { (9., v) } else { (v, 9.) };
+                    let k = c.motion.to(PRESS, 20 + n as isize, if on { 0.86 } else { 1. }, if on { TOUCH } else { POP });
+                    c.moved(k, (x + KEPT / 2., y + KEPT / 2.), (0., 0.), 1., |c| c.picture(b, rect(x + 5., y + 5., 16., 16.), 0., 1.))?;
+                }
+                Ok(())
+            };
             let press = |c: &mut Canvas, n: isize, on: bool| c.motion.to(PRESS, n, if on { 0.86 } else { 1. }, if on { TOUCH } else { POP });
             match kind {
                 Kind::Apps => {
@@ -565,8 +579,9 @@ impl App {
                 }
                 // The same things under each other.
                 Kind::Clock if side => {
+                    keep(c)?;
                     let part = |a: f32, b: f32| rect(4., a + 3., HEIGHT - 8., b - a - 6.);
-                    c.glow(HOVER, match hit { Hit::Language => Some(part(lead_width, quick)), Hit::Status => Some(part(quick, split)), Hit::Clock => Some(part(split, ht)), _ => None }, 14., WHITE, 0.10)?;
+                    c.glow(HOVER, match hit { Hit::Language => Some(part(kept_end, quick)), Hit::Tray(n) => Some(rect(9., kept_spot(lead_width, n), KEPT, KEPT)), Hit::Status => Some(part(quick, split)), Hit::Clock => Some(part(split, ht)), _ => None }, 14., WHITE, 0.10)?;
                     let far = c.motion.to(STRIP, 0, (hit == Hit::Desktop) as u8 as f32, GLIDE);
                     if far > 0.02 { let k = press(c, 4, pressed == Hit::Desktop); c.fill(rect(MID - 9. * far * k, ht - 6.5, 18. * far * k, 2.5), 1.25, pal.accent, far)?; }
                     let small = Font { size: 10., centre: true, ..TEXT };
@@ -590,15 +605,16 @@ impl App {
                         y += long + GAP * there;
                     }
                     let k = press(c, 3, pressed == Hit::Language);
-                    c.moved(k, (MID, (lead_width + quick) / 2.), (0., 0.), 1., |c| c.text(language, rect(2., lead_width + 4., HEIGHT - 4., (quick - lead_width - 4.).max(0.)), Font { size: 11., ..small }, WHITE, 0.92))?;
+                    c.moved(k, (MID, (kept_end + quick) / 2.), (0., 0.), 1., |c| c.text(language, rect(2., kept_end + 4., HEIGHT - 4., (quick - kept_end - 4.).max(0.)), Font { size: 11., ..small }, WHITE, 0.92))?;
                     let k = press(c, 1, pressed == Hit::Status);
                     c.moved(k, (MID, (quick + split) / 2.), (0., 0.), 1., |c| { for (i, g) in glyphs.iter().enumerate() { let (old, k) = c.motion.swap(SAID, i as isize, g); icon(c, &old, k, g, rect(0., quick + 7. + i as f32 * 24., HEIGHT, 24.), 15., WHITE, 0.92)?; } Ok::<(), Error>(()) })?;
                     let k = press(c, 2, pressed == Hit::Clock);
                     let rows = (ht - split - 16.) / 17.;
-                    c.moved(k, (MID, (split + ht) / 2.), (0., 0.), 1., |c| { for (i, t) in time().split(':').enumerate().take(rows.round() as usize) { c.roll(SAID + 100 + i as u32, t, rect(0., split + 6. + i as f32 * 17., HEIGHT, 18.), Font { bold: i == 0, centre: true, ..TEXT }, WHITE, 0.95)?; } Ok::<(), Error>(()) })?
+                    c.moved(k, (MID, (split + ht) / 2.), (0., 0.), 1., |c| { for (i, t) in clock::stack(&time()).into_iter().enumerate().take(rows.round() as usize) { let f = Font { bold: i == 0, centre: true, ..TEXT }; let r = rect(0., split + 6. + i as f32 * 17., HEIGHT, 18.); if i < 2 { c.roll(SAID + 100 + i as u32, t, r, f, WHITE, 0.95)? } else { c.text(t, r, f, WHITE, 0.7)? } } Ok::<(), Error>(()) })?
                 }
                 Kind::Clock => {
-                    c.glow(HOVER, match hit { Hit::Language => Some(rect(lead_width + 4., 4., quick - lead_width - 4., HEIGHT - 8.)), Hit::Status => Some(rect(quick + 4., 4., split - quick - 4., HEIGHT - 8.)), Hit::Clock => Some(rect(split, 4., w - split - 4., HEIGHT - 8.)), _ => None }, 16., WHITE, 0.10)?;
+                    keep(c)?;
+                    c.glow(HOVER, match hit { Hit::Language => Some(rect(kept_end + 4., 4., quick - kept_end - 4., HEIGHT - 8.)), Hit::Tray(n) => Some(rect(kept_spot(lead_width, n), 9., KEPT, KEPT)), Hit::Status => Some(rect(quick + 4., 4., split - quick - 4., HEIGHT - 8.)), Hit::Clock => Some(rect(split, 4., w - split - 4., HEIGHT - 8.)), _ => None }, 16., WHITE, 0.10)?;
                     let far = c.motion.to(STRIP, 0, (hit == Hit::Desktop) as u8 as f32, GLIDE);
                     if far > 0.02 { let k = press(c, 4, pressed == Hit::Desktop); c.fill(rect(w - 6.5, MID - 9. * far * k, 2.5, 18. * far * k), 1.25, pal.accent, far)?; }
                     let mut x = 0.;
@@ -630,11 +646,11 @@ impl App {
                         x += wide + GAP * there;
                     }
                     let k = press(c, 3, pressed == Hit::Language);
-                    c.moved(k, ((lead_width + quick) / 2., MID), (0., 0.), 1., |c| c.text(language, rect(lead_width + 4., 0., quick - lead_width - 4., HEIGHT), Font { size: 12., centre: true, ..TEXT }, WHITE, 0.92))?;
+                    c.moved(k, ((kept_end + quick) / 2., MID), (0., 0.), 1., |c| c.text(language, rect(kept_end + 4., 0., quick - kept_end - 4., HEIGHT), Font { size: 12., centre: true, ..TEXT }, WHITE, 0.92))?;
                     let k = press(c, 1, pressed == Hit::Status);
                     c.moved(k, ((quick + split) / 2., MID), (0., 0.), 1., |c| { for (i, g) in glyphs.iter().enumerate() { let (old, k) = c.motion.swap(SAID, i as isize, g); icon(c, &old, k, g, rect(quick + 10. + i as f32 * 24., 0., 24., HEIGHT), 15., WHITE, 0.92)?; } Ok::<(), Error>(()) })?;
                     let k = press(c, 2, pressed == Hit::Clock);
-                    c.moved(k, ((split + w) / 2., MID), (0., 0.), 1., |c| c.roll(SAID + 100, &time(), rect(split, 0., w - split - 4., HEIGHT), Font { bold: true, centre: true, ..TEXT }, WHITE, 0.95))?
+                    c.moved(k, ((split + w) / 2., MID), (0., 0.), 1., |c| { let (r, f) = (rect(split, 0., w - split - 4., HEIGHT), Font { bold: true, centre: true, ..TEXT }); if clock::seconds() { c.text(&time(), r, f, WHITE, 0.95) } else { c.roll(SAID + 100, &time(), r, f, WHITE, 0.95) } })?
                 }
                 Kind::Pill => {
                     let rest = (1. - open * 2.6).max(0.);
@@ -864,6 +880,7 @@ impl App {
         let t = unsafe { GetLocalTime() };
         unsafe { SetTimer(Some(self.control), TIMER_CLOCK, 60_050 - (t.wSecond as u32 * 1000 + t.wMilliseconds as u32), None); }
     }
+    fn arm_second(&self) { unsafe { if clock::seconds() { SetTimer(Some(self.control), TIMER_SECOND, 1003 - GetLocalTime().wMilliseconds as u32, None); } else { let _ = KillTimer(Some(self.control), TIMER_SECOND); } } }
     fn arm_lyric(&self) {
         let next = self.playing().and_then(|t| t.line().1).filter(|_| self.bars.iter().any(|b| !b.covered));
         unsafe { match next { Some(ms) => { SetTimer(Some(self.control), TIMER_LYRIC, ms + 15, None); } None => { let _ = KillTimer(Some(self.control), TIMER_LYRIC); } } }
@@ -873,7 +890,7 @@ impl App {
         let cover = |t: &Option<Track>| t.as_ref().and_then(|t| t.cover.as_ref().map(Arc::as_ptr));
         if cover(&new) != cover(&self.track) { let c = new.as_ref().and_then(|t| t.cover.as_ref()); self.cover = c.and_then(|c| self.canvas.bitmap(c).ok()); self.cover_colours = c.map(|c| image::palette(c)); let (old, live) = (self.melted.filter(|_| self.open.is_some() && self.canvas.motion.on), c.map(|c| image::melt(c))); self.melted = live.map(|m| (old.map_or(m, |o| o.0), m)); }
         // Another song came while the line was held: that place meant nothing in it.
-        if !matches!((&self.track, &new), (Some(a), Some(b)) if b.seeks && a.title == b.title && a.artist == b.artist) { self.seek = None; }
+        if !matches!((&self.track, &new), (Some(a), Some(b)) if b.seeks && b.position().is_some() && a.title == b.title && a.artist == b.artist) { self.seek = None; }
         self.track = new;
         let playing = self.playing().is_some();
         if let (false, Some(m)) = (playing, &mut self.melted) { m.0 = m.1; } // nothing would pour them in
@@ -948,8 +965,9 @@ impl App {
             }
             // The very corner, so it is hit without aiming.
             Kind::Clock if v >= self.lead(h) + self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - 8. => Hit::Desktop,
-            Kind::Clock if v < self.lead(h) + self.language_room() => Hit::Language,
-            Kind::Clock if v < self.lead(h) + self.language_room() + self.status_width() => Hit::Status,
+            Kind::Clock if v < self.lead(h) + self.tray_room() => Hit::Tray((((v - kept_spot(self.lead(h), 0)) / KEPT).max(0.) as usize).min(self.kept.len() - 1)),
+            Kind::Clock if v < self.lead(h) + self.tray_room() + self.language_room() => Hit::Language,
+            Kind::Clock if v < self.lead(h) + self.tray_room() + self.language_room() + self.status_width() => Hit::Status,
             Kind::Clock => Hit::Clock,
             // While it grows, its rows slide past the mouse, which does not point at any of them yet.
             Kind::Pill if self.open == Some(h) && self.canvas.motion.at_in(h.0 as isize, OPENED, 0) < 0.8 => Hit::None,
@@ -969,7 +987,7 @@ impl App {
         if self.hover == (h, hit) { return }
         let old = std::mem::replace(&mut self.hover, (h, hit));
         if old.0 != h && self.find(h).is_some_and(|f| f.1 == Kind::Pill) && self.quiet() { unsafe { SetTimer(Some(self.control), TIMER_HOVER, if self.track.is_some() { 140 } else { 220 }, None); } }
-        for w in [old.0, h] { if let Some((b, k)) = self.find(w) { self.draw(b, k); if k == Kind::Apps { self.draw(b, Kind::Pill); } } }
+        for w in [old.0, h] { if let Some((b, k)) = self.find(w) { self.draw(b, k); if k == Kind::Apps || matches!((old.1, hit), (Hit::Tray(_), _) | (_, Hit::Tray(_))) { self.draw(b, Kind::Pill); } } }
         self.plan_peek();
     }
     /// True when the pill has nothing to say that opening it would hide.
@@ -1058,6 +1076,7 @@ impl App {
         match hit {
             Hit::Start => self.toggle_search(),
             Hit::Desks => desks::view(),
+            Hit::Tray(i) => if let Some(k) = self.kept.get(i) { k.0.left() },
             Hit::More => self.toggle_panel(h, panel::Page::Apps),
             Hit::Language => self.toggle_panel(h, panel::Page::Languages),
             Hit::Status => self.toggle_panel(h, panel::Page::Main),
@@ -1089,10 +1108,7 @@ impl App {
             }
             Hit::None => {
                 if self.told.is_some() { return }
-                if let Some(n) = self.note.take() {
-                    if let Some(w) = self.notes.get(n).map(|n| n.window).filter(|w| *w != 0) { bring(HWND(w as _)); }
-                    if let Some(c) = self.notes.get(n).and_then(|n| n.code.clone()) { search::run(&search::Action::Copy(c)); self.tell("Copied".into()); }
-                } else { self.rang = false; self.focus = self.focus && self.timer.is_some(); }
+                if let Some(n) = self.note.take() { self.open_note(n); } else { self.rang = false; self.focus = self.focus && self.timer.is_some(); }
                 self.say();
             }
         }
@@ -1113,6 +1129,13 @@ impl App {
     /// What an icon stands for: its own window, or every window of a pinned app that is only open on another screen.
     fn windows_of(&self, i: &Item) -> Vec<shell::Window> {
         self.windows.iter().filter(|w| match i.slot { Slot::Win(_) => i.windows.contains(&w.hwnd), Slot::Pin(_) => spaces::same(&w.app, &i.app) }).cloned().collect()
+    }
+
+    /// The programs with a tray icon: what they are called, what the icon says, and whether it stays in the bar.
+    fn programs(&self) -> Vec<(String, String, bool)> {
+        let mut v: Vec<(String, String, bool)> = vec![];
+        for i in self.tray.lock().unwrap().iter().filter(|i| i.shown()) { let p = i.program(); if !p.is_empty() && !v.iter().any(|o| o.0 == p) { v.push((p.clone(), i.tip.lines().next().unwrap_or("").into(), self.settings.tray.contains(&p))); } }
+        v
     }
 
     // ---- Keyboard and screen readers ----
@@ -1143,9 +1166,10 @@ impl App {
                 let (mut v, mut at) = (vec![], 0.);
                 for (i, n) in self.numbers.iter().enumerate() { let long = self.spread(h, n); v.push((Hit::Number(i), format!("{} {}", n.show.text, n.show.more), r(at, long))); at += long; }
                 let mut part = |hit, name: String, long: f32| { if long > 0. { v.push((hit, name, r(at, long))); at += long; } };
+                for (i, k) in self.kept.iter().enumerate() { part(Hit::Tray(i), k.0.tip.lines().next().unwrap_or("").into(), KEPT + if i == 0 { 8. } else { 0. }); }
                 part(Hit::Language, format!("Keyboard language, {}", self.language.0), self.language_room());
                 part(Hit::Status, "Quick controls".into(), self.status_width());
-                part(Hit::Clock, format!("Board, {}, {}", time(), date()), self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - self.language_room() - self.status_width() - 8.);
+                part(Hit::Clock, format!("Board, {}, {}", time(), date()), self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - self.tray_room() - self.language_room() - self.status_width() - 8.);
                 part(Hit::Desktop, "Show desktop".into(), 8.);
                 v
             }
@@ -1294,10 +1318,11 @@ impl App {
             Row::WeekDay(d) => { self.day.day = d; let e = self.board_data.lock().unwrap(); self.day.next(e.events(), calendar::now()); }
             Row::Add => { self.day.typing.get_or_insert_default(); focus(h); }
             Row::Note(i) => {
-                let Some(n) = self.notes.iter().rev().nth(i).cloned() else { return };
-                if let Some(c) = n.code { self.set_open(None); search::run(&search::Action::Copy(c)); self.tell("Copied".into()); }
-                else if n.window != 0 { self.set_open(None); bring(HWND(n.window as _)); }
+                let Some(n) = (self.notes.len() - 1).checked_sub(i) else { return };
+                if self.notes[n].code.is_some() || self.notes[n].window != 0 || !self.notes[n].app.is_empty() { self.set_open(None); self.open_note(n); }
             }
+            Row::Dismiss(i) => if let Some(n) = self.notes.len().checked_sub(i + 1) { let id = self.notes[n].id; if id != 0 { notes::dismiss(Some(id)); } self.drop_note(n); }
+            Row::Clear => { self.notes.clear(); self.note = None; notes::dismiss(None); }
             _ => {}
         }
         self.draw_all(Kind::Pill);
@@ -1379,7 +1404,32 @@ impl App {
         self.arm_note(if code { 1000 } else { 7_000 });
         self.say();
     }
+    /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
+    fn open_note(&mut self, n: usize) {
+        let Some(note) = self.notes.get(n).cloned() else { return };
+        if let Some(c) = note.code { search::run(&search::Action::Copy(c)); return self.tell("Copied".into()) }
+        let app = format!("{}|", note.app);
+        if note.window != 0 { bring(HWND(note.window as _)) }
+        else if !note.app.is_empty() {
+            let open = |h: &HWND| self.windows.iter().any(|w| w.hwnd == *h && w.app.starts_with(&app));
+            match self.recent.iter().copied().find(open).or_else(|| self.windows.iter().map(|w| w.hwnd).find(open)) {
+                Some(w) => bring(w),
+                None => { std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } spaces::launch(&app, SW_SHOWNORMAL) }); }
+            }
+            notes::dismiss(Some(note.id));
+            self.drop_note(n);
+        }
+    }
+    fn drop_note(&mut self, n: usize) {
+        self.notes.remove(n);
+        self.note = match self.note { Some(i) if i == n => None, Some(i) if i > n => Some(i - 1), o => o };
+    }
     fn receive(&mut self) {
+        // What Windows dropped goes here too, but not from under someone who is reading it.
+        for id in notes::GONE.lock().unwrap().drain(..).collect::<Vec<_>>() {
+            if let Some(n) = self.notes.iter().position(|n| n.id == id && id != 0) { if self.note == Some(n) { self.notes[n].id = 0; } else { self.drop_note(n); } }
+        }
+        if self.open.is_some() { self.draw_all(Kind::Pill); }
         let new: Vec<Note> = self.inbox.lock().unwrap().drain(..).collect();
         for n in new {
             // A login code stays up while ordinary messages wait in the history.
@@ -1388,6 +1438,7 @@ impl App {
             if self.notes.len() > KEEP { self.notes.remove(0); self.note = self.note.and_then(|i| i.checked_sub(1)); }
             // While you focus, messages wait. A login code is something you asked for, and our own signs are not messages.
             let n = &self.notes[self.notes.len() - 1];
+            if n.old { continue }
             if self.focus && !self.rang && n.code.is_none() && n.sign.is_empty() { self.held_back += 1; continue }
             if !busy { self.show_note(self.notes.len() - 1); }
         }
@@ -1400,6 +1451,14 @@ impl App {
     }
 
     // ---- Quick controls ----
+    /// The wheel on the signs next to the clock, in steps of two like Windows takes them.
+    fn louder(&mut self, up: bool) {
+        let Some(now) = self.panel.status.volume else { return };
+        let v = ((now * 50.).round() + if up { 1. } else { -1. }).clamp(0., 50.) / 50.;
+        self.use_panel(panel::Hit::Volume(v));
+        self.draw_all(Kind::Clock);
+        self.tell(format!("Volume {}%", (v * 100.).round()));
+    }
     fn glyphs(&self) -> Vec<&'static str> {
         let s = &self.panel.status;
         let mut v = vec![panel::net_glyph(s.net), panel::speaker(s)];
@@ -1414,11 +1473,12 @@ impl App {
     fn read_numbers(&mut self) -> bool {
         let f = Font { size: 12., ..TEXT };
         let shown: Vec<(isize, board::Brief)> = { let d = self.board_data.lock().unwrap(); self.settings.bar.iter().filter_map(|n| Some((pin_id(n), match n.as_str() {
-            "date" => board::Brief { sign: "\u{E787}", text: date().split(' ').map(|w| w.chars().take(3).collect::<String>()).collect::<Vec<_>>().join(" "), more: format!("Week {}", calendar::week(calendar::now().div_euclid(calendar::DAY))), ..Default::default() },
+            "date" => board::Brief { sign: "\u{E787}", text: clock::short_date(), more: format!("Week {}", calendar::week(calendar::now().div_euclid(calendar::DAY))), ..Default::default() },
+            "battery" => { let (p, plugged) = status::battery()?; board::Brief { sign: "\u{EBA7}", text: format!("{p}%"), more: if plugged { "Plugged in" } else { "On battery" }.into(), ..Default::default() } }
             "world clock" => {
                 let z = self.settings.clocks.first()?;
                 let (h, m, day) = calendar::time_in(z)?;
-                board::Brief { sign: "\u{E774}", text: format!("{h:02}:{m:02}"), more: format!("{}{}", board::city(z), match day { 0 => "", d if d > 0 => ", tomorrow", _ => ", yesterday" }), ..Default::default() }
+                board::Brief { sign: "\u{E774}", text: clock::at((h * 60 + m) as i64), more: format!("{}{}", board::city(z), match day { 0 => "", d if d > 0 => ", tomorrow", _ => ", yesterday" }), ..Default::default() }
             }
             n => d.brief(n)?,
         }))).filter(|n| !n.1.text.is_empty()).collect() };
@@ -1433,6 +1493,13 @@ impl App {
     }
     /// How much room one takes now, with the gap after it, and all of them together.
     fn spread(&self, h: HWND, n: &Number) -> f32 { let w = self.canvas.motion.at_in(h.0 as isize, SPREAD, n.id).max(0.); w + GAP * (w / if self.edge.side() { HEIGHT } else { n.width() }).min(1.) }
+    /// The tray icons that stay in the bar, read again after any of them changed.
+    fn read_kept(&mut self) {
+        let all: Vec<tray::Icon> = if self.settings.tray.is_empty() { vec![] } else { self.tray.lock().unwrap().iter().filter(|i| i.shown()).cloned().collect() };
+        self.kept = all.into_iter().filter(|i| self.settings.tray.contains(&i.program())).filter_map(|i| { let b = self.canvas.bitmap(i.image.as_ref()?).ok()?; Some((i, b)) }).collect();
+        self.draw_all(Kind::Clock);
+    }
+    fn tray_room(&self) -> f32 { if self.kept.is_empty() { 0. } else { self.kept.len() as f32 * KEPT + 8. } }
     fn language_room(&self) -> f32 { if self.edge.side() && self.language.1 > 0. { 28. } else { self.language.1 } }
     fn lead(&self, h: HWND) -> f32 { self.numbers.iter().map(|n| self.spread(h, n)).sum() }
     fn status_width(&self) -> f32 { 14. + self.glyphs().len() as f32 * 24. }
@@ -1463,7 +1530,7 @@ impl App {
         let (from, ht) = (self.panel_from(), self.panel.height());
         self.arrive(self.panel.window, from, 0.30, self.panel.pieces(ht), self.bars[b].palette, App::draw_panel);
     }
-    fn shown_icons(&self) -> Vec<tray::Icon> { self.tray.lock().unwrap().iter().filter(|i| i.shown()).cloned().collect() }
+    fn shown_icons(&self) -> Vec<tray::Icon> { self.tray.lock().unwrap().iter().filter(|i| i.shown() && !self.kept.iter().any(|k| (k.0.owner, k.0.id) == (i.owner, i.id))).cloned().collect() }
     fn panel_size(&self) -> (f32, f32) { (panel::WIDTH, self.panel.height()) }
     /// A place for a window next to the bar, that starts `v` along the edge if there is room.
     fn float(&self, b: usize, w: f32, h: f32, v: f32) -> Rect {
@@ -1605,6 +1672,7 @@ impl App {
             }
             panel::Hit::Network if self.panel.status.wifi.is_some() => return self.panel_page(panel::Page::Networks),
             panel::Hit::Outputs => return self.panel_page(panel::Page::Outputs),
+            panel::Hit::Page(i) => { self.close_panel(); return search::run(&search::Action::Open(panel::PAGES[i].2.into())) }
             panel::Hit::Back => return self.panel_back(),
             panel::Hit::Switch => if self.panel.page == panel::Page::Devices { Bluetooth } else { Wifi },
             panel::Hit::Line(i) => return self.use_line(i),
@@ -1797,7 +1865,7 @@ impl App {
         let Some(a) = self.search.found.get(self.search.at).map(|f| f.action.clone()) else { return };
         if let search::Action::Type(t) = a { self.search.ask(t); return self.draw_search() }
         // Restarting and turning off cannot be taken back, so they are asked twice.
-        if matches!(a, search::Action::Power(search::Power::Restart | search::Power::Off)) && !self.search.sure { self.search.sure = true; return self.draw_search() }
+        if matches!(a, search::Action::Power(search::Power::SignOut | search::Power::Restart | search::Power::Off)) && !self.search.sure { self.search.sure = true; return self.draw_search() }
         self.close_search();
         match &a {
             search::Action::Timer(d) => self.start_timer(*d),
@@ -1933,9 +2001,10 @@ enum Under { App(Item, Vec<HWND>), File(String), Start, Desks(desks::Desks), Not
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> HSTRING { let t: String = s.chars().take(48).collect(); HSTRING::from(format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" })) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, PCWSTR); 4] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops"))];
+const CHOICES: [(&str, PCWSTR); 6] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings"))];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
+const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Right-click menu. It runs its own message loop, so nothing may be borrowed here.
 fn menu(h: HWND, hit: Hit, p: POINT) {
@@ -1944,6 +2013,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m, n: usize, text: PCWSTR| { let _ = AppendMenuW(m, MF_STRING, n, text); };
         let line = |m| { let _ = AppendMenuW(m, MF_SEPARATOR, 0, None); };
+        let icons = with(|a| a.programs()).unwrap_or_default();
         let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, CHOICES[i].1); };
         let all: Vec<_> = screens().into_iter().map(screen).collect();
         let (mut lists, mut pids, mut links) = (vec![], vec![], vec![]);
@@ -1987,7 +2057,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         // The bar's own choices step aside for what was clicked.
         let own = if matches!(under, Under::Nothing) { m } else { line(m); let o = CreatePopupMenu().unwrap_or(m); let _ = AppendMenuW(m, MF_POPUP, o.0 as usize, w!("Gumdrop")); o };
         if let Ok(show) = CreatePopupMenu() {
-            for (i, (n, _)) in board::BRIEF.iter().enumerate() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, 20 + i, &HSTRING::from(format!("{}{}", n[..1].to_uppercase(), &n[1..]))); }
+            for (i, (n, _)) in board::briefs() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, 20 + i, &HSTRING::from(format!("{}{}", n[..1].to_uppercase(), &n[1..]))); }
             let _ = AppendMenuW(own, MF_POPUP, show.0 as usize, w!("Show in the bar"));
         }
         if let Ok(sizes) = CreatePopupMenu() {
@@ -1995,9 +2065,15 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, w!("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
-            for i in 1..CHOICES.len() { choice(looks, i); }
+            for i in 1..4 { choice(looks, i); }
             if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, w!("Show open apps on every screen")); }
             let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, w!("App icons"));
+        }
+        if let Ok(right) = CreatePopupMenu() {
+            for i in 4..6 { choice(right, i); }
+            if !icons.is_empty() { line(right); let _ = AppendMenuW(right, MF_GRAYED, 0, w!("Tray icons that stay in the bar")); }
+            for (i, (program, tip, on)) in icons.iter().enumerate() { let _ = AppendMenuW(right, if *on { MF_CHECKED } else { MF_STRING }, TRAY + i, &label(if tip.is_empty() { program } else { tip })); }
+            let _ = AppendMenuW(own, MF_POPUP, right.0 as usize, w!("Clock and tray"));
         }
         if let Ok(place) = CreatePopupMenu() {
             for (i, name) in [w!("Bottom"), w!("Top"), w!("Left"), w!("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
@@ -2027,7 +2103,8 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (n, _) if (SCREEN..=SCREEN + all.len()).contains(&(n as usize)) => { with(|a| { a.settings.screen = (n as usize - SCREEN).checked_sub(1).map(|i| all[i].0.clone()).unwrap_or_default(); a.saved(); let _ = a.build(); }); }
             (n @ 10..=13, _) => { with(|a| { a.settings.size = SIZES[n as usize - 10].0; a.saved(); a.icons.clear(); let _ = a.build(); }); } // icons are read again, so they stay sharp
             (n @ 20..=39, _) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - 20) { a.toggle_number(b.0.into()) }); }
-            (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| { a.settings.toggle(CHOICES[n as usize - CHOICE].0); a.saved(); if n as usize == CHOICE { let _ = a.build(); } a.refresh(); }); }
+            (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| { a.settings.toggle(CHOICES[n as usize - CHOICE].0); a.saved(); clock::follow(&a.settings); a.arm_second(); if n as usize == CHOICE { let _ = a.build(); } a.read_numbers(); a.draw_all(Kind::Clock); a.say(); a.refresh(); }); }
+            (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| { let p = icons[n as usize - TRAY].0.clone(); if a.settings.tray.contains(&p) { a.settings.tray.retain(|t| *t != p) } else { a.settings.tray.push(p) } a.saved(); a.read_kept(); }); }
             (2, _) => PostQuitMessage(0),
             (16, _) => desks::add(),
             (17, _) => desks::close(),
@@ -2066,10 +2143,10 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_KILLFOCUS => { with(|a| { if a.keyed.is_some_and(|k| k.0 == h) { a.keyed = None; a.hovered(HWND::default(), Hit::None); } }); with(|a| if a.day.typing.take().is_some() { if a.hover.0 != h { a.set_open(None); } a.draw_all(Kind::Pill); }); }
         // Another window took the mouse in the middle of a press.
         WM_CAPTURECHANGED => { with(|a| { a.pressed = (HWND::default(), Hit::None); a.drag = None; a.seek = None; a.held = None; a.draw_all(Kind::Apps); }); }
-        WM_RBUTTONUP => { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); if let Some(hit) = with(|a| a.hit(h, l)) { menu(h, hit, p) } }
+        WM_RBUTTONUP => { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); match with(|a| { let hit = a.hit(h, l); (hit, if let Hit::Tray(i) = hit { a.kept.get(i).map(|k| k.0.clone()) } else { None }) }) { Some((_, Some(icon))) => icon.right(), Some((hit, _)) => menu(h, hit, p), _ => {} } }
         WM_KEYDOWN => { if let Some((hit, p)) = with(|a| a.key(h, VIRTUAL_KEY(w.0 as u16))).flatten() { menu(h, hit, p) } }
         WM_GETOBJECT if l.0 as i32 == windows::Win32::UI::Accessibility::UiaRootObjectId => return access::answer(h, w, l),
-        WM_MOUSEWHEEL => { with(|a| { let up = (w.0 >> 16) as i16 > 0; if a.find(h).is_some_and(|f| f.1 == Kind::Pill) { a.scroll(up) } else if a.hover == (h, Hit::Desks) { let at = a.desks.at; if let Some(to) = if up { at.checked_sub(1) } else { Some(at + 1) } { desks::go(&a.desks, to); } } }); }
+        WM_MOUSEWHEEL => { with(|a| { let up = (w.0 >> 16) as i16 > 0; if a.find(h).is_some_and(|f| f.1 == Kind::Pill) { a.scroll(up) } else if a.hover == (h, Hit::Status) { a.louder(up) } else if a.hover == (h, Hit::Desks) { let at = a.desks.at; if let Some(to) = if up { at.checked_sub(1) } else { Some(at + 1) } { desks::go(&a.desks, to); } } }); }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         MSG_APPBAR if w.0 as u32 == ABN_FULLSCREENAPP => { with(App::refresh); }
         _ => return DefWindowProcW(h, m, w, l),
@@ -2077,6 +2154,7 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     LRESULT(0)
 }
 unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_COPYDATA && BESIDE.load(SeqCst) { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == 1 && !c.lpData.is_null() { let d = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize); with(|a| { tray::record(&mut a.tray.lock().unwrap(), d); }); with(App::read_kept); return LRESULT(1) } }
     if m == WM_COPYDATA { if let Some(n) = agent::heard(l) { with(|a| { let asks = n.title.ends_with("needs you"); a.inbox.lock().unwrap().push(n); a.receive(); if a.note == a.notes.len().checked_sub(1) { a.signal(asks.then_some(AMBER)); } }); } return LRESULT(1) }
     // The tests send these here, because next to a bar in use there is no tray of our own.
     if BESIDE.load(SeqCst) && tray::sign(m, w.0, l.0) { with(App::read_signs); return LRESULT(0) }
@@ -2098,13 +2176,14 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_PEEK => a.open_peek(),
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
+            TIMER_SECOND => { a.draw_all(Kind::Clock); a.arm_second(); }
             _ => {}
         },
         WM_TIMECHANGE => { a.read_numbers(); a.draw_all(Kind::Clock); a.say(); a.arm_clock(); }
         MSG_MEDIA => a.media_changed(),
         MSG_STATUS => a.status_changed(),
         MSG_TRAY if w.0 == 1 => a.read_signs(),
-        MSG_TRAY => a.draw_panel(),
+        MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
         MSG_BOARD => {
@@ -2306,6 +2385,7 @@ fn main() -> Result<()> {
         let wide = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarBoard"), w!("Board"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
+        clock::follow(&settings);
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
         if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
             for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
@@ -2330,13 +2410,14 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.build()?;
         // Known before the quick controls open, so they open at their full height.
         for b in &app.bars { let _ = app.control_status.send(status::Cmd::ReadBrightness(b.monitor.0 as isize)); }
         app.arm_clock();
+        app.arm_second();
         APP.set(Some(app));
         let _ = RegisterShellHookWindow(hub);
         // The shell only tells about the window in front, but others can be minimized too.

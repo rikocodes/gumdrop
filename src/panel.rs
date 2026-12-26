@@ -9,6 +9,9 @@ const PAD: f32 = 12.;
 const HOVER: u32 = 1; const PRESS: u32 = 2; const ON: u32 = 3; const SIGN: u32 = 4; const NOTE: u32 = 10; const FILL: u32 = 5; const KNOB: u32 = 6; const TIP: u32 = 7;
 pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: u32 = 21; const LIT: u32 = 22; const SCROLL: u32 = 23; const OVER: u32 = 24; const SAYS: u32 = 25; const END: u32 = 26; const SWITCH: u32 = 27; const ASK: u32 = 28;
 const TILE: f32 = 56.;
+const SMALL: f32 = 54.; // the four buttons that open a page of Windows
+/// Windows has no public way to change these, so each opens the page that does.
+pub const PAGES: [(&str, &str, &str); 4] = [("\u{E709}", "Airplane", "ms-settings:network-airplanemode"), ("\u{E793}", "Night light", "ms-settings:nightlight"), ("\u{EC15}", "Cast", "ms-settings-connectabledevices:devicediscovery"), ("\u{E776}", "Access", "ms-settings:easeofaccess")];
 const SLIDER: f32 = 44.;
 const CELL: f32 = 38.;
 const PER_ROW: usize = 8;
@@ -19,7 +22,7 @@ const VIEW: f32 = LINE * 6.; // the most a list shows at once
 const WHITE: [f32; 3] = [1.; 3];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Back, Switch, Line(usize), Reveal, Join, None }
+pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Reveal, Join, None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page { Main, Networks, Devices, Outputs, Languages, Apps }
 /// An app that has no room in the bar: a window, or a pinned app that is closed.
@@ -49,7 +52,7 @@ impl Panel {
         if let Some(i) = self.asked() { self.top = self.top().max(self.line_top(i) + LINE + FIELD - VIEW); }
     }
     fn rows(&self) -> (f32, f32, f32) {
-        let sound = PAD + TILE + 6. + if self.status.saver.is_some() { TILE + 8. } else { 0. };
+        let sound = self.small() + SMALL + 6.;
         let bright = sound + SLIDER;
         (sound, bright, bright + if self.status.brightness.contains_key(&self.monitor) { SLIDER } else { 0. } + 6.)
     }
@@ -115,6 +118,8 @@ impl Panel {
     fn cell(&self, i: usize) -> Rect { rect(PAD + (i % PER_ROW) as f32 * CELL, self.rows().2 + (i / PER_ROW) as f32 * CELL, CELL, CELL) }
     fn tiles() -> [Rect; 2] { let w = (WIDTH - PAD * 2. - 8.) / 2.; [rect(PAD, PAD, w, TILE), rect(PAD + w + 8., PAD, w, TILE)] }
 
+    fn small(&self) -> f32 { PAD + TILE + 8. + if self.status.saver.is_some() { TILE + 8. } else { 0. } }
+    fn page(&self, i: usize) -> Rect { let w = (WIDTH - PAD * 2. - 24.) / 4.; rect(PAD + i as f32 * (w + 8.), self.small(), w, SMALL) }
     /// Only on a PC with a battery.
     fn saver(&self) -> Option<(Rect, bool)> { self.status.saver.map(|s| (rect(PAD, PAD + TILE + 8., WIDTH - PAD * 2., TILE), s >= 100)) }
 
@@ -123,7 +128,7 @@ impl Panel {
         if self.page != Page::Main { return vec![rect(PAD, PAD, WIDTH - PAD * 2., h - PAD - 4.)] }
         let ([a, b], (sound, bright, tray)) = (Self::tiles(), self.rows());
         let row = |y: f32, end: f32| rect(PAD, y, WIDTH - PAD * 2., end - y);
-        [a, b, self.saver().map_or(rect(0., 0., 0., 0.), |s| s.0), row(sound, bright), row(bright, tray), row(tray, h - 4.)].into_iter().filter(|r| r.bottom - r.top > 1.).collect()
+        [a, b, self.saver().map_or(rect(0., 0., 0., 0.), |s| s.0), row(self.small(), sound), row(sound, bright), row(bright, tray), row(tray, h - 4.)].into_iter().filter(|r| r.bottom - r.top > 1.).collect()
     }
     pub fn hit(&self, x: f32, y: f32) -> Hit {
         let (a, b) = track();
@@ -136,6 +141,7 @@ impl Panel {
         if inside(&n, x, y) { return Hit::Network }
         if inside(&bt, x, y) && self.status.bluetooth.is_some() { return Hit::Bluetooth }
         if self.saver().is_some_and(|s| inside(&s.0, x, y)) { return Hit::Saver }
+        if let Some(i) = (0..PAGES.len()).find(|i| inside(&self.page(*i), x, y)) { return Hit::Page(i) }
         if y >= sound && y < bright && self.status.volume.is_some() { return if x < a - 8. { Hit::Mute } else if x > b + 9. { Hit::Outputs } else { Hit::Volume(v) } }
         if y >= bright && y < tray - 6. && x >= a - 8. && x <= b + 9. { return Hit::Brightness(v) }
         (0..self.icons.len()).find(|i| inside(&self.cell(*i), x, y)).map_or(Hit::None, Hit::Tray)
@@ -240,6 +246,16 @@ impl Panel {
             None => tile(c, pal, 1, bt, "\u{E702}", "Bluetooth", "Not on this PC", false, (false, false))?,
         }
         if let Some((r, on)) = self.saver() { tile(c, pal, 2, r, "\u{E863}", "Battery saver", if on { "On, whenever it runs on battery" } else { "Off" }, on, (self.hover == Hit::Saver, self.down == Hit::Saver))?; }
+        for (i, (g, name, _)) in PAGES.iter().enumerate() {
+            let (r, down) = (self.page(i), self.down == Hit::Page(i));
+            let over = c.motion.to(OVER, 10 + i as isize, (self.hover == Hit::Page(i)) as u8 as f32, TOUCH);
+            let k = c.motion.to(PRESS, 50 + i as isize, if down { 0.94 } else { 1. }, if down { TOUCH } else { POP });
+            c.moved(k, ((r.left + r.right) / 2., (r.top + r.bottom) / 2.), (0., 0.), 1., |c| {
+                c.fill(r, 12., WHITE, 0.065 + 0.05 * over)?;
+                c.text(g, rect(r.left, r.top + 7., r.right - r.left, 22.), Font { size: 15., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
+                c.text(name, rect(r.left, r.top + 30., r.right - r.left, 18.), Font { size: 11., centre: true, ..TEXT }, WHITE, 0.7)
+            })?;
+        }
         let (sound, bright, _) = self.rows();
         if let Some(v) = s.volume { slider(c, pal, 0, sound, speaker(s), if s.muted { 0. } else { v }, (self.hover == Hit::Mute, matches!(self.hover, Hit::Volume(_)), matches!(self.drag, Hit::Volume(_))))?; }
         if s.volume.is_some() {
@@ -322,6 +338,7 @@ mod tests {
         assert_eq!(p.hit(WIDTH - 20., 20.), Hit::None); // no Bluetooth radio
         p.status.saver = Some(20);
         assert_eq!((p.hit(PAD + 5., PAD + TILE + 12.), p.hit(PAD + 5., y + TILE + 8.)), (Hit::Saver, Hit::Mute));
+        assert_eq!((p.hit(PAD + 5., p.small() + 5.), p.hit(WIDTH - PAD - 5., p.small() + 5.)), (Hit::Page(0), Hit::Page(3)));
         p.drag = Hit::Volume(0.5);
         assert_eq!(p.hit(9999., -50.), Hit::Volume(1.));
     }
