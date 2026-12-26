@@ -93,6 +93,10 @@ Right-click the bar and choose **Settings**, or type "Gumdrop settings" in searc
 - Take the colour from your wallpaper, from Windows, or pick your own
 - Choose how much frosted glass and how round the corners are
 
+<p align="center">
+  <img src="docs/styles.png" alt="The Pill page of the settings, beside three pills playing a song: one with dots, one with threads and one with stripes">
+</p>
+
 The pill has a page of its own, **Pill**. Start from Channel or Resonance and change anything, or begin with nothing:
 
 - A pattern that moves with the music: dots, threads or stripes, with its strength, size and speed
