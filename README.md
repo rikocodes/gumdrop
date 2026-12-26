@@ -10,16 +10,23 @@ It is early software. **[Download it here](https://github.com/rikocodes/gumdrop/
 
 ## What it does
 
-- **Apps:** open and pinned apps, and the icons that apps leave in the tray.
+- **Apps:** open and pinned apps, with badges and progress. Rest on one for live previews, right-click it for its recent files, a new window, or to close it. A click in the far corner shows the desktop.
 - **The pill:** the current song with its lyrics, timers, notifications and login codes, your next event, and files you drop on it.
 - **Search:** apps, files, settings, sums, timers and the web. Type `?` to see the commands.
 - **Board:** calendar, weather, PC load, to-dos, world clocks and [your own widgets](examples/widgets/README.md).
-- **Quick controls:** sound, brightness, Wi-Fi and Bluetooth.
+- **Quick controls:** sound, brightness, Wi-Fi, Bluetooth and the icons that apps leave in the tray. Airplane mode, night light, casting and accessibility open their page in Windows. The wheel on the sound icon changes the volume.
 - **Keyboard language:** shown next to the clock when you have more than one. Click it to switch.
-- **Win key and Alt+Tab:** open its own search and window switcher.
+- **Shortcuts:** the Win key opens search, and Alt+Tab its own window switcher. Win+1 to Win+0 and Win+T go to your apps, Win+B to the clock, Win+A to the quick controls, Win+N to the pill, and Win+X opens the same list as in Windows. Arrows, Enter and Escape work in the bar, and screen readers can read it.
 - **Coding agents:** Claude Code and Codex can tell the pill when they finish or need you.
 
 <img src="docs/pill.png" width="360" alt="The pill opened, with a song, timer, focus, notifications, the week and to-dos">
+
+Right-click the bar for its options. It can stand at any edge of the screen, hide until the mouse reaches that edge, or show on one screen only. You can also group the windows of an app, show names beside icons, add a button for virtual desktops, keep tray icons in the bar, show seconds, and write times the way your Windows region does.
+
+Some things Windows does not let another app do well:
+
+- An app's recent files and the switching of virtual desktops use ways that Windows does not document, so an update can break them.
+- Notifications can be opened and dismissed, but not answered. A click opens the app, not the exact message.
 
 ## Install
 
@@ -50,7 +57,7 @@ The Windows taskbar is hidden while it runs. To get it back, right-click the bar
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. Notifications are not stored or sent anywhere.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 

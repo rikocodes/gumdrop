@@ -54,9 +54,11 @@ impl Search {
         let (out, recent, to, msg) = (self.apps.clone(), self.recent.clone(), self.hub.0 as usize, self.msg);
         std::thread::spawn(move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
-            let r = opened();
+            let ready = || unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); };
+            if let Ok(a) = installed() { *out.lock().unwrap() = a; ready(); }
+            let r = opened(); // slower, so the apps go first
             *recent.lock().unwrap() = r;
-            if let Ok(a) = installed() { *out.lock().unwrap() = a; unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); } }
+            ready();
         });
     }
     pub fn open(&mut self) { self.query.clear(); self.at = 0; self.update(); self.load_apps(); }
