@@ -27,7 +27,7 @@ try {
   $pill = Island 'Now' $b; Move-To $pill 60 20; Pump 1500; Shot 'song-open' $pill; Now | Format-List
   Move-To $pill 250 111; Pump 400; Shot 'song-line' $pill
   Click $pill 250 111; Pump 600; "click in the middle of the line, wants 100: $((Now).at)"
-  Drag $pill 250 306 111 { Shot 'song-held' $pill; "while held nothing moves yet: $((Now).at)" }; "dragged to three quarters, wants 150: $((Now).at) $((Now).title)"
+  Drag $pill 250 306 111 { Shot 'song-held' $pill; "while held nothing moves yet: $((Now).at)" }; "dragged to three quarters, wants 150: $((Now).at) $((Now).title), mouse at $([System.Windows.Forms.Cursor]::Position)"
   Shot 'song-dragged' $pill
   Drag $pill 306 700 111 { }; "let go far outside, wants the end or the next song: $((Now).at) $((Now).title)"
   Drag $pill 200 -80 111 { }; "and past the start, wants 0: $((Now).at)"

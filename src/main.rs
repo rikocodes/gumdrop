@@ -1055,7 +1055,7 @@ impl App {
     }
     /// The button came up. True when that was a click and not the end of a drag.
     fn let_go(&mut self, h: HWND, l: LPARAM) -> bool {
-        if let (Some(k), Some(t)) = (self.seek.take(), &mut self.track) {
+        if let (Some(k), Some(t)) = (self.seek.take().and_then(|_| self.seek_at(h, l)), &mut self.track) {
             let ms = (k * t.length as f32) as u32;
             t.jump(ms); // the line stays where it was let go until the player answers
             let _ = self.send.send(Cmd::Seek(ms));
