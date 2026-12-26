@@ -29,7 +29,7 @@ pub struct Setup {
     page: usize, top: f32, pub hover: Hit, pub down: Hit, pub slide: Option<Slide>, pub held: Option<(i32, i32)>, // the slider or the place on the window that follows the mouse
     pub key: Option<usize>, // the part that has the keyboard, once a key was used
     pub screens: Vec<String>, pub programs: Vec<(String, String, bool)>, pub wall: Palette, pub system: System,
-    pub picture: Option<ID2D1Bitmap>, // your own, in the pill
+    pub picture: Option<(ID2D1Bitmap, bool)>, // your own, in the pill
 }
 /// The part of a row of choices that belongs to one of them.
 fn share(r: Rect, n: usize, i: usize) -> Rect { let w = (r.right - r.left) / n as f32; rect(r.left + i as f32 * w, r.top, w, r.bottom - r.top) }
@@ -266,7 +266,7 @@ fn skins(s: &Settings) -> Vec<(&'static str, Skin, bool)> {
     v
 }
 /// The left end of a pill in that style, cut off by the card.
-fn pill(c: &mut Canvas, k: &Skin, own: Option<&ID2D1Bitmap>, p: Palette, wall: Palette, r: Rect) -> Result<()> {
+fn pill(c: &mut Canvas, k: &Skin, own: Option<&(ID2D1Bitmap, bool)>, p: Palette, wall: Palette, r: Rect) -> Result<()> {
     let (h, s, _) = hsv(wall.accent[0], wall.accent[1], wall.accent[2]);
     c.fill(r, 11., rgb(h, s * 0.9, 0.62), 1.)?;
     let (at, scale) = (rect(r.left + 6., r.top + 20., r.right - r.left - 12., 26.), c.last.1);

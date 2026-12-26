@@ -71,6 +71,8 @@ pub fn pattern(p: &mut Pixels, s: Shape, spare: Shape, scale: f32, m: Motif, pal
     let (top, bottom) = (s.t.max(0.) as usize, (s.b.ceil() as usize).min(p.h));
     // Strongest at the far end, where the fewest words are.
     let (across, down): (Vec<f32>, _) = ((0..p.w).map(|x| smooth(0.5, 1.06, (x as f32 + 0.5 - s.l) / w)).collect(), |y: f32| if open { 0.25 + 0.75 * smooth(0.15, 0.6, (y - s.t) / h) } else { 1. });
+    // The open pill has words everywhere, so there the pattern stays faint enough to read them.
+    let strong = if open { 0.32 } else { 0.95 };
     let stride = p.stride;
     match m.pattern {
         Pattern::None => {}
@@ -87,7 +89,7 @@ pub fn pattern(p: &mut Pixels, s: Shape, spare: Shape, scale: f32, m: Motif, pal
                     if r > 0.05 {
                         for py in (y - r - 0.5).max(top as f32) as usize..((y + r + 1.5).max(0.) as usize).min(bottom) { for px in (x - r - 0.5).max(0.) as usize..((x + r + 1.5).max(0.) as usize).min(p.w) {
                             let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
-                            let v = (r + 0.5 - (fx - x).hypot(fy - y)).min(1.).min(2. * r) * 0.95;
+                            let v = (r + 0.5 - (fx - x).hypot(fy - y)).min(1.).min(2. * r) * strong;
                             if v > 0. { tint(&mut p.bytes[py * stride + px * 4..][..4], m.colour, v * room.at(fx, fy), pale); }
                         } }
                     }
@@ -98,7 +100,7 @@ pub fn pattern(p: &mut Pixels, s: Shape, spare: Shape, scale: f32, m: Motif, pal
         Pattern::Threads => {
             const N: usize = 5;
             let (middle, reach) = if open { (s.t + SEAM * scale, 18. * scale) } else { (s.t + h / 2., (h * 0.31).min(14. * scale)) };
-            let (bend, swing) = (1. / (scale * m.zoom), reach * (0.25 + 0.75 * m.beat));
+            let (bend, swing) = (1. / (scale * m.zoom), reach * (0.5 + 0.5 * m.beat));
             let line = |x: f32, j: usize| { let (u, j) = ((x - s.l) * bend, j as f32); middle + swing * (PI * ((x - s.l) / w).clamp(0., 1.)).sin() * ((u * 0.045 + m.phase * 2.1 + j * 0.42).sin() * 0.6 + (u * 0.093 - m.phase * 2.9 + j * 0.7).sin() * 0.4) * (1. - j * 0.13) };
             let mut now: [f32; N] = std::array::from_fn(|j| line(s.l.max(0.).floor() + 0.5, j));
             for px in s.l.max(0.) as usize..(s.r.ceil() as usize).min(p.w) {
@@ -121,7 +123,7 @@ pub fn pattern(p: &mut Pixels, s: Shape, spare: Shape, scale: f32, m: Motif, pal
         Pattern::Stripes => {
             let wide = 14. * scale * m.zoom;
             for py in top..bottom {
-                let (fy, k) = (py as f32 + 0.5, down(py as f32 + 0.5) * power * 0.6);
+                let (fy, k) = (py as f32 + 0.5, down(py as f32 + 0.5) * power * strong * 0.63);
                 let first = (s.l + w * 0.5).max(0.) as usize;
                 let mut at = ((first as f32 - 0.5 + fy) / wide - m.phase).rem_euclid(1.);
                 for (px, a) in across.iter().enumerate().take((s.r.ceil() as usize).min(p.w)).skip(first) {

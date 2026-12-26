@@ -130,7 +130,7 @@ struct App {
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
-    setup: setup::Setup, system: look::System, picture: Option<ID2D1Bitmap>, worn: (String, bool), picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // your picture in the pill, which file it is and whether for dark words, and one that was just chosen
+    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: (String, bool), picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // your picture in the pill, which file it is and whether for dark words, and one that was just chosen
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
@@ -1820,7 +1820,8 @@ impl App {
         self.picture = if name.is_empty() { None } else {
             image::from_file(&HSTRING::from(store::home().join("images").join(name).as_path()), 320).and_then(|mut i| {
                 skin::tame(&mut i.bgra, pale);
-                self.canvas.bitmap(&image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) })
+                let solid = i.bgra.chunks_exact(4).filter(|p| p[3] < 250).count() * 50 < (i.w * i.h) as usize;
+                self.canvas.bitmap(&image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) }).map(|b| (b, solid))
             }).ok()
         };
     }

@@ -189,15 +189,25 @@ impl Canvas {
         }
         Ok(())
     }
-    /// A picture of your own on the plate `r`, over all of it or at one end.
-    pub fn backdrop(&self, b: &ID2D1Bitmap, r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
+    /// A picture of your own on the plate `r`, over all of it or at one end. A `solid` one fades towards the middle, one with a clear background stands there whole.
+    pub fn backdrop(&self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
         let (s, w, h) = (unsafe { b.GetSize() }, r.right - r.left, r.bottom - r.top);
-        let k = if fit == Fit::Fill { (w / s.width).max(h / s.height) } else { (h / s.height).min(w * 0.6 / s.width) };
+        let k = if fit == Fit::Fill { (w / s.width).max(h / s.height) } else if *solid { (w * 0.6 / s.width).max(h / s.height) } else { (h / s.height).min(w * 0.6 / s.width) };
         let (spare, low) = (w - s.width * k, h - s.height * k);
-        let (x, y) = match fit { Fit::Fill => (spare / 2., low / 2.), Fit::Left => (0., low), Fit::Right => (spare, low) };
+        let (x, y) = match fit { Fit::Fill => (spare / 2., low / 2.), Fit::Left => (0., if *solid { low / 2. } else { low }), Fit::Right => (spare, if *solid { low / 2. } else { low }) };
         unsafe {
             let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: a * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
+            let fade = *solid && fit != Fit::Fill;
+            if fade {
+                let (from, to) = if fit == Fit::Left { (r.left, r.left + w * 0.6) } else { (r.right, r.right - w * 0.6) };
+                let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(from, 0.), endPoint: point(to, 0.) };
+                let mask = self.rt.CreateLinearGradientBrush(&ends, None, &self.stops(&[(0.3, WHITE, 1.), (1., WHITE, 0.)])?)?;
+                let layer = D2D1_LAYER_PARAMETERS { contentBounds: r, geometricMask: Default::default(), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: windows_numerics(1., 0., 0.), opacity: 1., opacityBrush: std::mem::ManuallyDrop::new(Some(mask.cast()?)), layerOptions: D2D1_LAYER_OPTIONS_NONE };
+                self.rt.PushLayer(&layer, None);
+                drop(std::mem::ManuallyDrop::into_inner(layer.opacityBrush));
+            }
             self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius * self.round, radiusY: radius * self.round }, &brush);
+            if fade { self.rt.PopLayer(); }
         }
         Ok(())
     }

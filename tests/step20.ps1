@@ -26,8 +26,10 @@ try {
   Pick 'When news arrives, Static*' 0; Now 'news-static'; Say 'arrival changed' ((Saved).pill.arrive -eq 'static'); Pump 1500; Pick 'When news arrives, Rings*' 0; Now 'news-rings'; Say 'arrival saved' ((Saved).pill.arrive -eq 'rings')
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "     processor while the page stands open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $set 27; Pump 500
-  foreach ($fit in 'fill', 'left', 'right') { Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'sun.png'; show = 70; fit = $fit } }; Start-Bar; Now "picture-$fit" }
+  foreach ($fit in 'fill', 'left', 'right') { Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'sun.png'; show = 70; fit = $fit } }; Start-Bar; Now "picture-$fit"; if ($fit -eq 'left') { Move-To (Island 'Now' $b) 60 20; Pump 1500; Shot 'picture-open-left' (Island 'Now' $b) 10 } }
   $n = Island 'Now' $b; Move-To $n 60 20; Pump 1500; Shot 'picture-open' (Island 'Now' $b) 10; Leave $n; Pump 800
+  $i = New-Object System.Drawing.Bitmap 200, 300; $g = [System.Drawing.Graphics]::FromImage($i); $g.FillEllipse([System.Drawing.Brushes]::HotPink, 10, 20, 180, 270); $g.Dispose(); $i.Save("$box\images\clear.png"); $i.Dispose()
+  Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'clear.png'; fit = 'right' } }; Start-Bar; Now 'clear'; $n = Island 'Now' $b; Move-To $n 60 20; Pump 1500; Shot 'clear-open' (Island 'Now' $b) 10; Leave $n; Pump 800
   Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'dots'; picture = 'gone.png' } }; Start-Bar; Say 'a missing picture does no harm' (-not $bar.HasExited); Now 'gone'
   if ($bar.HasExited) { "FAIL bar closed, code $($bar.ExitCode)" }
 } finally { $back.Close(); Stop-Bar; Remove-Item -Recurse $box }
