@@ -17,10 +17,10 @@ try {
   Leave $apps; foreach ($n in 1..6) { Shot "grows-$n" $pill 12 }; Pump 900
   $open = Wide $pill; Check 'full width again while the menu is open' ([math]::Abs($open - $full) -le 1) $open; Shot 'menu-open' $pill 12
   Check 'menu still open' ((Menus).Count -eq 1) (Menus).Count
-  # What the mouse is on lights up meanwhile too.
-  $clock = Island 'Clock' $b; Shot 'clock-calm' $clock; Move-To $clock ((End-Of $clock) - 10) 20; Pump 500; Shot 'clock-lit' $clock; $d = Differ 'clock-calm' 'clock-lit'; Check 'the clock lights up under the mouse' ($d -gt 100) "$d spots"; Leave $clock; Pump 500
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "     processor with the menu open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $apps 27; Pump 500; Check 'menu closed' ((Menus).Count -eq 0) (Menus).Count
+  # The mouse works again right after it. While a menu is open Windows gives it every move, so nothing else can light up.
+  $clock = Island 'Clock' $b; Shot 'clock-calm' $clock; Move-To $clock ((End-Of $clock) - 10) 20; Pump 500; Shot 'clock-lit' $clock; $d = Differ 'clock-calm' 'clock-lit'; Check 'the clock lights up under the mouse' ($d -gt 100) "$d spots"; Leave $clock; Pump 500
   # Without a menu it goes the same way.
   Move-To $apps $First 20; Pump 900; Leave $apps; foreach ($n in 1..6) { Shot "plain-$n" $pill 12 }; Pump 700; $w = Wide $pill; Check 'and without a menu' ([math]::Abs($w - $full) -le 1) $w
   Check 'still running' (-not $bar.HasExited) (-not $bar.HasExited)
