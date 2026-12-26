@@ -17,7 +17,7 @@ try {
   foreach ($edge in 'bottom', 'left') {
     Restart @{ edge = $edge; options = @('hide') }; $apps = Island 'Apps' $b
     $line = [N]::Of($bar.Id, 'BarEdge', '') | Where-Object { $r = [N]::Rect($_); $r.L -ge $b.Left -and $r.R -le $b.Right } | Select-Object -First 1
-    Pump 1200; "$edge steps aside: $(-not [N]::IsWindowVisible($apps))"
+    Pump 1500; "$edge steps aside: $(-not [N]::IsWindowVisible($apps))"
     Move-To $line 1 1; Pump 700; "comes back at the edge: $([N]::IsWindowVisible($apps))"; Shot "hide-$edge" $apps 6
     Move-To $apps 20 20; Leave $line; Pump 1600; "stays under the mouse: $([N]::IsWindowVisible($apps))"
     Leave $apps; Pump 1900; "goes again: $(-not [N]::IsWindowVisible($apps))"

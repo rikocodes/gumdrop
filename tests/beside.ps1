@@ -41,7 +41,7 @@ function Middle($h, $x, $y) { $p = At $h $x $y; [N]::Send($h, 0x207, 16, $p[0], 
 function Right($h, $x, $y) { $p = At $h $x $y; [N]::Send($h, 0x205, 0, $p[0], $p[1]); Pump 700 }
 function Tap($h, $key) { [void][N]::PostMessageW($h, 0x100, [IntPtr]$key, [IntPtr]1); Pump 90 }
 function Menus { @([N]::Of($bar.Id, '#32768', '') | Where-Object { [N]::IsWindowVisible($_) }) }
-function Island($title, $screen) { [N]::Of($bar.Id, 'BarIsland', $title) | Where-Object { $r = [N]::Rect($_); $r.L -ge $screen.Left -and $r.R -le $screen.Right } | Select-Object -First 1 }
+function Island($title, $screen) { [N]::Of($bar.Id, 'BarIsland', $title) | Where-Object { $r = [N]::Rect($_); $x = ($r.L + $r.R) / 2; $x -ge $screen.Left -and $x -le $screen.Right } | Select-Object -First 1 }
 function Start-Bar { $script:bar = Start-Process $Exe -ArgumentList '--beside' -PassThru; Pump 2200 }
 function Stop-Bar { if (-not $bar.HasExited) { Stop-Process -Id $bar.Id -Force; Pump 300 } }
 function Saved { Get-Content "$box\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json }

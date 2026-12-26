@@ -16,6 +16,30 @@ pub const CANCEL: usize = 8;
 /// Keys were let go that may have changed the keyboard language. Windows tells no other program when it does.
 pub const LANGUAGE: usize = 9;
 
+/// Win with a number, the number in the low byte counted from 0, and the keys held with it.
+pub const PICK: usize = 10;
+pub const SHIFT: usize = 0x100;
+pub const CONTROL: usize = 0x200;
+pub const ALT: usize = 0x400;
+/// Win with T, B, A, N and X.
+pub const APPS: usize = 11;
+pub const CORNER: usize = 12;
+pub const CONTROLS: usize = 13;
+pub const NOTES: usize = 14;
+pub const MENU: usize = 15;
+/// What a key means together with Win. The others stay with Windows.
+fn with_win(vk: VIRTUAL_KEY, shift: bool, control: bool, alt: bool) -> Option<(usize, u16)> {
+    let more = shift as usize * SHIFT + control as usize * CONTROL + alt as usize * ALT;
+    match vk {
+        VIRTUAL_KEY(k @ 0x30..=0x39) => Some((PICK, ((k as usize + 9 - 0x30) % 10 + more) as u16)),
+        _ if more > 0 => None,
+        VK_T => Some((APPS, 0)), VK_B => Some((CORNER, 0)), VK_A => Some((CONTROLS, 0)), VK_N => Some((NOTES, 0)), VK_X => Some((MENU, 0)),
+        _ => None,
+    }
+}
+/// The key that was taken from Windows and is still down, so it does not see that one come up either.
+static TAKEN: AtomicIsize = AtomicIsize::new(0);
+
 /// True while the window switcher is up. The hook then swallows every key except Alt.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -64,6 +88,10 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         return false
     }
     WIN_ALONE.store(false, SeqCst);
+    if TAKEN.load(SeqCst) == vk.0 as isize { if !down { TAKEN.store(0, SeqCst); } return true }
+    if down && WIN_DOWN.load(SeqCst) && !SWITCHING.load(SeqCst) {
+        if let Some((what, c)) = with_win(vk, held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)) { TAKEN.store(vk.0 as isize, SeqCst); mask(); send(what, c); return true }
+    }
     if vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU {
         if !down && SWITCHING.swap(false, SeqCst) { send(COMMIT, 0); }
         return false
@@ -92,4 +120,15 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn with_the_windows_key() {
+        let k = |c: u8, s, t, a| with_win(VIRTUAL_KEY(c as u16), s, t, a);
+        assert_eq!((k(b'1', false, false, false), k(b'0', false, false, false)), (Some((PICK, 0)), Some((PICK, 9))));
+        assert_eq!(k(b'3', true, true, false), Some((PICK, (2 + SHIFT + CONTROL) as u16)));
+        assert_eq!((k(b'X', false, false, false), k(b'N', true, false, false), k(b'D', false, false, false)), (Some((MENU, 0)), None, None));
+    }
 }

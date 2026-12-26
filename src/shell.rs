@@ -72,6 +72,25 @@ pub fn killable(h: HWND) -> Option<u32> {
 /// Never Explorer, which is also the desktop, nor a program we cannot even name.
 fn may_end(exe: &str) -> bool { let n = exe.rsplit('\\').next().unwrap_or("").to_lowercase(); !matches!(n.as_str(), "" | "explorer.exe" | "applicationframehost.exe") }
 pub fn end(pid: u32) -> Result<()> { unsafe { let p = OpenProcess(PROCESS_TERMINATE, false, pid)?; let r = TerminateProcess(p, 1); let _ = CloseHandle(p); r } }
+/// The groups behind Win+X, each a name and a shortcut. Windows shows the last folder first.
+pub fn winx() -> Vec<Vec<(String, std::path::PathBuf)>> {
+    let files = |p: &std::path::Path| { let mut v: Vec<_> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|f| f.path()).collect(); v.sort(); v };
+    let top = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Microsoft\\Windows\\WinX");
+    files(&top).iter().rev().map(|g| {
+        let mut links: Vec<_> = files(g).into_iter().filter(|f| f.extension().is_some_and(|e| e == "lnk")).collect();
+        links.reverse();
+        links.into_iter().map(|l| (format!("{}{}", shown_name(&l), if asks_admin(&l) { " (administrator)" } else { "" }), l)).collect::<Vec<_>>()
+    }).filter(|g| !g.is_empty()).collect()
+}
+/// A flag in the head of the shortcut file.
+fn asks_admin(l: &std::path::Path) -> bool { std::fs::read(l).is_ok_and(|b| b.get(21).is_some_and(|f| f & 0x20 != 0)) }
+/// The name in the language of Windows, which a shortcut may keep in the desktop.ini beside it.
+fn shown_name(p: &std::path::Path) -> String {
+    let mut i = SHFILEINFOW::default();
+    unsafe { SHGetFileInfoW(&HSTRING::from(p), Default::default(), Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_DISPLAYNAME); }
+    let s = String::from_utf16_lossy(&i.szDisplayName);
+    s.trim_end_matches('\0').trim_end_matches(".lnk").into()
+}
 /// Clears the desktop, or brings the windows back when it is clear.
 pub fn toggle_desktop() {
     // Straight to Explorer's own taskbar. The documented way, ToggleDesktop, clears the desktop but does not bring the windows back here.
@@ -168,5 +187,6 @@ pub fn watch(pid: u32, state: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] #[ignore] fn win_x() { for g in winx() { println!("--"); for l in g { println!("{}", l.0); } } }
     #[test] fn explorer_is_never_ended() { assert!(!may_end(r"C:\Windows\EXPLORER.EXE") && !may_end(r"C:\Windows\System32\ApplicationFrameHost.exe") && !may_end("") && may_end(r"C:\x\notes.exe")); }
 }
