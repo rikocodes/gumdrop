@@ -13,6 +13,8 @@ pub const CHAR: usize = 5;
 pub const BACK: usize = 6;
 pub const COMMIT: usize = 7;
 pub const CANCEL: usize = 8;
+/// Keys were let go that may have changed the keyboard language. Windows tells no other program when it does.
+pub const LANGUAGE: usize = 9;
 
 /// True while the window switcher is up. The hook then swallows every key except Alt.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -48,6 +50,14 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 /// Returns true to swallow the key.
 fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    // Win+Space, Alt+Shift and Ctrl+Shift.
+    if !down && match vk {
+        VK_LWIN | VK_RWIN => !WIN_ALONE.load(SeqCst),
+        VK_SPACE => WIN_DOWN.load(SeqCst),
+        VK_LSHIFT | VK_RSHIFT => held(VK_MENU) || held(VK_CONTROL),
+        VK_LMENU | VK_RMENU | VK_LCONTROL | VK_RCONTROL => held(VK_SHIFT),
+        _ => false,
+    } { send(LANGUAGE, 0); }
     if vk == VK_LWIN || vk == VK_RWIN {
         if !down { WIN_DOWN.store(false, SeqCst); if WIN_ALONE.swap(false, SeqCst) { mask(); send(SEARCH, 0); } }
         else if !WIN_DOWN.swap(true, SeqCst) { WIN_ALONE.store(!held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU), SeqCst); }

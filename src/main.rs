@@ -66,6 +66,7 @@ const TIMER_TICK: usize = 5;
 const TIMER_NOTE: usize = 6;
 const TIMER_CLIP: usize = 7;
 const TIMER_SOUND: usize = 8;
+const TIMER_LANGUAGE: usize = 9;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -250,7 +251,7 @@ impl App {
     /// Reads the open windows again and redraws what that changes.
     fn refresh(&mut self) {
         tray::stay_first();
-        self.read_language();
+        self.arm_language();
         let now = shell::windows();
         let front = unsafe { GetForegroundWindow() };
         if shell::class(front) != "BarIsland" { self.active = front; self.recent.retain(|h| *h != front); self.recent.insert(0, front); }
@@ -985,7 +986,8 @@ impl App {
     fn spread(&self, h: HWND, n: &Number) -> f32 { let w = self.canvas.motion.at_in(h.0 as isize, SPREAD, n.id).max(0.); w + GAP * (w / n.width()).min(1.) }
     fn lead(&self, h: HWND) -> f32 { self.numbers.iter().map(|n| self.spread(h, n)).sum() }
     fn status_width(&self) -> f32 { 14. + self.glyphs().len() as f32 * 24. }
-    /// The keyboard language, which Windows can change by itself or with Win+Space.
+    /// A window that comes to the front, or is asked for another language, needs a moment to take it on.
+    fn arm_language(&self) { unsafe { SetTimer(Some(self.control), TIMER_LANGUAGE, 200, None); } }
     fn read_language(&mut self) {
         let (ids, now) = (lang::ids(), lang::now().unwrap_or(self.panel.language));
         let p = &mut self.panel;
@@ -1053,7 +1055,7 @@ impl App {
         if p.page == panel::Page::Languages {
             let (id, front) = (p.languages.get(i).map(|l| l.id), p.front);
             self.close_panel();
-            if let Some(id) = id { lang::switch(id, front); }
+            if let Some(id) = id { lang::switch(id, front); self.arm_language(); }
             return
         }
         if p.page == panel::Page::Devices {
@@ -1522,6 +1524,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_NOTE => { let _ = KillTimer(Some(h), TIMER_NOTE); a.note = None; a.note_until = None; a.told = None; a.say(); }
             TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); if clip::remember(&mut a.history).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
             TIMER_SOUND => a.hear(),
+            TIMER_LANGUAGE => { let _ = KillTimer(Some(h), TIMER_LANGUAGE); a.read_language(); }
             TIMER_PROGRESS => a.draw_all(Kind::Pill),
             _ => {}
         },
@@ -1539,6 +1542,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
+        MSG_KEY if w.0 == keys::LANGUAGE => a.arm_language(),
         MSG_KEY => a.switch(w.0, l.0 as u16),
         MSG_FOUND => if a.searching.is_some() { a.search.update(); a.draw_search(); },
         // One icon per message, so a key press can slip in between.
@@ -1557,7 +1561,6 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 // A title change matters only for a window that had no title when it was created.
                 (6, false) if a.windows.iter().any(|x| x.hwnd == win) => {}
                 (1 | 2 | 4 | 6 | 16, _) => a.refresh(),
-                (HSHELL_LANGUAGE, _) => a.read_language(),
                 _ => {}
             }
         }

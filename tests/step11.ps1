@@ -40,7 +40,7 @@ try {
   "own tray icon in panel: $([bool]$spot)"
   if ($spot) { Point-At $panel ($spot[0] / $k) ($spot[1] / $k); [F]::Mouse(8); Pump 30; [F]::Mouse(16); Pump 600; "right-click asked for the menu: $($tray.Menus), could come to the front: $($tray.Front), panel closed: $(-not [F]::IsWindowVisible($panel))" }
   if ($many) {
-    $form.Activate(); Pump 400; $old = [TrayApp]::Layout()
+    $form.Activate(); Pump 400
     Point-At $clock 20 20; Click; Pump 700; Shot 'languages' $panel
     $rows = [System.Windows.Forms.InputLanguage]::InstalledInputLanguages.Count; $size = ([F]::Rect($panel).R - [F]::Rect($panel).L) / 328 / $k
     foreach ($i in 0..([Math]::Min($rows, 6) - 1)) {
@@ -48,7 +48,7 @@ try {
       Point-At $panel (120 * $size) ((54 + 50 * $i + 25) * $size); Click; Pump 500; Shot "language-$i" $clock
       "row ${i}: layout $('{0:X}' -f [TrayApp]::Layout()), test window in front again: $([F]::GetForegroundWindow() -eq $form.Handle)"
     }
-    [TrayApp]::Use($old); Pump 500; Shot 'language-outside' $clock; "changed outside the bar to $('{0:X}' -f [TrayApp]::Layout()), see language-outside.png"
+    [F]::Key($WIN, 0); [F]::Tap(32); Pump 100; [F]::Key($WIN, 2); Pump 900; Shot 'language-keys' $clock; "Win+Space changed it to $('{0:X}' -f [TrayApp]::Layout()), see language-keys.png"
   }
   if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }
 } finally {

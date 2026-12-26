@@ -24,6 +24,7 @@ public class F {
   }
   public static IntPtr Island(string title, int left, int right) { IntPtr h = IntPtr.Zero; while ((h = FindWindowEx(IntPtr.Zero, h, "BarIsland", title)) != IntPtr.Zero) { RECT r = Rect(h); if (r.L >= left && r.R <= right) return h; } return h; }
   public static void Tap(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); keybd_event(k, 0, 2, UIntPtr.Zero); }
+  public static void Key(byte k, uint f) { keybd_event(k, 0, f, UIntPtr.Zero); }
   public static void Mouse(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
 }
 '@
