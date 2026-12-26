@@ -7,8 +7,8 @@ pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
 pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
-    bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
-    pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
+    bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, under: Option<Layers>, behind: Option<(ID2D1Bitmap, bool)>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
+    pub motion: Motion, pub hold: bool, pub split: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing, `split` keeps what lies under and over your picture, so it can move alone
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
@@ -16,6 +16,8 @@ pub struct Canvas {
 pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4], pub motif: Option<Motif>, pub arrive: Arrive }
 /// The picture before that, so clouds and bars can move without drawing a single word again.
 struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, motif: Option<Motif>, light: bool, bytes: Vec<u8> }
+/// What lies under and over your picture in a window, and where the picture goes, so its next frame needs no words and no plate.
+struct Layers { window: HWND, at: RECT, scale: f32, edge: f32, under: ID2D1Bitmap, over: Option<ID2D1Bitmap>, place: Rect, radius: f32, skin: skin::Skin }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Font { pub size: f32, pub bold: bool, pub icons: bool, pub centre: bool }
 const WHITE: [f32; 3] = [1.; 3];
@@ -37,7 +39,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], under: None, behind: None, view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, split: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -68,6 +70,7 @@ impl Canvas {
             self.rt.BeginDraw();
             self.panes.clear();
             self.shadow = false;
+            self.under = None;
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             self.look((1., e as f32 / scale, e as f32 / scale));
             let drawn = f(self);
@@ -76,6 +79,12 @@ impl Canvas {
             let after = self.after.take();
             drawn?;
             self.unlit.retain(|u| u.window != h);
+            self.layers.retain(|l| l.window != h);
+            if let Some((mut l, picture)) = self.under.take().zip(self.behind.take()) {
+                (l.window, l.over) = (h, Some(self.shot()?));
+                self.compose(&l, &picture)?;
+                self.layers.push(l);
+            }
             if let Some(l) = after { self.shine(h, r, scale, e as f32, l); }
             if self.hold { return Ok(()) }
             // A window with live thumbnails cannot be see-through, so it gets a plain copy.
@@ -142,6 +151,41 @@ impl Canvas {
         self.unlit.push(u);
         r.is_ok()
     }
+    /// Puts the next frame of your picture between what lies under and over it, in a window that is otherwise at rest. False when it has to be drawn instead.
+    pub fn next(&mut self, window: HWND, picture: &(ID2D1Bitmap, bool), sound: [f32; 4], motif: (f32, f32)) -> bool {
+        let Some(n) = self.layers.iter().position(|l| l.window == window) else { return false };
+        let l = self.layers.swap_remove(n);
+        let at = l.at;
+        if self.resize(self.size.cx.max(at.right - at.left), self.size.cy.max(at.bottom - at.top)).is_err() || self.compose(&l, picture).is_err() { return false }
+        self.layers.push(l);
+        let Some(n) = self.unlit.iter().position(|u| u.window == window) else { return unsafe { self.show(window, at).is_ok() } };
+        // The pattern or the sound bars go on top of the new frame.
+        let mut u = self.unlit.swap_remove(n);
+        let p = self.pixels(at);
+        for (to, from) in u.bytes.chunks_exact_mut(p.w * 4).zip(p.bytes.chunks_exact(p.stride)) { to.copy_from_slice(&from[..p.w * 4]); }
+        self.unlit.push(u);
+        self.relight(window, None, sound, motif)
+    }
+    fn compose(&mut self, l: &Layers, picture: &(ID2D1Bitmap, bool)) -> Result<()> {
+        let (w, h) = (l.at.right - l.at.left, l.at.bottom - l.at.top);
+        let all = rect(0., 0., w as f32 / l.scale, h as f32 / l.scale);
+        unsafe {
+            self.rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
+            self.rt.SetDpi(96. * l.scale, 96. * l.scale);
+            self.rt.BeginDraw();
+            self.rt.Clear(Some(&D2D1_COLOR_F::default()));
+            self.look((1., 0., 0.));
+            self.rt.DrawBitmap(&l.under, Some(&all), 1., D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None);
+            self.look((1., l.edge, l.edge));
+            let drawn = self.hang(picture, l.place, l.radius, &l.skin);
+            self.look((1., 0., 0.));
+            if let Some(o) = &l.over { self.rt.DrawBitmap(o, Some(&all), 1., D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None); }
+            self.rt.EndDraw(None, None)?;
+            drawn
+        }
+    }
+    /// Lets go of what was kept for windows that are gone.
+    pub fn forget(&mut self) { self.unlit.clear(); self.layers.clear(); }
     pub fn bitmap(&self, i: &Image) -> Result<ID2D1Bitmap> {
         let p = D2D1_BITMAP_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96. };
         unsafe { self.rt.CreateBitmap(D2D_SIZE_U { width: i.w, height: i.h }, Some(i.bgra.as_ptr() as _), i.w * 4, &p) }
@@ -191,8 +235,21 @@ impl Canvas {
         Ok(())
     }
     /// A picture of your own on the plate `r`, where the style puts it. A `solid` one fades out where it ends on the plate.
-    pub fn backdrop(&mut self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
+    pub fn backdrop(&mut self, picture: &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
         self.shadow = true;
+        let radius = radius * self.round;
+        if !self.split { return self.hang(picture, r, radius, skin) }
+        unsafe {
+            self.rt.EndDraw(None, None)?;
+            let under = self.shot();
+            self.rt.BeginDraw();
+            self.rt.Clear(Some(&D2D1_COLOR_F::default()));
+            self.under = Some(Layers { window: HWND::default(), at: self.last.0, scale: self.last.1, edge: self.view.1, under: under?, over: None, place: r, radius, skin: skin.clone() });
+        }
+        self.behind = Some(picture.clone());
+        Ok(())
+    }
+    fn hang(&self, (b, solid): &(ID2D1Bitmap, bool), r: Rect, radius: f32, skin: &skin::Skin) -> Result<()> {
         let (s, w) = (unsafe { b.GetSize() }, r.right - r.left);
         let (k, x, y, (from, to)) = skin.place((s.width, s.height), (w, r.bottom - r.top), *solid);
         unsafe {
@@ -207,7 +264,7 @@ impl Canvas {
                 self.rt.PushLayer(&layer, None);
                 drop(std::mem::ManuallyDrop::into_inner(layer.opacityBrush));
             }
-            self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius * self.round, radiusY: radius * self.round }, &brush);
+            self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &brush);
             if fade { self.rt.PopLayer(); }
         }
         Ok(())
@@ -419,6 +476,62 @@ mod tests {
         c.resize(400, 52).unwrap(); // as when the search closes
         c.relight(HWND::default(), Some((&shade::flow(&[[90., 40., 100.]; shade::CELLS * shade::CELLS], 1.), 0.3)), [0.; 4], (2., 1.));
         assert_eq!(c.size(), (400, 612));
+    }
+    #[test] fn a_frame_put_in_between_looks_like_a_drawn_one() {
+        let mut c = Canvas::new(400, 52).unwrap();
+        c.hold = true;
+        let picture = |c: &Canvas, v: u8| (c.bitmap(&Image { w: 40, h: 20, bgra: (0..800).flat_map(|n| [v, (n % 40 * 6) as u8, 90, 255]).collect() }).unwrap(), true);
+        let (one, two) = (picture(&c, 20), picture(&c, 140));
+        for scale in [1., 1.5] {
+            let at = RECT { left: 0, top: 0, right: (300. * scale) as i32, bottom: (40. * scale) as i32 };
+            let draw = |c: &mut Canvas, split: bool, p: &(ID2D1Bitmap, bool)| {
+                c.split = split;
+                c.paint(HWND::default(), at, 6., scale, |c| {
+                    let r = rect(0., 0., 300., 40.);
+                    c.plate(r, 20., 6., Palette::default())?;
+                    c.backdrop(p, rect(1., 1., 298., 38.), 19., &skin::Skin { show: 80, big: 30, ..Default::default() })?;
+                    c.text("Some words", r, TEXT, [1.; 3], 0.9)
+                }).unwrap();
+                c.split = false;
+                let r = c.last.0;
+                let p = c.pixels(r);
+                p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| row[..p.w * 4].to_vec()).collect::<Vec<u8>>()
+            };
+            let near = |a: &[u8], b: &[u8]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 3);
+            let (first, second) = (draw(&mut c, false, &one), draw(&mut c, false, &two));
+            assert!(!near(&first, &second));
+            assert!(near(&first, &draw(&mut c, true, &one)));
+            c.next(HWND::default(), &two, [0.; 4], (0., 0.)); // there is no window to show it in
+            let r = c.last.0;
+            let p = c.pixels(r);
+            let moved: Vec<u8> = p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| row[..p.w * 4].to_vec()).collect();
+            assert!(near(&second, &moved));
+        }
+    }
+    /// Prints what one frame of a GIF costs. Run it with: cargo test --release frame_of_a_gif -- --ignored --nocapture
+    #[test] #[ignore] fn costs_of_a_frame_of_a_gif() {
+        let mut c = Canvas::new(1200, 900).unwrap();
+        c.hold = true;
+        let mine = (c.bitmap(&Image { w: 570, h: 320, bgra: (0..570 * 320u32).flat_map(|n| [(n % 251) as u8, (n / 570 % 255) as u8, 90, 255]).collect() }).unwrap(), true);
+        for (name, w, h, words) in [("closed", 300., 40., 1), ("open", 380., 500., 30)] {
+            for scale in [1., 1.5] {
+                let mut draw = |split: bool, next: bool| {
+                    let t = std::time::Instant::now();
+                    for _ in 0..200 {
+                        if next { c.next(HWND::default(), &mine, [0.; 4], (0., 0.)); continue }
+                        c.split = split;
+                        c.paint(HWND::default(), RECT { left: 0, top: 0, right: (w * scale) as i32, bottom: (h * scale) as i32 }, 6., scale, |c| {
+                            c.plate(rect(0., 0., w, h), 20., 6., Palette::default())?;
+                            c.backdrop(&mine, rect(1., 1., w - 2., h - 2.), 19., &skin::Skin { show: 100, ..Default::default() })?;
+                            for i in 0..words { c.text("Some words", rect(20., i as f32 * 16., 200., 40.), TEXT, [1.; 3], 0.9)?; }
+                            Ok(())
+                        }).unwrap();
+                    }
+                    t.elapsed().as_secs_f32() * 5.
+                };
+                println!("{name} pill at {scale}: drawn {:.3} ms, drawn and kept {:.3} ms, only the next frame {:.3} ms", draw(false, false), draw(true, false), draw(false, true));
+            }
+        }
     }
     /// Prints what each part of a frame costs. Run it with: cargo test --release costs -- --ignored --nocapture
     #[test] #[ignore] fn costs() {

@@ -319,6 +319,7 @@ impl App {
                 if !b.brink.is_invalid() { let _ = DestroyWindow(b.brink); }
                 for h in b.islands { let _ = RevokeDragDrop(h); self.canvas.motion.forget(h.0 as isize); let _ = DestroyWindow(h); }
             }
+            self.canvas.forget();
             let inst = GetModuleHandleW(None)?;
             let all = monitors.len();
             // When the chosen screen is not connected, the others have the bar.
@@ -511,6 +512,7 @@ impl App {
         let monitor = self.bars[i].monitor;
         self.canvas.fade = 1. - away;
         let (base, desks) = (self.base(), self.settings.has("desktops").then_some(&self.desks));
+        self.canvas.split = kind == Kind::Pill && !self.reel.is_empty() && !self.canvas.motion.awake_in(h.0 as isize);
         let r = self.canvas.paint(h, at, LIP, s, |c| {
             // Too faint to see, but it makes the edge of the screen part of the island, so a click there still lands.
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
@@ -795,7 +797,7 @@ impl App {
             }
             Ok(())
         });
-        self.canvas.fade = 1.;
+        (self.canvas.fade, self.canvas.split) = (1., false);
         if let Err(e) = r { eprintln!("draw {kind:?}: {e}"); }
     }
 
@@ -935,6 +937,7 @@ impl App {
     /// How strongly the cover's colours glow, a little more with the music.
     fn glow(&self) -> f32 { 0.27 + 0.09 * self.beat }
     fn hear(&mut self) {
+        if DARK.load(SeqCst) { return }
         let Some(loud) = self.meter.as_ref().and_then(|m| unsafe { m.GetPeakValue().ok() }) else { self.meter = None; unsafe { let _ = KillTimer(Some(self.control), TIMER_SOUND); } return };
         let t = self.began.elapsed().as_secs_f32();
         // Measured against the loudest of the last seconds, so they dance at a low volume too.
@@ -1867,14 +1870,20 @@ impl App {
             if worn == self.worn { self.reel = v.iter().filter_map(|(i, ms)| Some((self.canvas.bitmap(i).ok()?, *ms))).collect(); self.turn = 0; self.next_frame(); }
         }
     }
-    /// Shows the next frame of a moving picture. It stands still while nobody can see the pill, and while Windows saves energy or does not want things to move.
+    /// Shows the next frame of a moving picture. It stands still while nobody can see the pill, while the screens are off, and while Windows saves energy or does not want things to move.
     fn next_frame(&mut self) {
         if self.reel.is_empty() || self.picture.is_none() { unsafe { let _ = KillTimer(Some(self.control), TIMER_REEL); } return }
         let mut wait = 1000;
-        if self.canvas.motion.on && self.bars.iter().any(|b| !b.covered && !b.away) && !status::saving() {
+        if self.canvas.motion.on && self.bars.iter().any(|b| !b.covered && !b.away) && !status::saving() && !DARK.load(SeqCst) {
             if let Some(p) = &mut self.picture { p.0 = self.reel[self.turn].0.clone(); }
             (self.turn, wait) = image::after(&self.reel.iter().map(|f| f.1).collect::<Vec<_>>(), self.turn);
-            self.draw_all(Kind::Pill);
+            let motif = (self.phase, if self.playing().is_some() { self.beat } else { 0. });
+            for b in 0..self.bars.len() {
+                let h = self.bars[b].islands[1];
+                // Anything that moves draws the whole pill anyway, with this frame in it.
+                if self.bars[b].covered || self.bars[b].away || self.canvas.motion.awake_in(h.0 as isize) { continue }
+                if !self.picture.as_ref().is_some_and(|p| self.canvas.next(h, p, self.sound, motif)) { self.draw(b, Kind::Pill); }
+            }
         }
         unsafe { SetTimer(Some(self.control), TIMER_REEL, wait, None); }
     }
@@ -2213,6 +2222,8 @@ pub fn press(keys: &[VIRTUAL_KEY]) {
     unsafe { SendInput(&all, size_of::<INPUT>() as i32); }
 }
 static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The screens are off, so nothing has to move.
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Asks for a message when the mouse leaves. A test only sends messages, and the real mouse is somewhere else then.
 fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } } }
 enum Under { App(Item, Vec<HWND>), File(String), Start, Desks(desks::Desks), Nothing }
@@ -2378,6 +2389,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == WM_COPYDATA { if let Some(n) = agent::heard(l) { with(|a| { let asks = n.title.ends_with("needs you"); a.inbox.lock().unwrap().push(n); a.receive(); if a.note == a.notes.len().checked_sub(1) { a.signal(asks.then_some(AMBER)); } }); } return LRESULT(1) }
     // The tests send these here, because next to a bar in use there is no tray of our own.
     if BESIDE.load(SeqCst) && tray::sign(m, w.0, l.0) { with(App::read_signs); return LRESULT(0) }
+    if m == WM_POWERBROADCAST && w.0 as u32 == PBT_POWERSETTINGCHANGE { let s = &*(l.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING); if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE { DARK.store(s.Data[0] == 0, SeqCst); } return LRESULT(1) }
     // Outside of `with`, because a menu runs until it is closed.
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
@@ -2698,6 +2710,7 @@ fn main() -> Result<()> {
         windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(parked), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         let _ = AddClipboardFormatListener(hub);
         desks::watch(hub, MSG_DESKS);
+        let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); }
 
         let mut m = MSG::default();
