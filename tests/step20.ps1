@@ -6,7 +6,8 @@ $A = [System.Windows.Automation.AutomationElement]
 function Named($h, $like) { $A::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $like } | Select-Object -First 1 }
 function Pick($like, $wait = 700) { $n = Named $set $like; if (-not $n) { "FAIL no '$like' on the page"; return }; $r = $n.Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96; Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Pump $wait }
 function Say($what, $ok) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" }
-function Now($name) { Shot "$name-pill" (Island 'Now' $b) 10 }
+# Now and then the pill was missing from a picture, and nobody knows why yet.
+function Now($name) { $h = Island 'Now' $b; Shot "$name-pill" $h 10; $i = [System.Drawing.Bitmap]::FromFile("$Out\$name-pill.png"); $c = $i.GetPixel($i.Width / 2, 20).ToArgb(); $i.Dispose(); if ($c -eq $back.BackColor.ToArgb()) { "FAIL no pill in $name, visible: $([N]::IsWindowVisible($h))" } }
 $back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; BackColor = [System.Drawing.Color]::FromArgb(110, 90, 130); Bounds = (New-Object System.Drawing.Rectangle $b.X, $b.Y, $b.Width, ($b.Height - 60)) } # not the whole screen, or the bar hides behind it
 # A picture of its own: a sun on a slope.
 New-Item -ItemType Directory -Force "$box\images" | Out-Null
