@@ -326,6 +326,20 @@ mod tests {
         set(&mut l, Slide::Strength, 0.);
         assert!((part(&l, Slide::Hue) - 0.4).abs() < 0.03, "grey forgets the colour");
     }
+    #[test] fn scrolling_moves_only_the_page() {
+        unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
+        let (mut c, mut p, s) = (Canvas::new(1000, 1200).unwrap(), Setup::new(HWND::default()), Settings::default());
+        (c.hold, c.motion.on) = (true, true);
+        p.go(1);
+        let (pal, h) = (s.look.wear(p.wall, p.system), p.height(&s));
+        for up in [false, true] {
+            let mut show = |p: &Setup| { c.paint(HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: WIDTH as i32, bottom: h as i32 }, crate::SHADE, 1., |c| p.draw(c, &s, pal, h)).unwrap(); c.motion.step(0.02) };
+            while !show(&p).is_empty() {}
+            p.wheel(&s, up);
+            for (_, what) in show(&p) { assert!(what.iter().all(|w| *w == SCROLL), "{what:?} moved too"); }
+            assert!(p.top(&s) > 0. || up, "the page is too short to scroll");
+        }
+    }
     /// Writes every page in every look to target\setup-*.bmp.
     #[test] #[ignore] fn pictures() {
         unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); }
