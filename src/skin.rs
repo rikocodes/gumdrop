@@ -1,0 +1,254 @@
+//! The pill's own style: a pattern that moves with the music, its colours, what happens when something arrives, and a picture of your own.
+use crate::shade::{Pixels, Shape};
+use std::f32::consts::{PI, SQRT_2};
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Pattern { #[default] None, Dots, Threads, Stripes }
+pub const PATTERNS: [(Pattern, &str); 4] = [(Pattern::None, "none"), (Pattern::Dots, "dots"), (Pattern::Threads, "threads"), (Pattern::Stripes, "stripes")];
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Arrive { #[default] Light, Static, Rings }
+pub const ARRIVALS: [(Arrive, &str); 3] = [(Arrive::Light, "light"), (Arrive::Static, "static"), (Arrive::Rings, "rings")];
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Fit { #[default] Fill, Left, Right }
+pub const FITS: [(Fit, &str); 3] = [(Fit::Fill, "fill"), (Fit::Left, "left"), (Fit::Right, "right")];
+
+/// `much`, `size`, `speed` and `show` are percentages; `size` and `speed` are normal at 50. Without a colour of its own the pill follows the bar.
+/// `ground` is a hue in degrees and how light it is, in percent. `picture` is a file in the images folder.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Skin { pub pattern: Pattern, pub much: u32, pub size: u32, pub speed: u32, pub accent: Option<[u8; 3]>, pub ground: Option<[u32; 2]>, pub arrive: Arrive, pub picture: String, pub show: u32, pub fit: Fit }
+impl Default for Skin { fn default() -> Self { Self { pattern: Pattern::None, much: 80, size: 50, speed: 50, accent: None, ground: None, arrive: Arrive::Light, picture: String::new(), show: 60, fit: Fit::Fill } } }
+pub fn ready() -> [(&'static str, Skin); 3] {
+    [("Plain", Skin::default()),
+     ("Channel", Skin { pattern: Pattern::Dots, much: 90, accent: Some([255, 214, 10]), ground: Some([240, 15]), arrive: Arrive::Static, ..Skin::default() }),
+     ("Resonance", Skin { pattern: Pattern::Threads, accent: Some([217, 189, 122]), ground: Some([210, 12]), arrive: Arrive::Rings, ..Skin::default() })]
+}
+/// Puts on a ready-made style, or your own for any other number. What you made yourself is kept in `mine`.
+pub fn wear(now: &mut Skin, mine: &mut Option<Skin>, i: usize) {
+    let all = ready();
+    if !all.iter().any(|s| s.1 == *now) { *mine = Some(now.clone()); }
+    if let Some(s) = all.get(i).map(|s| s.1.clone()).or_else(|| mine.clone()) { *now = s; }
+}
+impl Skin {
+    pub fn patterned(&self) -> bool { self.pattern != Pattern::None && self.much > 0 }
+    pub fn moves(&self) -> bool { self.patterned() && self.speed > 0 }
+    /// Nothing else glows behind the words then.
+    pub fn busy(&self) -> bool { self.patterned() || !self.picture.is_empty() }
+    /// `beat` is how loud it is now, from 0 to 1, and `phase` how far the pattern has come.
+    pub fn motif(&self, colour: [f32; 3], phase: f32, beat: f32) -> Option<Motif> { self.patterned().then(|| Motif { pattern: self.pattern, much: self.much as f32 / 100., zoom: 2f32.powf((self.size as f32 - 50.) / 50.), colour, phase, beat }) }
+}
+/// A pattern at a moment.
+#[derive(Clone, Copy)]
+pub struct Motif { pub pattern: Pattern, pub much: f32, pub zoom: f32, pub colour: [f32; 3], pub phase: f32, pub beat: f32 }
+
+fn smooth(a: f32, b: f32, v: f32) -> f32 { let v = ((v - a) / (b - a)).clamp(0., 1.); v * v * (3. - 2. * v) }
+fn hash(x: i32, y: i32) -> f32 { let n = x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263)); let n = (n ^ (n as u32 >> 13) as i32).wrapping_mul(1274126177); (n ^ (n as u32 >> 16) as i32) as u32 as f32 / u32::MAX as f32 }
+
+/// Where the pattern may fall: inside the outline, and not on the cover.
+struct Room { s: Shape, spare: Shape }
+impl Room {
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let (s, c) = (&self.s, &self.spare);
+        let calm = |s: &Shape| (x > s.l + 1. && x < s.r - 1. && y > s.t + s.radius && y < s.b - s.radius) || (y > s.t + 1. && y < s.b - 1. && x > s.l + s.radius && x < s.r - s.radius);
+        let k = if calm(s) { 1. } else { (0.5 - s.far(x, y)).clamp(0., 1.) };
+        if x < c.l - 1. || x > c.r + 1. || y < c.t - 1. || y > c.b + 1. { k } else { k * (0.5 + c.far(x, y)).clamp(0., 1.) }
+    }
+}
+/// Adds light on a dark plate and takes it away on a `pale` one, so white or black words stay as they are.
+fn tint(px: &mut [u8], c: [f32; 3], v: f32, pale: bool) {
+    for i in 0..3 { let was = px[i] as f32; px[i] = (if pale { was * (1. - v * (1. - c[2 - i])) } else { was + v * c[2 - i] * (255. - was) } + 0.5) as u8; }
+    px[3] = (px[3] as f32 + v * (255. - px[3] as f32) + 0.5) as u8;
+}
+fn cover(px: &mut [u8], c: [f32; 3], v: f32) {
+    for i in 0..4 { let to = if i == 3 { 255. } else { c[2 - i] * 255. }; px[i] = (px[i] as f32 + (to - px[i] as f32) * v + 0.5) as u8; }
+}
+const TALL: f32 = 60.; // a pill higher than this is open
+const SEAM: f32 = 170.; // between the song and what is below it in the open pill
+
+pub fn pattern(p: &mut Pixels, s: Shape, spare: Shape, scale: f32, m: Motif, pale: bool) {
+    let room = Room { s, spare };
+    let (w, h, open) = (s.r - s.l, s.b - s.t, s.b - s.t > TALL * scale);
+    let power = (0.4 + 0.6 * m.beat) * m.much;
+    let (top, bottom) = (s.t.max(0.) as usize, (s.b.ceil() as usize).min(p.h));
+    // Strongest at the far end, where the fewest words are.
+    let (across, down): (Vec<f32>, _) = ((0..p.w).map(|x| smooth(0.5, 1.06, (x as f32 + 0.5 - s.l) / w)).collect(), |y: f32| if open { 0.25 + 0.75 * smooth(0.15, 0.6, (y - s.t) / h) } else { 1. });
+    let stride = p.stride;
+    match m.pattern {
+        Pattern::None => {}
+        Pattern::Dots => {
+            // Every second row starts half a step later, as on a printed page.
+            let gap = 5. * scale * m.zoom;
+            let step = gap / SQRT_2;
+            for row in 0..(h / step) as i32 + 2 {
+                let (y, k) = (s.t + row as f32 * step, down(s.t + row as f32 * step));
+                let mut x = s.l + w * 0.5 + if row % 2 == 0 { 0. } else { step };
+                while x < s.r + gap {
+                    let wave = 0.85 + 0.15 * (m.phase * 2.4 - (x - s.l) / (26. * scale) + (y - s.t) / (40. * scale)).sin();
+                    let r = gap * 0.45 * power * wave * k * across[(x.max(0.) as usize).min(p.w - 1)];
+                    if r > 0.05 {
+                        for py in (y - r - 0.5).max(top as f32) as usize..((y + r + 1.5).max(0.) as usize).min(bottom) { for px in (x - r - 0.5).max(0.) as usize..((x + r + 1.5).max(0.) as usize).min(p.w) {
+                            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+                            let v = (r + 0.5 - (fx - x).hypot(fy - y)).min(1.).min(2. * r) * 0.95;
+                            if v > 0. { tint(&mut p.bytes[py * stride + px * 4..][..4], m.colour, v * room.at(fx, fy), pale); }
+                        } }
+                    }
+                    x += step * 2.;
+                }
+            }
+        }
+        Pattern::Threads => {
+            const N: usize = 5;
+            let (middle, reach) = if open { (s.t + SEAM * scale, 18. * scale) } else { (s.t + h / 2., (h * 0.31).min(14. * scale)) };
+            let (bend, swing) = (1. / (scale * m.zoom), reach * (0.25 + 0.75 * m.beat));
+            let line = |x: f32, j: usize| { let (u, j) = ((x - s.l) * bend, j as f32); middle + swing * (PI * ((x - s.l) / w).clamp(0., 1.)).sin() * ((u * 0.045 + m.phase * 2.1 + j * 0.42).sin() * 0.6 + (u * 0.093 - m.phase * 2.9 + j * 0.7).sin() * 0.4) * (1. - j * 0.13) };
+            let mut now: [f32; N] = std::array::from_fn(|j| line(s.l.max(0.).floor() + 0.5, j));
+            for px in s.l.max(0.) as usize..(s.r.ceil() as usize).min(p.w) {
+                let x = px as f32 + 0.5;
+                let side = ((x - s.l) / w - 0.5).abs() * 2.;
+                let strong = m.much * if open { 0.5 } else { 0.14 + 0.8 * smooth(0.4, 0.9, side) };
+                for (j, y) in now.iter_mut().enumerate() {
+                    let next = line(x + 1., j);
+                    let lean = 1. / (1. + (next - *y) * (next - *y)).sqrt();
+                    let far = 4. * scale / lean;
+                    for py in (*y - far).max(top as f32) as usize..((*y + far).max(0.) as usize + 1).min(bottom) {
+                        let d = (py as f32 + 0.5 - *y).abs() * lean / scale;
+                        let v = ((1.05 - d).clamp(0., 1.) + 0.16 * (1. - d / 4.).max(0.)).min(1.) * strong * (1. - j as f32 * 0.15);
+                        if v > 0.004 { tint(&mut p.bytes[py * stride + px * 4..][..4], m.colour, v * room.at(x, py as f32 + 0.5), pale); }
+                    }
+                    *y = next;
+                }
+            }
+        }
+        Pattern::Stripes => {
+            let wide = 14. * scale * m.zoom;
+            for py in top..bottom {
+                let (fy, k) = (py as f32 + 0.5, down(py as f32 + 0.5) * power * 0.6);
+                let first = (s.l + w * 0.5).max(0.) as usize;
+                let mut at = ((first as f32 - 0.5 + fy) / wide - m.phase).rem_euclid(1.);
+                for (px, a) in across.iter().enumerate().take((s.r.ceil() as usize).min(p.w)).skip(first) {
+                    let fx = px as f32 + 0.5;
+                    at += 1. / wide;
+                    if at >= 1. { at -= 1.; }
+                    // Half of each turn is a stripe, with edges one pixel soft.
+                    let v = ((0.25 - (at - 0.5).abs()) * wide / SQRT_2 + 0.5).clamp(0., 1.) * a * k;
+                    if v > 0.004 { tint(&mut p.bytes[py * stride + px * 4..][..4], m.colour, v * room.at(fx, fy), pale); }
+                }
+            }
+        }
+    }
+}
+
+/// What happens when something arrives. `at` goes from 0 to 1.
+pub fn arrival(p: &mut Pixels, s: Shape, scale: f32, how: Arrive, at: f32, colour: [f32; 3]) {
+    let room = Room { s, spare: Shape { l: -9., t: -9., r: -9., b: -9., radius: 0. } };
+    let (w, h) = (s.r - s.l, s.b - s.t);
+    let (noise, moment) = (1. - smooth(0.18, 0.38, at), (at * 40.) as i32);
+    let wipe = |from, to| smooth(from, to, at) * (w + h / 2. + 40. * scale) - 20. * scale;
+    let (front, back) = (wipe(0.3, 0.65), wipe(0.5, 0.95));
+    for py in s.t.max(0.) as usize..(s.b.ceil() as usize).min(p.h) { for px in s.l.max(0.) as usize..(s.r.ceil() as usize).min(p.w) {
+        let (x, y) = (px as f32 + 0.5 - s.l, py as f32 + 0.5 - s.t);
+        let to = &mut p.bytes[py * p.stride + px * 4..][..4];
+        match how {
+            Arrive::Light => return,
+            Arrive::Static => {
+                let k = || room.at(x + s.l, y + s.t);
+                if noise > 0.01 { let n = hash((x / scale / 2.) as i32 + moment * 31, (y / scale / 2.) as i32 + moment * 17) * 0.92; cover(to, [n; 3], noise * 0.9 * k()); }
+                // A shutter with a striped front edge.
+                let z = x + y * 0.5;
+                if z < front && z > back { let dark = z > front - 26. * scale && ((x + y) / scale).rem_euclid(24.) < 12.; cover(to, if dark { [0.03, 0.03, 0.04] } else { colour }, k()); }
+            }
+            Arrive::Rings => {
+                let e = (x - w / 2.).hypot((y - h / 2.) * 1.4);
+                let v: f32 = (0..3).map(|j| { let r = (at * 1.25 - j as f32 * 0.13) * w * 0.75; if r > 0. { (1. - (e - r).abs() / (3.2 * scale)).max(0.) * (1. - at) * (1. - j as f32 * 0.25) } else { 0. } }).sum();
+                if v > 0.004 { cover(to, colour.map(|c| c + (1. - c) * 0.5), v.min(1.) * room.at(x + s.l, y + s.t)); }
+            }
+        }
+    } }
+}
+
+/// Tames a picture of your own, in premultiplied BGRA, so words on it can be read: no part gets brighter than this, or darker on a `pale` plate.
+pub fn tame(bgra: &mut [u8], pale: bool) {
+    const MOST: f32 = 105.;
+    for px in bgra.chunks_exact_mut(4).filter(|p| p[3] > 0) {
+        let full = px[3] as f32 / 255.;
+        let lum = (px[0] as f32 * 0.11 + px[1] as f32 * 0.59 + px[2] as f32 * 0.3) / full;
+        if pale { let least = 255. - MOST * 0.7; if lum < least { let k = (least - lum) / (255. - lum); for v in &mut px[..3] { *v = (*v as f32 + (255. * full - *v as f32) * k) as u8; } } }
+        else if lum > MOST { let k = MOST / lum; for v in &mut px[..3] { *v = (*v as f32 * k) as u8; } }
+    }
+}
+/// The same picture with a clear line around it, so it ends where it ends when it does not fill the pill.
+pub fn framed(bgra: &[u8], w: usize) -> Vec<u8> {
+    let wide = (w + 2) * 4;
+    let mut v = vec![0; wide];
+    for row in bgra.chunks_exact(w * 4) { v.extend([0; 4]); v.extend(row); v.extend([0; 4]); }
+    v.resize(v.len() + wide, 0);
+    v
+}
+/// A small pill in this style, for the settings window.
+pub fn sample(k: &Skin, w: usize, h: usize, scale: f32, back: [f32; 3], accent: [f32; 3], round: f32, pale: bool) -> Vec<u8> {
+    let s = Shape { l: 0., t: 0., r: w as f32, b: h as f32, radius: h as f32 / 2. * round };
+    let mut bytes: Vec<u8> = (0..w * h).flat_map(|n| { let a = (0.5 - s.far((n % w) as f32 + 0.5, (n / w) as f32 + 0.5)).clamp(0., 1.) * 255.; [(back[2] * a) as u8, (back[1] * a) as u8, (back[0] * a) as u8, a as u8] }).collect();
+    if let Some(m) = k.motif(accent, 1.2, 0.8) { pattern(&mut Pixels { bytes: &mut bytes, stride: w * 4, w, h }, s, Shape { l: -9., t: -9., r: -9., b: -9., radius: 0. }, scale, m, pale); }
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const W: usize = 320;
+    const NONE: Shape = Shape { l: -9., t: -9., r: -9., b: -9., radius: 0. };
+    fn pill(tall: f32) -> Shape { Shape { l: 10., t: 10., r: 310., b: 10. + tall, radius: 22. } }
+    fn sheet(h: usize, v: u8) -> Vec<u8> { [v, v, v, 255].repeat(W * h) }
+    fn motif(pattern: Pattern) -> Motif { Skin { pattern, much: 100, ..Default::default() }.motif([1., 0.8, 0.], 1., 1.).unwrap() }
+    const ALL: [Pattern; 3] = [Pattern::Dots, Pattern::Threads, Pattern::Stripes];
+    #[test] fn patterns_stay_inside_and_leave_words_and_the_cover_alone() {
+        for kind in ALL { for tall in [44., 440.] { for pale in [false, true] {
+            let (h, plate) = (tall as usize + 20, if pale { 245 } else { 12 });
+            let spare = Shape { l: 250., t: 12., r: 290., b: 52., radius: 0. };
+            let mut b = sheet(h, plate);
+            pattern(&mut Pixels { bytes: &mut b, stride: W * 4, w: W, h }, pill(tall), spare, 1., motif(kind), pale);
+            let same = |x: usize, y: usize| b[(y * W + x) * 4..][..4] == [plate, plate, plate, 255];
+            assert!((0..W * h).any(|n| !same(n % W, n / W)), "{kind:?} {tall}: nothing drawn");
+            for y in 0..h { for x in 0..W { if pill(tall).far(x as f32 + 0.5, y as f32 + 0.5) > 1. || (252..288).contains(&x) && (14..50).contains(&y) { assert!(same(x, y), "{kind:?} {tall} at {x},{y}"); } } }
+            let mut words = sheet(h, if pale { 0 } else { 255 });
+            pattern(&mut Pixels { bytes: &mut words, stride: W * 4, w: W, h }, pill(tall), NONE, 1., motif(kind), pale);
+            assert!(words.chunks_exact(4).all(|p| p[0] == if pale { 0 } else { 255 }), "{kind:?} {pale}");
+        } } }
+    }
+    #[test] fn sizes_and_odd_places_never_reach_past_the_picture() {
+        for pattern_ in ALL { for size in [0, 50, 100] { for scale in [0.75, 1., 2.5] { for s in [pill(44.), Shape { l: -5., t: -5., r: 330., b: 90., radius: 0. }, Shape { l: 0., t: 0., r: 44., b: 44., radius: 22. }] {
+            let m = Skin { pattern: pattern_, much: 100, size, ..Default::default() }.motif([1.; 3], 123.4, 1.).unwrap();
+            pattern(&mut Pixels { bytes: &mut sheet(64, 0), stride: W * 4, w: W, h: 64 }, s, NONE, scale, m, false);
+        } } } }
+    }
+    #[test] fn an_arrival_ends_where_it_began() {
+        for how in [Arrive::Static, Arrive::Rings] {
+            let run = |at: f32| { let mut b = sheet(64, 40); arrival(&mut Pixels { bytes: &mut b, stride: W * 4, w: W, h: 64 }, pill(44.), 1., how, at, [1., 0.8, 0.]); b };
+            assert!(run(0.35) != sheet(64, 40) && run(1.) == sheet(64, 40), "{how:?}");
+            assert_eq!(run(0.35)[..4], [40, 40, 40, 255]);
+        }
+    }
+    #[test] fn your_own_style_is_kept() {
+        let (mut now, mut mine) = (Skin { size: 70, ..ready()[1].1.clone() }, None);
+        let own = now.clone();
+        wear(&mut now, &mut mine, 2);
+        assert_eq!((&now, &mine), (&ready()[2].1, &Some(own.clone())));
+        wear(&mut now, &mut mine, 0);
+        wear(&mut now, &mut mine, 3);
+        assert_eq!(now, own);
+    }
+    #[test] fn a_frame_is_one_clear_pixel() {
+        let v = framed(&[9; 2 * 3 * 4], 2);
+        assert_eq!(v.len(), 4 * 5 * 4);
+        assert!(v.chunks(4).enumerate().all(|(n, p)| (p[0] == 9) == ((1..3).contains(&(n % 4)) && (1..4).contains(&(n / 4)))));
+    }
+    #[test] fn words_can_be_read_on_any_picture() {
+        for pale in [false, true] { for c in [[255u8, 255, 255, 255], [0, 0, 0, 255], [0, 255, 255, 255], [60, 60, 60, 60], [0; 4]] {
+            let mut p = c.to_vec();
+            tame(&mut p, pale);
+            let lum = |p: &[u8]| (p[0] as f32 * 0.11 + p[1] as f32 * 0.59 + p[2] as f32 * 0.3) / (p[3] as f32 / 255.);
+            assert_eq!(p[3], c[3]);
+            assert!(p[..3].iter().all(|v| *v <= p[3]), "stays premultiplied: {p:?}");
+            if c[3] > 0 { assert!(if pale { lum(&p) > 172. } else { lum(&p) < 110. }, "{c:?} {p:?}"); }
+        } }
+    }
+}

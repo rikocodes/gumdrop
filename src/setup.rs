@@ -1,5 +1,5 @@
 //! The settings window. The bar itself shows what a choice does, so nothing here asks for an OK.
-use crate::{board, draw::*, image::{hsv, rgb, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, store::Settings};
+use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings};
 use windows::{core::Result, Win32::Foundation::HWND};
 
 pub const WIDTH: f32 = 480.;
@@ -8,27 +8,28 @@ const HEAD: f32 = 60.; // the pages, above what scrolls
 const VIEW: f32 = 480.;
 const LEFT: f32 = 172.; // where the controls start, after their names
 const WHITE: [f32; 3] = [1.; 3];
-const PAGES: [&str; 3] = ["Looks", "Bar", "Clock and tray"];
+const PAGES: [&str; 4] = ["Looks", "Pill", "Bar", "Clock, tray"];
 const SMALL: Font = Font { size: 12., ..TEXT };
 // Names for the things that move.
 pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS: u32 = 5; const ON: u32 = 6; const FILL: u32 = 7; const NEAR: u32 = 8; const SEEN: u32 = 9; const RING: u32 = 10; const PICKED: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick { Page, Mode, Accent, Edge, Screen, Size }
+pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Slide { Hue, Strength, Clear, Tint, Corners }
+pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Flip { Depth, Everywhere, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Close, Look(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
-enum Row { Head(&'static str), Looks, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
-impl Row { fn tall(&self) -> f32 { match self { Row::Head(_) => 34., Row::Looks => 112., Row::Pick(..) => 46., Row::Flip(_, _, note, _) if !note.is_empty() => 52., _ => 42. } } }
+pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
+enum Row { Head(&'static str), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
+impl Row { fn tall(&self) -> f32 { match self { Row::Head(_) => 34., Row::Looks | Row::Skins => 112., Row::Pick(..) => 46., Row::Flip(_, _, note, _) if !note.is_empty() => 52., _ => 42. } } }
 
 pub struct Setup {
     pub window: HWND, pub open: Option<usize>, pub at: Option<(i32, i32)>, // its corner on the desktop, once it was moved
     page: usize, top: f32, pub hover: Hit, pub down: Hit, pub slide: Option<Slide>, pub held: Option<(i32, i32)>, // the slider or the place on the window that follows the mouse
     pub key: Option<usize>, // the part that has the keyboard, once a key was used
     pub screens: Vec<String>, pub programs: Vec<(String, String, bool)>, pub wall: Palette, pub system: System,
+    pub picture: Option<ID2D1Bitmap>, // your own, in the pill
 }
 /// The part of a row of choices that belongs to one of them.
 fn share(r: Rect, n: usize, i: usize) -> Rect { let w = (r.right - r.left) / n as f32; rect(r.left + i as f32 * w, r.top, w, r.bottom - r.top) }
@@ -39,25 +40,36 @@ const TRACK: (f32, f32) = (LEFT + 8., WIDTH - PAD - 54.);
 fn card(y: f32, i: usize) -> Rect { let w = (WIDTH - PAD * 2. - 32.) / 5.; rect(PAD + i as f32 * (w + 8.), y + 4., w, 66.) }
 
 /// Where a slider stands, from 0 to 1.
-fn part(l: &Look, s: Slide) -> f32 {
-    let own = |n: usize| if let Accent::Own(c) = l.accent { let c = c.map(|c| c as f32 / 255.); let c = hsv(c[0], c[1], c[2]); [c.0, c.1][n] } else { 0. };
-    match s { Slide::Hue => own(0), Slide::Strength => own(1), Slide::Clear => l.clear as f32 / look::CLEAR as f32, Slide::Tint => l.tint as f32 / 100., Slide::Corners => l.corners as f32 / 100. }
+fn part(set: &Settings, s: Slide) -> f32 {
+    let (l, k) = (&set.look, &set.skin);
+    let shade = |c: Option<[u8; 3]>, n: usize| c.map_or(0., |c| { let c = c.map(|c| c as f32 / 255.); let c = hsv(c[0], c[1], c[2]); [c.0, c.1][n] });
+    let own = |n| shade(if let Accent::Own(c) = l.accent { Some(c) } else { None }, n);
+    match s { Slide::Hue => own(0), Slide::Strength => own(1), Slide::Clear => l.clear as f32 / look::CLEAR as f32, Slide::Tint => l.tint as f32 / 100., Slide::Corners => l.corners as f32 / 100.,
+        Slide::Much => k.much as f32 / 100., Slide::Zoom => k.size as f32 / 100., Slide::Speed => k.speed as f32 / 100., Slide::Show => k.show as f32 / 100., Slide::OwnHue => shade(k.accent, 0), Slide::OwnStrength => shade(k.accent, 1),
+        Slide::GroundHue => k.ground.map_or(0., |g| g[0] as f32 / 359.), Slide::GroundLight => k.ground.map_or(0., |g| g[1] as f32 / 100.) }
 }
-pub fn own(c: [f32; 3]) -> Accent { Accent::Own(c.map(|c| (c * 255.).round() as u8)) }
+pub fn bytes(c: [f32; 3]) -> [u8; 3] { c.map(|c| (c * 255.).round() as u8) }
+pub fn own(c: [f32; 3]) -> Accent { Accent::Own(bytes(c)) }
 /// Moves a slider to `v`.
-pub fn set(l: &mut Look, s: Slide, v: f32) {
+pub fn set(set: &mut Settings, s: Slide, v: f32) {
+    let now = |s| part(set, s);
+    let (hue, strong, own_hue, own_strong) = (now(Slide::Hue), now(Slide::Strength).max(0.1), now(Slide::OwnHue), now(Slide::OwnStrength).max(0.1));
+    let (l, k) = (&mut set.look, &mut set.skin);
     let (v, whole) = (v.clamp(0., 1.), |most: u32| (v.clamp(0., 1.) * most as f32).round() as u32);
     match s {
         // Never quite grey, or the colour itself would be forgotten.
-        Slide::Hue => l.accent = own(rgb(v * 0.997, part(l, Slide::Strength).max(0.1), 1.)),
-        Slide::Strength => l.accent = own(rgb(part(l, Slide::Hue), v.max(0.1), 1.)),
+        Slide::Hue => l.accent = own(rgb(v * 0.997, strong, 1.)),
+        Slide::Strength => l.accent = own(rgb(hue, v.max(0.1), 1.)),
         Slide::Clear => l.clear = whole(look::CLEAR), Slide::Tint => l.tint = whole(100), Slide::Corners => l.corners = whole(100),
+        Slide::Much => k.much = whole(100), Slide::Zoom => k.size = whole(100), Slide::Speed => k.speed = whole(100), Slide::Show => k.show = whole(100),
+        Slide::OwnHue => k.accent = Some(bytes(rgb(v * 0.997, own_strong, 1.))), Slide::OwnStrength => k.accent = Some(bytes(rgb(own_hue, v.max(0.1), 1.))),
+        Slide::GroundHue => k.ground = Some([whole(359), k.ground.map_or(0, |g| g[1])]), Slide::GroundLight => k.ground = Some([k.ground.map_or(0, |g| g[0]), whole(100)]),
     }
 }
 
 impl Setup {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system() } }
-    pub fn close(&mut self) { *self = Self { page: self.page, system: self.system, ..Self::new(self.window) }; }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), picture: None } }
+    pub fn close(&mut self) { *self = Self { page: self.page, picture: self.picture.take(), system: self.system, ..Self::new(self.window) }; }
     pub fn go(&mut self, page: usize) { (self.page, self.top) = (page, 0.); }
     fn rows(&self, s: &Settings) -> Vec<(f32, Row)> {
         let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -72,6 +84,20 @@ impl Setup {
                 v
             }
             1 => {
+                let k = &s.skin;
+                let mut v = vec![Row::Skins, Row::Pick(Pick::Pattern, "Pattern", words(&["None", "Dots", "Threads", "Stripes"]), k.pattern as usize)];
+                if k.pattern != skin::Pattern::None { v.extend([Row::Slide(Slide::Much, "Pattern strength"), Row::Slide(Slide::Zoom, "Pattern size"), Row::Slide(Slide::Speed, "Pattern speed")]); }
+                v.push(Row::Pick(Pick::Colour, "Colour", words(&["Like the bar", "My own"]), k.accent.is_some() as usize));
+                if k.accent.is_some() { v.extend([Row::Slide(Slide::OwnHue, "My colour"), Row::Slide(Slide::OwnStrength, "How strong")]); }
+                v.push(Row::Pick(Pick::Ground, "Background", words(&["Like the bar", "My own"]), k.ground.is_some() as usize));
+                if k.ground.is_some() { v.extend([Row::Slide(Slide::GroundHue, "Background colour"), Row::Slide(Slide::GroundLight, "Brightness")]); }
+                v.push(Row::Pick(Pick::Arrive, "When news arrives", words(&["Light", "Static", "Rings"]), k.arrive as usize));
+                let some = !k.picture.is_empty();
+                v.push(Row::Pick(Pick::Picture, "My picture", vec![if some { k.picture.clone() } else { "Choose\u{2026}".into() }, "None".into()], !some as usize));
+                if some { v.extend([Row::Slide(Slide::Show, "Picture strength"), Row::Pick(Pick::Fit, "Picture place", words(&["Fill", "Left", "Right"]), k.fit as usize)]); }
+                v
+            }
+            2 => {
                 let mut v = vec![Row::Pick(Pick::Edge, "Edge of the screen", words(&["Bottom", "Top", "Left", "Right"]), s.edge as usize)];
                 if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, "Screens", std::iter::once("All".into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
                 v.push(Row::Pick(Pick::Size, "Size", crate::SIZES.iter().map(|s| unsafe { s.1.to_string() }.unwrap_or_default()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
@@ -104,8 +130,9 @@ impl Setup {
             match &row {
                 Row::Head(_) => {}
                 Row::Looks => v.extend(LOOKS.iter().enumerate().map(|(i, (n, l))| (Hit::Look(i), format!("{n}, look{}", if l.same(&s.look) { ", chosen" } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
+                Row::Skins => v.extend(skins(s).iter().enumerate().map(|(i, (n, _, on))| (Hit::Skin(i), format!("{n}, pill style{}", if *on { ", chosen" } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
                 Row::Pick(p, name, all, on) => v.extend(all.iter().enumerate().map(|(i, t)| (Hit::Pick(*p, i), format!("{name}, {t}{}", if i == *on { ", chosen" } else { "" }), share(controls(y), all.len(), i)))),
-                Row::Slide(p, name) => { let k = part(&s.look, *p); v.push((Hit::Slide(*p, k), format!("{name}, {}", says(*p, k)), rect(TRACK.0 - 10., y, TRACK.1 - TRACK.0 + 20., row.tall()))) }
+                Row::Slide(p, name) => { let k = part(s, *p); v.push((Hit::Slide(*p, k), format!("{name}, {}", says(*p, k)), rect(TRACK.0 - 10., y, TRACK.1 - TRACK.0 + 20., row.tall()))) }
                 Row::Flip(p, name, _, on) => v.push((Hit::Flip(*p), format!("{name}{}", said(*on)), rect(PAD - 8., y, WIDTH - PAD * 2. + 16., row.tall()))),
             }
         }
@@ -173,31 +200,38 @@ impl Setup {
         }
         Ok(())
     }
+    /// Something ready-made to choose, with its name under it.
+    #[allow(clippy::too_many_arguments)]
+    fn card(&self, c: &mut Canvas, pal: Palette, y: f32, i: usize, hit: Hit, name: &str, on: bool, draw: impl FnOnce(&mut Canvas, Rect) -> Result<()>) -> Result<()> {
+        let (r, down, n) = (card(y, i), self.down == hit, i as isize + if matches!(hit, Hit::Skin(_)) { 20 } else { 0 });
+        let up = c.motion.to(OVER, 10 + n, (self.hover == hit) as u8 as f32, GLIDE);
+        let k = c.motion.to(PRESS, n, if down { 0.95 } else { 1. }, if down { TOUCH } else { POP });
+        c.moved(k * (1. + 0.03 * up), ((r.left + r.right) / 2., (r.top + r.bottom) / 2.), (0., 0.), 1., |c| draw(c, r))?;
+        let ring = c.motion.to(RING, n, on as u8 as f32, GLIDE).clamp(0., 1.);
+        if ring > 0.02 { c.frame(rect(r.left - 2., r.top - 2., r.right - r.left + 4., r.bottom - r.top + 4.), 13., pal.accent, ring)?; }
+        c.text(name, rect(r.left, r.bottom + 4., r.right - r.left, 20.), Font { centre: true, bold: on, ..SMALL }, WHITE, if on { 1. } else { 0.75 })
+    }
     fn row(&self, c: &mut Canvas, s: &Settings, pal: Palette, y: f32, row: &Row) -> Result<()> {
         let name = |c: &mut Canvas, t: &str, h: f32| c.text(t, rect(PAD + 4., y, LEFT - PAD - 8., h), TEXT, WHITE, 0.95);
         match row {
             Row::Head(t) => c.text(t, rect(PAD + 4., y + 8., WIDTH, 24.), Font { bold: true, ..SMALL }, WHITE, 0.65),
             Row::Looks => {
                 let on = LOOKS.iter().position(|l| l.1.same(&s.look));
-                for (i, (t, l)) in LOOKS.iter().enumerate() {
-                    let (r, down) = (card(y, i), self.down == Hit::Look(i));
-                    let up = c.motion.to(OVER, 10 + i as isize, (self.hover == Hit::Look(i)) as u8 as f32, GLIDE);
-                    let k = c.motion.to(PRESS, i as isize, if down { 0.95 } else { 1. }, if down { TOUCH } else { POP });
-                    let mid = ((r.left + r.right) / 2., (r.top + r.bottom) / 2.);
-                    c.moved(k * (1. + 0.03 * up), mid, (0., 0.), 1., |c| sample(c, &Look { accent: s.look.accent, ..*l }, self.wall, self.system, r))?;
-                    let ring = c.motion.to(RING, i as isize, (on == Some(i)) as u8 as f32, GLIDE).clamp(0., 1.);
-                    if ring > 0.02 { c.frame(rect(r.left - 2., r.top - 2., r.right - r.left + 4., r.bottom - r.top + 4.), 13., pal.accent, ring)?; }
-                    c.text(t, rect(r.left, r.bottom + 4., r.right - r.left, 20.), Font { centre: true, bold: on == Some(i), ..SMALL }, WHITE, if on == Some(i) { 1. } else { 0.75 })?;
-                }
+                for (i, (t, l)) in LOOKS.iter().enumerate() { self.card(c, pal, y, i, Hit::Look(i), t, on == Some(i), |c, r| sample(c, &Look { accent: s.look.accent, ..*l }, self.wall, self.system, r))?; }
+                Ok(())
+            }
+            Row::Skins => {
+                let bar = s.look.wear(self.wall, self.system);
+                for (i, (t, k, on)) in skins(s).iter().enumerate() { let own = self.picture.as_ref().filter(|_| k.picture == s.skin.picture && !k.picture.is_empty()); self.card(c, pal, y, i, Hit::Skin(i), t, *on, |c, r| pill(c, k, own, look::dress(bar, k), self.wall, r))?; }
                 Ok(())
             }
             Row::Pick(p, t, all, on) => { name(c, t, row.tall())?; self.choices(c, pal, *p, &all.iter().map(|s| s.as_str()).collect::<Vec<_>>(), *on, controls(y)) }
             Row::Slide(p, t) => {
                 name(c, t, row.tall())?;
-                let (n, v, mid, held) = (*p as isize, part(&s.look, *p), y + row.tall() / 2., self.slide == Some(*p));
+                let (n, v, mid, held) = (*p as isize, part(s, *p), y + row.tall() / 2., self.slide == Some(*p));
                 let near = c.motion.to(NEAR, n, if held { 1.6 } else if matches!(self.hover, Hit::Slide(o, _) if o == *p) { 1. } else { 0. }, GLIDE);
                 let v = c.motion.to(FILL, n, v, if held { (0.05, 0.) } else { GLIDE }).clamp(0., 1.);
-                if *p == Slide::Hue {
+                if matches!(p, Slide::Hue | Slide::OwnHue | Slide::GroundHue) {
                     let w = (TRACK.1 - TRACK.0) / 48.;
                     for x in [TRACK.0, TRACK.1] { c.fill(rect(x - 4., mid - 4., 8., 8.), 4., rgb(0., 0.75, 0.95), 1.)?; }
                     for i in 0..48 { let x = TRACK.0 + i as f32 * w; c.fill(rect(x, mid - 4., w + 0.5, 8.), 0., rgb(i as f32 / 48., 0.75, 0.95), 1.)?; }
@@ -208,7 +242,7 @@ impl Setup {
                     return Ok(())
                 }
                 line(c, pal, TRACK, mid, v, near)?;
-                c.text(&says(*p, part(&s.look, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
+                c.text(&says(*p, part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
                 let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 20 + i, Flip::Tray(i) => 100 + i } as isize;
@@ -224,6 +258,25 @@ impl Setup {
     }
 }
 fn says(p: Slide, v: f32) -> String { format!("{:.0}%", if p == Slide::Clear { v * look::CLEAR as f32 } else { v * 100. }) }
+/// The styles to choose from, and whether each is the one that is on. Your own is there once you changed something.
+fn skins(s: &Settings) -> Vec<(&'static str, Skin, bool)> {
+    let mut v: Vec<_> = skin::ready().into_iter().map(|(n, k)| { let on = k == s.skin; (n, k, on) }).collect();
+    let own = !v.iter().any(|k| k.2);
+    if let Some(k) = if own { Some(s.skin.clone()) } else { s.mine.clone() } { v.push(("Yours", k, own)); }
+    v
+}
+/// The left end of a pill in that style, cut off by the card.
+fn pill(c: &mut Canvas, k: &Skin, own: Option<&ID2D1Bitmap>, p: Palette, wall: Palette, r: Rect) -> Result<()> {
+    let (h, s, _) = hsv(wall.accent[0], wall.accent[1], wall.accent[2]);
+    c.fill(r, 11., rgb(h, s * 0.9, 0.62), 1.)?;
+    let (at, scale) = (rect(r.left + 6., r.top + 20., r.right - r.left - 12., 26.), c.last.1);
+    let (w, t) = ((((at.right - at.left) * scale) as u32).max(1), (26. * scale) as u32);
+    let (pale, round) = (look::ink(p.back) != WHITE, c.round);
+    let b = c.bitmap(&Image { w, h: t, bgra: skin::sample(k, w as usize, t as usize, scale * 0.6, p.back, p.accent, round, pale) })?;
+    c.picture(&b, at, 0., 1.)?;
+    if let Some(b) = own { c.backdrop(b, at, 13., k.fit, k.show as f32 / 100.)?; }
+    c.fill(rect(at.left + 9., at.top + 11.5, 26., 3.), 1.5, if pale { look::ink(p.back) } else { PEARL }, 0.9)
+}
 /// A small desktop with a bar in that look.
 fn sample(c: &mut Canvas, l: &Look, wall: Palette, system: System, r: Rect) -> Result<()> {
     let p = l.wear(wall, system);
@@ -254,6 +307,7 @@ mod tests {
         p.screens = vec!["a".into(), "b".into()];
         p.programs = (0..12).map(|i| (format!("{i}.exe"), String::new(), false)).collect();
         s.look.accent = Accent::Own([200, 40, 40]);
+        s.skin = Skin { accent: Some([200, 40, 40]), ground: Some([90, 40]), picture: "a.png".into(), ..skin::ready()[1].1.clone() };
         for page in 0..PAGES.len() {
             p.go(page);
             assert_eq!(p.hit(&s, 60., 10.), Hit::Drag);
@@ -267,8 +321,8 @@ mod tests {
         }
     }
     #[test] fn sliders_stay_where_they_are_put() {
-        let mut l = Look { accent: Accent::Own([255, 0, 0]), ..Default::default() };
-        for p in [Slide::Strength, Slide::Hue, Slide::Clear, Slide::Tint, Slide::Corners] { set(&mut l, p, 0.4); assert!((part(&l, p) - 0.4).abs() < 0.011, "{p:?}"); }
+        let mut l = Settings { look: Look { accent: Accent::Own([255, 0, 0]), ..Default::default() }, skin: Skin { accent: Some([255, 0, 0]), ground: Some([0, 50]), ..Default::default() }, ..Default::default() };
+        for p in [Slide::Strength, Slide::Hue, Slide::Clear, Slide::Tint, Slide::Corners, Slide::Much, Slide::Zoom, Slide::Speed, Slide::Show, Slide::OwnStrength, Slide::OwnHue, Slide::GroundHue, Slide::GroundLight] { set(&mut l, p, 0.4); assert!((part(&l, p) - 0.4).abs() < 0.011, "{p:?}"); }
         set(&mut l, Slide::Strength, 0.);
         assert!((part(&l, Slide::Hue) - 0.4).abs() < 0.03, "grey forgets the colour");
     }
@@ -282,6 +336,7 @@ mod tests {
         p.programs = vec![("a.exe".into(), "An app".into(), true)];
         for (name, l) in LOOKS { for page in 0..PAGES.len() {
             s.look = Look { accent: if page == 0 && l.tint == 100 { Accent::Own([255, 90, 160]) } else { Accent::Wallpaper }, ..l };
+            s.skin = skin::ready()[LOOKS.iter().position(|o| o.0 == name).unwrap_or(0) % 3].1.clone();
             c.look = s.look;
             p.go(page);
             c.motion = Default::default();

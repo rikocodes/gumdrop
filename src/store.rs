@@ -1,5 +1,5 @@
 //! What the app remembers, in one readable file: %APPDATA%\Gumdrop\settings.json.
-use crate::{calendar::{civil, days, DAY}, look::{self, Accent, Look, MODES}};
+use crate::{calendar::{civil, days, DAY}, look::{self, Accent, Look, MODES}, skin::{Skin, ARRIVALS, FITS, PATTERNS}};
 use std::path::{Path, PathBuf};
 use windows::{core::*, Data::Json::*};
 
@@ -37,6 +37,8 @@ pub struct Settings {
     /// Choices that are off until you turn them on, by name. See `CHOICES` in main.rs.
     pub on: Vec<String>,
     pub look: Look,
+    /// The style of the pill, and the last one you made yourself.
+    pub skin: Skin, pub mine: Option<Skin>,
 }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Pin { pub app: String, pub name: String }
@@ -77,6 +79,18 @@ fn bring(old: &Path, new: &Path) -> std::io::Result<()> {
     std::fs::copy(old.join("settings.json"), new.join("settings.new"))?;
     std::fs::rename(new.join("settings.new"), new.join("settings.json"))
 }
+/// Copies a picture into the images folder and gives its name there. Another file with the same name stays as it is.
+pub fn keep_picture(from: &Path) -> std::io::Result<String> {
+    let dir = home().join("images");
+    std::fs::create_dir_all(&dir)?;
+    let part = |p: Option<&std::ffi::OsStr>| p.map_or(String::new(), |p| p.to_string_lossy().into_owned());
+    let (stem, end, bytes) = (part(from.file_stem()), part(from.extension()), std::fs::read(from)?);
+    for n in 1.. {
+        let name = if n == 1 { format!("{stem}.{end}") } else { format!("{stem} {n}.{end}") };
+        match std::fs::read(dir.join(&name)) { Ok(old) if old == bytes => return Ok(name), Ok(_) => {} Err(_) => { std::fs::write(dir.join(&name), &bytes)?; return Ok(name) } }
+    }
+    unreachable!()
+}
 pub fn load() -> Settings {
     if std::env::var_os("GUMDROP_HOME").is_none() { if let Err(e) = bring(&roaming().join("Bar"), &home()) { eprintln!("settings: {e}"); } }
     let path = home().join("settings.json");
@@ -91,15 +105,24 @@ pub fn load() -> Settings {
 fn looks(o: &JsonObject) -> Look {
     let (d, accent) = (Look::default(), text(o, "accent"));
     let part = |k: &str, most: u32, d: u32| o.GetNamedNumber(&k.into()).map_or(d, |v| (v as u32).min(most));
-    let own = || { let n = u32::from_str_radix(accent.strip_prefix('#').filter(|a| a.len() == 6)?, 16).ok()?.to_be_bytes(); Some(Accent::Own([n[1], n[2], n[3]])) };
-    Look { mode: MODES.iter().find(|m| m.1 == text(o, "mode")).map_or(d.mode, |m| m.0), accent: if accent == "windows" { Accent::Windows } else { own().unwrap_or_default() },
+    Look { mode: MODES.iter().find(|m| m.1 == text(o, "mode")).map_or(d.mode, |m| m.0), accent: if accent == "windows" { Accent::Windows } else { hex(&accent).map_or(Accent::default(), Accent::Own) },
         clear: part("clear", look::CLEAR, d.clear), tint: part("tint", 100, d.tint), corners: part("corners", 100, d.corners), flat: o.GetNamedBoolean(h!("flat")).unwrap_or(d.flat) }
 }
+fn skin(o: &JsonObject) -> Skin {
+    fn named<T: Copy + PartialEq>(all: &[(T, &str)], name: &str) -> T { all.iter().find(|p| p.1 == name).unwrap_or(&all[0]).0 }
+    let d = Skin::default();
+    let part = |k: &str, d: u32| o.GetNamedNumber(&k.into()).map_or(d, |v| (v as u32).min(100));
+    let ground: Vec<u32> = list(o, "ground").iter().filter_map(|v| Some(v.GetNumber().ok()? as u32)).collect();
+    Skin { pattern: named(&PATTERNS, &text(o, "pattern")), much: part("much", d.much), size: part("size", d.size), speed: part("speed", d.speed), accent: hex(&text(o, "accent")),
+        ground: <[u32; 2]>::try_from(ground).ok().map(|[h, v]| [h % 360, v.min(100)]), arrive: named(&ARRIVALS, &text(o, "arrive")), picture: text(o, "picture"), show: part("show", d.show), fit: named(&FITS, &text(o, "fit")) }
+}
+fn hex(s: &str) -> Option<[u8; 3]> { let n = u32::from_str_radix(s.strip_prefix('#').filter(|a| a.len() == 6)?, 16).ok()?.to_be_bytes(); Some([n[1], n[2], n[3]]) }
 fn parse(t: &str) -> Result<Settings> {
     let o = JsonObject::Parse(&t.into())?;
     Ok(Settings {
         city: text(&o, "city"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
         bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
+        skin: o.GetNamedObject(h!("pill")).map(|l| skin(&l)).unwrap_or_default(), mine: o.GetNamedObject(h!("mine")).ok().map(|l| skin(&l)),
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name") }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         todos: objects(&o, "todos").iter().map(|t| (text(t, "text"), t.GetNamedBoolean(h!("done")).unwrap_or(false))).collect(),
@@ -131,10 +154,13 @@ impl Settings {
         }).collect();
         let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}}}", q(&a.app), q(&a.name))).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
+        let skin = |k: &Skin| format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\"}}",
+            PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1);
+        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin(k)));
         let l = &self.look;
         let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
-        format!("{{\n  \"apps\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}}},\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        format!("{{\n  \"apps\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}}},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, skin(&self.skin), q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
     }
 }
 
@@ -157,11 +183,13 @@ mod tests {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
+            skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());
         assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));
         assert_eq!(parse(r##"{"look": {"mode": "loud", "accent": "#12", "clear": 900, "corners": -5}}"##).unwrap().look, Look { clear: look::CLEAR, corners: 0, ..Default::default() });
+        assert_eq!(parse(r##"{"pill": {"pattern": "loud", "much": 900, "speed": -5, "accent": "red", "ground": [720], "fit": 3}}"##).unwrap().skin, Skin { much: 100, speed: 0, ..Default::default() });
         assert!(parse("{\"city\":").is_err());
     }
 }

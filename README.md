@@ -93,6 +93,15 @@ Right-click the bar and choose **Settings**, or type "Gumdrop settings" in searc
 - Take the colour from your wallpaper, from Windows, or pick your own
 - Choose how much frosted glass and how round the corners are
 
+The pill has a page of its own, **Pill**. Start from Channel or Resonance and change anything, or begin with nothing:
+
+- A pattern that moves with the music: dots, threads or stripes, with its strength, size and speed
+- Its own colour and background
+- What happens when news arrives: a light, static or rings
+- A picture of yours, over the whole pill or at one end
+
+What you make is kept as **Yours** while you try the others.
+
 The bar itself can change too:
 
 - Put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only

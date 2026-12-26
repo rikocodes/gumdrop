@@ -1,5 +1,5 @@
 //! One shared canvas for every island. It is drawn only when something changed, then handed to Windows.
-use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}};
+use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}, skin::{self, Arrive, Fit, Motif}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*}, UI::WindowsAndMessaging::*}};
 pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
@@ -12,10 +12,10 @@ pub struct Canvas {
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
-/// What the shaders add to a finished picture: clouds of colour with their strength, how far a light has run around the outline, and sound bars at a place. In units.
-pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4] }
+/// What the shaders add to a finished picture: a pattern, clouds of colour with their strength, how far an arrival has come and what it looks like, and sound bars at a place. In units.
+pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4], pub motif: Option<Motif>, pub arrive: Arrive }
 /// The picture before that, so clouds and bars can move without drawing a single word again.
-struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, light: bool, bytes: Vec<u8> }
+struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32, bars: Option<(f32, f32, [f32; 3])>, motif: Option<Motif>, light: bool, bytes: Vec<u8> }
 #[derive(Clone, Copy, PartialEq)]
 pub struct Font { pub size: f32, pub bold: bool, pub icons: bool, pub centre: bool }
 const WHITE: [f32; 3] = [1.; 3];
@@ -118,19 +118,21 @@ impl Canvas {
         let bars = l.bars.map(|(x, y, c)| (x * scale + edge, y * scale + edge, c));
         let light = self.ink != WHITE;
         let mut p = self.pixels(at);
-        let keep = l.field.is_some() || bars.is_some();
+        let keep = l.field.is_some() || bars.is_some() || l.motif.is_some();
         let bytes = if keep { p.bytes.chunks_exact(p.stride).take(p.h).flat_map(|row| &row[..p.w * 4]).copied().collect() } else { vec![] };
+        if let Some(m) = l.motif { skin::pattern(&mut p, outline, spare, scale, m, light); }
         if let Some(f) = &l.field { shade::glow(&mut p, outline, spare, f, l.strength, light); }
         if let Some((x, y, c)) = bars { shade::bars(&mut p, scale, (x, y), l.sound, c); }
-        if let Some((at, c)) = l.run { shade::edge(&mut p, outline, scale, at, c); }
-        if keep { self.unlit.push(Unlit { window, at, outline, spare, scale, bars, light, bytes }); }
+        if let Some((at, c)) = l.run { if l.arrive == Arrive::Light { shade::edge(&mut p, outline, scale, at, c); } else { skin::arrival(&mut p, outline, scale, l.arrive, at, c); } }
+        if keep { self.unlit.push(Unlit { window, at, outline, spare, scale, bars, motif: l.motif, light, bytes }); }
     }
-    /// Moves the clouds or bars on in a window that is otherwise at rest. False when it has to be drawn instead.
-    pub fn relight(&mut self, window: HWND, field: Option<(&Field, f32)>, sound: [f32; 4]) -> bool {
+    /// Moves the pattern, the clouds or the bars on in a window that is otherwise at rest. `motif` is how far the pattern has come and how loud it is. False when it has to be drawn instead.
+    pub fn relight(&mut self, window: HWND, field: Option<(&Field, f32)>, sound: [f32; 4], motif: (f32, f32)) -> bool {
         let Some(n) = self.unlit.iter().position(|u| u.window == window) else { return false };
         let u = self.unlit.swap_remove(n);
         let mut p = self.pixels(u.at);
         for (to, from) in p.bytes.chunks_exact_mut(p.stride).zip(u.bytes.chunks_exact(p.w * 4)) { to[..from.len()].copy_from_slice(from); }
+        if let Some(m) = u.motif { skin::pattern(&mut p, u.outline, u.spare, u.scale, Motif { phase: motif.0, beat: motif.1, ..m }, u.light); }
         if let Some((f, strength)) = field { shade::glow(&mut p, u.outline, u.spare, f, strength, u.light); }
         if let Some((x, y, c)) = u.bars { shade::bars(&mut p, u.scale, (x, y), sound, c); }
         let r = unsafe { self.show(window, u.at) };
@@ -182,6 +184,18 @@ impl Canvas {
             let fit = windows_numerics(k, r.left - (s.width * k - w) / 2., r.top - (s.height * k - h) / 2.);
             let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: a, transform: fit }))?;
             self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, &brush);
+        }
+        Ok(())
+    }
+    /// A picture of your own on the plate `r`, over all of it or at one end.
+    pub fn backdrop(&self, b: &ID2D1Bitmap, r: Rect, radius: f32, fit: Fit, a: f32) -> Result<()> {
+        let (s, w, h) = (unsafe { b.GetSize() }, r.right - r.left, r.bottom - r.top);
+        let k = if fit == Fit::Fill { (w / s.width).max(h / s.height) } else { (h / s.height).min(w * 0.6 / s.width) };
+        let (spare, low) = (w - s.width * k, h - s.height * k);
+        let (x, y) = match fit { Fit::Fill => (spare / 2., low / 2.), Fit::Left => (0., low), Fit::Right => (spare, low) };
+        unsafe {
+            let brush = self.rt.CreateBitmapBrush(b, None, Some(&D2D1_BRUSH_PROPERTIES { opacity: a * self.alpha, transform: windows_numerics(k, r.left + x, r.top + y) }))?;
+            self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius * self.round, radiusY: radius * self.round }, &brush);
         }
         Ok(())
     }
@@ -402,7 +416,7 @@ mod tests {
         time("40 words on the move", 392, 612, &|c| { n.set(n.get() + 0.137); c.moved(1., (0., 0.), (0., n.get() % 9.), 1., |c| { for i in 0..40 { c.text("Some words", rect(20., 6. + i as f32 * 14., 200., 20.), TEXT, [1.; 3], 1.)?; } Ok(()) }) });
         time("panel plate, lit by the mouse", 392, 612, &|c| { c.motion.window = 0; c.motion.set(LIGHT, 2, 1.); c.motion.set(LIGHT, 0, 60.); c.motion.set(LIGHT, 1, 590.); let r = c.plate(rect(6., 6., 380., 600.), 28., 6., pal); c.motion.set(LIGHT, 2, 0.); r });
         let field = || Some(shade::flow(&[[90., 40., 100.]; shade::CELLS * shade::CELLS], 1.));
-        let light = |r: Rect, field, run| Light { outline: (r, 22.), spare: (rect(16., 60., 104., 104.), 14.), field, strength: 0.3, run, bars: None, sound: [0.; 4] };
+        let light = |r: Rect, field, run| Light { outline: (r, 22.), spare: (rect(16., 60., 104., 104.), 14.), field, strength: 0.3, run, bars: None, sound: [0.; 4], motif: None, arrive: Arrive::Light };
         time("panel with drifting colours", 392, 612, &|c| { c.after = Some(light(rect(6., 6., 380., 600.), field(), None)); Ok(()) });
         time("island with a light around it", 400, 52, &|c| { c.after = Some(light(rect(6., 6., 388., 40.), None, Some((0.4, [1.; 3])))); Ok(()) });
         time("cover", 392, 612, &|c| c.picture(&glow, rect(16., 60., 104., 104.), 14., 1.));

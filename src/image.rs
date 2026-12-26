@@ -15,7 +15,8 @@ unsafe fn decode(f: &IWICImagingFactory, d: &IWICBitmapDecoder, side: u32) -> Re
     let frame = d.GetFrame(0)?;
     let (mut w, mut h) = (0, 0);
     frame.GetSize(&mut w, &mut h)?;
-    let k = side as f32 / w.min(h).max(1) as f32;
+    // A very long and thin picture would need more memory than the whole app.
+    let k = (side as f32 / w.min(h).max(1) as f32).min(side as f32 * 8. / w.max(h).max(1) as f32);
     let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let scaler = f.CreateBitmapScaler()?;
     scaler.Initialize(&frame, w, h, WICBitmapInterpolationModeFant)?;

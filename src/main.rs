@@ -27,6 +27,7 @@ mod search;
 mod setup;
 mod shade;
 mod shell;
+mod skin;
 mod spaces;
 mod stash;
 mod status;
@@ -83,6 +84,7 @@ const TIMER_AWAY: usize = 12;
 const TIMER_SECOND: usize = 13;
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
+const MSG_PICTURE: u32 = WM_APP + 11;
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -128,10 +130,10 @@ struct App {
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
-    setup: setup::Setup, system: look::System,
+    setup: setup::Setup, system: look::System, picture: Option<ID2D1Bitmap>, worn: (String, bool), picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, // your picture in the pill, which file it is and whether for dark words, and one that was just chosen
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
-    focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
+    focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
     opening: Vec<(store::Placed, Instant)>, // windows a workspace is still waiting for
 }
 /// A reading in its own small island: `lead` is the room for its picture, `text` and `more` how wide the words are.
@@ -452,6 +454,7 @@ impl App {
         let mut pal = self.bars[i].palette;
         // The pill takes on the colours of the song's cover.
         if let (Kind::Pill, Some(p), true) = (kind, self.cover_colours, self.playing().is_some() || self.open == Some(h)) { pal = self.settings.look.wear(p, self.system); }
+        if kind == Kind::Pill { pal = look::dress(pal, &self.settings.skin); }
         let rows = if kind == Kind::Pill { self.rows(i).0 } else { Default::default() };
         self.canvas.motion.window = h.0 as isize;
         let m = &mut self.canvas.motion;
@@ -494,6 +497,8 @@ impl App {
         let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let seek = self.seek;
+        let motif = self.settings.skin.motif([1.; 3], self.phase, if self.playing().is_some() { self.beat } else { 0. });
+        let picture = &self.picture;
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
         let (signs, badges) = (&self.signs, &self.badges);
@@ -506,6 +511,7 @@ impl App {
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
             let lead_room = if kind == Kind::Clock { lead_width } else { 0. };
             c.plate(if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open, LIP, pal)?;
+            if let (Kind::Pill, Some(b)) = (kind, picture) { c.backdrop(b, rect(1., 1., w - 2., ht - 2.), HEIGHT / 2. + 6. * open - 1., set.skin.fit, set.skin.show as f32 / 100.)?; }
             // The tray icons that stay in the bar.
             let keep = |c: &mut Canvas| -> Result<()> {
                 for (n, (_, b)) in kept.iter().enumerate() {
@@ -669,11 +675,12 @@ impl App {
                     let size = motion::mix(28., 104., ease);
                     let art = (rect(motion::mix(8., 16., ease), motion::mix(top + 8., SONG + 16., ease), size, size), motion::mix(8., 14., ease));
                     // The cover's own colours glow through the open pill, and a light runs around it when something is done.
-                    let field = melted.filter(|_| open > 0.05 && track.is_some() && !set.look.flat).map(|m| shade::flow(&m.0, drift));
+                    let field = melted.filter(|_| open > 0.05 && track.is_some() && !set.look.flat && !set.skin.busy()).map(|m| shade::flow(&m.0, drift));
                     let run = Some(c.motion.at(EDGE, 0)).filter(|k| *k > 0. && *k < 1.).map(|k| (k, signal.unwrap_or(pal.accent)));
                     // Only while the bars stand still themselves; on their way in or out they are drawn below.
-                    let bars = (lead == Lead::Song && rest >= 1. && !side).then_some((w - 32., top + MID, pal.accent));
-                    if field.is_some() || run.is_some() || bars.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare: (art.0, art.1 * c.round), field, strength: glow * open, run, bars, sound }); }
+                    let bars = (lead == Lead::Song && rest >= 1. && !side && motif.is_none()).then_some((w - 32., top + MID, pal.accent));
+                    let motif = motif.map(|m| skin::Motif { colour: pal.accent, ..m });
+                    if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare: (art.0, art.1 * c.round), field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
                     if let (Some(_), true) = (track, seen > 0.) {
                         let (r, round) = art;
                         match cover {
@@ -700,7 +707,7 @@ impl App {
                             if let (Some(b), true) = (cover, k > 0.02) { let r = rect(w - 34., top + 11., 22., 22.); c.moved(k, (w - 23., top + MID), (0., 0.), k, |c| c.picture(b, r, 11., 1.))?; }
                             if lead == Lead::Song {
                                 x = 42.;
-                                if rest < 1. { for (i, v) in sound.iter().enumerate() { let v = 3. + 13. * v; c.fill(rect(w - 32. + i as f32 * 4.5, top + MID - v / 2., 2.5, v), 1.25, pal.accent, 0.9)?; } }
+                                if rest < 1. && motif.is_none() { for (i, v) in sound.iter().enumerate() { let v = 3. + 13. * v; c.fill(rect(w - 32. + i as f32 * 4.5, top + MID - v / 2., 2.5, v), 1.25, pal.accent, 0.9)?; } }
                             }
                             let end = if aside || lead == Lead::Song { 40. } else { 16. };
                             if lead == Lead::Timer { if let Some(k) = ring { c.ring(MID, top + MID, 7., k, pal.accent)?; } }
@@ -927,14 +934,18 @@ impl App {
         // Measured against the loudest of the last seconds, so they dance at a low volume too.
         self.loudest = loud.max(self.loudest * 0.995).max(0.01);
         let (loud, old) = (loud / self.loudest, self.sound);
+        self.beat += (loud - self.beat) * 0.25;
+        self.phase += (0.015 + 0.05 * self.beat) * self.settings.skin.speed as f32 / 50.;
+        let (moves, motif) = (self.settings.skin.moves(), (self.phase, self.beat));
         if let Some(h) = self.open {
             self.sound = [0.; 4];
-            self.beat += (loud - self.beat) * 0.25;
             self.drift += 0.012 + 0.04 * self.beat;
             // A new cover's colours pour into the old ones.
             if let Some((now, to)) = &mut self.melted { for (a, b) in now.iter_mut().flatten().zip(to.iter().flatten()) { *a += (b - *a) * 0.12; } }
             // Anything that moves draws the whole pill anyway.
-            if let (Some(m), false) = (&self.melted, self.canvas.motion.awake_in(h.0 as isize)) { self.canvas.relight(h, Some((&shade::flow(&m.0, self.drift), self.glow())), self.sound); }
+            if self.canvas.motion.awake_in(h.0 as isize) { return }
+            if self.settings.skin.busy() { if moves { self.canvas.relight(h, None, self.sound, motif); } }
+            else if let Some(m) = &self.melted { self.canvas.relight(h, Some((&shade::flow(&m.0, self.drift), self.glow())), self.sound, motif); }
             return
         }
         for (i, v) in self.sound.iter_mut().enumerate() {
@@ -942,10 +953,11 @@ impl App {
             let to = loud.powf(0.6) * (0.62 + 0.38 * (t * [7.3, 9.1, 6.1, 8.3][i] + i as f32 * 1.7).sin());
             *v += (to - *v) * if to > *v { 0.6 } else { 0.3 };
         }
-        if old.iter().zip(&self.sound).all(|(a, b)| (a - b).abs() < 0.02) { return }
+        if self.settings.skin.patterned() { if !moves { return } }
+        else if old.iter().zip(&self.sound).all(|(a, b)| (a - b).abs() < 0.02) { return }
         for b in 0..self.bars.len() { if !self.bars[b].covered && self.message(b).1 == Lead::Song {
             let h = self.bars[b].islands[1];
-            if self.canvas.motion.awake_in(h.0 as isize) || !self.canvas.relight(h, None, self.sound) { self.draw(b, Kind::Pill); }
+            if self.canvas.motion.awake_in(h.0 as isize) || !self.canvas.relight(h, None, self.sound, motif) { self.draw(b, Kind::Pill); }
         } }
     }
     fn set_open(&mut self, h: Option<HWND>) {
@@ -1418,6 +1430,7 @@ impl App {
         let code = self.notes[i].code.is_some();
         self.note_until = code.then(|| Instant::now() + Duration::from_secs_f32(CODE));
         self.arm_note(if code { 1000 } else { 7_000 });
+        if self.settings.skin.arrive != skin::Arrive::Light { self.signal(None); }
         self.say();
     }
     /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
@@ -1792,9 +1805,49 @@ impl App {
     fn restyle(&mut self) {
         self.canvas.look = self.settings.look.on(self.system);
         for b in &mut self.bars { b.palette = self.settings.look.wear(b.wall, self.system); }
+        self.hang();
         for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw_all(k); }
         self.draw_setup();
         self.animate();
+    }
+    /// Reads your picture for the pill again when it is another one, or when the words on it changed between white and black.
+    fn hang(&mut self) {
+        let name = &self.settings.skin.picture;
+        let pale = self.bars.first().is_some_and(|b| look::ink(look::dress(b.palette, &self.settings.skin).back) != WHITE);
+        if self.worn == (name.clone(), pale) { return }
+        self.worn = (name.clone(), pale);
+        self.picture = if name.is_empty() { None } else {
+            image::from_file(&HSTRING::from(store::home().join("images").join(name).as_path()), 320).and_then(|mut i| {
+                skin::tame(&mut i.bgra, pale);
+                self.canvas.bitmap(&image::Image { w: i.w + 2, h: i.h + 2, bgra: skin::framed(&i.bgra, i.w as usize) })
+            }).ok()
+        };
+    }
+    /// Windows' own window for choosing a file, which would hold up the bar if it did not have its own thread.
+    fn ask_picture(&self) {
+        let (owner, to, picked) = (self.setup.window.0 as usize, self.control.0 as usize, self.picked.clone());
+        std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let ask = || -> Result<std::path::PathBuf> {
+                let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") }])?;
+                d.Show(Some(HWND(owner as _)))?;
+                let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path = p.to_string().unwrap_or_default().into();
+                CoTaskMemFree(Some(p.0 as _));
+                Ok(path)
+            };
+            if let Ok(p) = ask() { *picked.lock().unwrap() = Some(p); let _ = PostMessageW(Some(HWND(to as _)), MSG_PICTURE, WPARAM(0), LPARAM(0)); }
+        });
+    }
+    /// Keeps a copy, so the pill still has its picture when the file is moved.
+    fn take_picture(&mut self) {
+        let Some(from) = self.picked.lock().unwrap().take() else { return };
+        if image::from_file(&HSTRING::from(from.as_path()), 32).is_err() { return self.tell("That picture can\u{2019}t be read".into()) }
+        match store::keep_picture(&from) {
+            Ok(name) => { self.settings.skin.picture = name; self.saved(); self.restyle(); }
+            Err(e) => { eprintln!("picture: {e}"); self.tell("That picture can\u{2019}t be copied".into()) }
+        }
     }
     fn open_setup(&mut self) {
         if self.bars.is_empty() { return }
@@ -1820,7 +1873,7 @@ impl App {
         if self.busy(self.setup.window) { return }
         let Some(b) = self.setup_bar() else { return };
         let (s, area, pal, wall) = (b.scale, b.area, b.palette, b.wall);
-        (self.setup.wall, self.setup.system) = (wall, self.system);
+        (self.setup.wall, self.setup.system) = (wall, self.system); self.setup.picture = self.picture.clone();
         self.canvas.motion.window = self.setup.window.0 as isize;
         let ht = self.canvas.motion.to(setup::TALL, 0, self.setup.height(&self.settings), FOLD);
         let (w, h) = ((setup::WIDTH * s) as i32, (ht * s) as i32);
@@ -1838,7 +1891,15 @@ impl App {
             Pick(Pick::Mode, i) => look.mode = look::MODES[i].0,
             // Your own starts from the colour that is there.
             Pick(Pick::Accent, i) => look.accent = match i { 0 => look::Accent::Wallpaper, 1 => look::Accent::Windows, _ if matches!(look.accent, look::Accent::Own(_)) => return, _ => setup::own(if look.accent == look::Accent::Windows { self.system.accent } else { self.setup.wall.accent }) },
-            Slide(p, v) => { setup::set(look, p, v); self.restyle(); if self.setup.slide.is_none() { self.saved(); } return } // a drag is saved when it ends
+            Slide(p, v) => { setup::set(&mut self.settings, p, v); self.restyle(); if self.setup.slide.is_none() { self.saved(); } return } // a drag is saved when it ends
+            Skin(i) => { let s = &mut self.settings; skin::wear(&mut s.skin, &mut s.mine, i); }
+            Pick(Pick::Pattern, i) => self.settings.skin.pattern = skin::PATTERNS[i].0,
+            Pick(Pick::Colour, i) => { let from = self.setup.wall.accent; let k = &mut self.settings.skin; k.accent = (i == 1).then(|| k.accent.unwrap_or(setup::bytes(from))); }
+            Pick(Pick::Ground, i) => { let from = self.setup.wall.accent; let k = &mut self.settings.skin; k.ground = (i == 1).then(|| k.ground.unwrap_or([(image::hsv(from[0], from[1], from[2]).0 * 359.) as u32, 40])); }
+            Pick(Pick::Arrive, i) => { self.settings.skin.arrive = skin::ARRIVALS[i].0; self.signal(Default::default()); } // shows it at once
+            Pick(Pick::Picture, 0) => return self.ask_picture(),
+            Pick(Pick::Picture, _) => self.settings.skin.picture.clear(),
+            Pick(Pick::Fit, i) => self.settings.skin.fit = skin::FITS[i].0,
             Flip(Flip::Depth) => look.flat ^= true,
             Pick(Pick::Edge, i) => self.stand(store::EDGES[i].0),
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
@@ -2289,6 +2350,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_TRAY if w.0 == 1 => a.read_signs(),
         MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
+        MSG_PICTURE => a.take_picture(),
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
         MSG_BOARD => {
             if a.read_numbers() { a.draw_all(Kind::Clock); }
@@ -2563,10 +2625,11 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), picked: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
+        if !app.settings.skin.picture.is_empty() { app.hang(); app.draw_all(Kind::Pill); }
         // Known before the quick controls open, so they open at their full height.
         for b in &app.bars { let _ = app.control_status.send(status::Cmd::ReadBrightness(b.monitor.0 as isize)); }
         app.arm_clock();

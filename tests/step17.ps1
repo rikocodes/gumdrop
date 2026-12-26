@@ -26,7 +26,7 @@ try {
   Tap $set 9; Tap $set 9; Tap $set 32; Pump 500; Shot 'bar-page' $set 20
   "page changed: $([bool](Named $set 'Bar, page, chosen'))"; Pick 'Names next to the icons*'; "names saved: $((Saved).options -contains 'names')"
   Pick 'Edge of the screen, Left*'; Pump 600; "edge saved: $((Saved).edge), still open: $([N]::IsWindowVisible($set))"; Pick 'Edge of the screen, Bottom*'; Pick 'Edge of the screen, Top*'
-  Pick 'Clock and tray, page*'; Shot 'clock-page' $set 20; Pick 'Show seconds*'; Pump 400; "seconds saved: $((Saved).options -contains 'seconds')"; Pick 'Show seconds*'
+  Pick 'Clock, tray, page*'; Shot 'clock-page' $set 20; Pick 'Show seconds*'; Pump 400; "seconds saved: $((Saved).options -contains 'seconds')"; Pick 'Show seconds*'
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "processor while it stands open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $set 27; Pump 500; "escape closes it: $(-not [N]::IsWindowVisible($set))"
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "and once it is closed: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))%"

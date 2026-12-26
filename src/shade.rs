@@ -7,7 +7,7 @@ pub struct Pixels<'a> { pub bytes: &'a mut [u8], pub stride: usize, pub w: usize
 pub struct Shape { pub l: f32, pub t: f32, pub r: f32, pub b: f32, pub radius: f32 }
 impl Shape {
     /// How far a point is outside the outline. Inside is negative.
-    fn far(&self, x: f32, y: f32) -> f32 {
+    pub fn far(&self, x: f32, y: f32) -> f32 {
         let (cx, cy) = ((self.l + self.r) / 2., (self.t + self.b) / 2.);
         let (qx, qy) = ((x - cx).abs() - (self.r - cx - self.radius), (y - cy).abs() - (self.b - cy - self.radius));
         qx.max(0.).hypot(qy.max(0.)) + qx.max(qy).min(0.) - self.radius

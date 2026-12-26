@@ -1,5 +1,5 @@
 //! How everything looks: dark or light, which colour, and how see-through and round it is.
-use crate::{image::{hsv, rgb, Palette}, motion::mix};
+use crate::{image::{hsv, rgb, Palette}, motion::mix, skin::Skin};
 use windows::{core::*, Win32::System::Registry::*};
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -45,6 +45,12 @@ impl Look {
         Palette { back, accent: readable(from, back) }
     }
 }
+/// The pill's own colours, where its style has them.
+pub fn dress(p: Palette, k: &Skin) -> Palette {
+    let back = k.ground.map_or(p.back, |[h, v]| rgb(h as f32 / 360., 0.7, v as f32 / 100. * 0.34));
+    let accent = k.accent.map_or(p.accent, |c| c.map(|c| c as f32 / 255.));
+    Palette { back, accent: readable(accent, back) }
+}
 fn bright(c: [f32; 3]) -> f32 { let c = c.map(|c| c.max(0.).powf(2.2)); c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722 }
 pub fn contrast(a: [f32; 3], b: [f32; 3]) -> f32 { let (a, b) = (bright(a) + 0.05, bright(b) + 0.05); a.max(b) / a.min(b) }
 /// For words and signs on `back`.
@@ -70,6 +76,10 @@ mod tests {
         for (name, l) in LOOKS { for mode in [Mode::Dark, Mode::Light] { for tint in [l.tint, 0, 100] { for accent in [Accent::Wallpaper, Accent::Windows, Accent::Own([0, 0, 90]), Accent::Own([255, 255, 0]), Accent::Own([255; 3])] { for h in 0..12 {
             let p = Look { mode, tint, accent, ..l }.wear(wall(h as f32 / 12., 0.55), SYSTEM);
             assert!(contrast(p.accent, p.back) >= 4.5 && contrast(ink(p.back), p.back) >= 7., "{name} {mode:?} {tint} {accent:?} {p:?}");
+            for ground in [None, Some([h * 30, 0]), Some([h * 30, 100])] { for own in [None, Some([0, 0, 90]), Some([255, 214, 10])] {
+                let p = dress(p, &Skin { ground, accent: own, ..Default::default() });
+                assert!(contrast(p.accent, p.back) >= 4.5 && contrast(ink(p.back), p.back) >= 7., "{ground:?} {own:?} {p:?}");
+            } }
         } } } } }
     }
 }
