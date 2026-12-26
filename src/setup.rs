@@ -199,6 +199,7 @@ impl Setup {
                 let v = c.motion.to(FILL, n, v, if held { (0.05, 0.) } else { GLIDE }).clamp(0., 1.);
                 if *p == Slide::Hue {
                     let w = (TRACK.1 - TRACK.0) / 48.;
+                    for x in [TRACK.0, TRACK.1] { c.fill(rect(x - 4., mid - 4., 8., 8.), 4., rgb(0., 0.75, 0.95), 1.)?; }
                     for i in 0..48 { let x = TRACK.0 + i as f32 * w; c.fill(rect(x, mid - 4., w + 0.5, 8.), 0., rgb(i as f32 / 48., 0.75, 0.95), 1.)?; }
                     let (x, k) = (TRACK.0 + (TRACK.1 - TRACK.0) * v, 9. + near);
                     c.fill(rect(x - k - 1., mid - k - 1., k * 2. + 2., k * 2. + 2.), k + 1., [0.; 3], 0.25)?;
