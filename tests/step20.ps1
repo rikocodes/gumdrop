@@ -5,6 +5,16 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase
 $A = [System.Windows.Automation.AutomationElement]
 function Named($h, $like) { $A::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $like } | Select-Object -First 1 }
 function Pick($like, $wait = 700) { $n = Named $set $like; if (-not $n) { "FAIL no '$like' on the page"; return }; $r = $n.Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96; Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Pump $wait }
+function Open-Page {
+  $script:set = [N]::Of($bar.Id, 'BarSettings', '')[0]; $find = [N]::Of($bar.Id, 'BarSearch', '')[0]
+  (Named (Island 'Apps' $b) 'Start').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Pump 600
+  foreach ($c in 'gumdrop set'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Pump 600; Tap $find 13; Pump 900; Pick 'Pill, page*'
+}
+function To-End { foreach ($i in 1..12) { [void][N]::PostMessageW($set, 0x20A, [IntPtr](-120 * 65536), [IntPtr]0) }; Pump 700 }
+# Presses a slider at one place and drags it to another, both from 0 to 1. It is still held afterwards.
+function Drag($like, $from, $to) { $r = (Named $set $like).Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96; $y = ($r.Y + $r.Height / 2 - $o.T) / $k; $x = { param($v) ($r.X - $o.L) / $k + 10 + ($r.Width / $k - 20) * $v }
+  $p = At $set (& $x $from) $y; [N]::Send($set, 0x201, 1, $p[0], $p[1]); Pump 100; $p = $script:p = At $set (& $x $to) $y; [N]::Send($set, 0x200, 1, $p[0], $p[1]); Pump 150 }
+function Drop { [N]::Send($set, 0x202, 0, $p[0], $p[1]); Pump 1200 }
 function Say($what, $ok) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" }
 # Now and then the pill was missing from a picture, and nobody knows why yet.
 function Now($name) { $h = Island 'Now' $b; Shot "$name-pill" $h 10; $i = [System.Drawing.Bitmap]::FromFile("$Out\$name-pill.png"); $c = $i.GetPixel($i.Width / 2, 20).ToArgb(); $i.Dispose(); if ($c -eq $back.BackColor.ToArgb()) { "FAIL no pill in $name, visible: $([N]::IsWindowVisible($h))" } }
@@ -14,16 +24,13 @@ New-Item -ItemType Directory -Force "$box\images" | Out-Null
 $i = New-Object System.Drawing.Bitmap 600, 300; $g = [System.Drawing.Graphics]::FromImage($i); $g.Clear([System.Drawing.Color]::SteelBlue); $g.FillEllipse([System.Drawing.Brushes]::Gold, 220, 60, 160, 160); $g.FillRectangle([System.Drawing.Brushes]::SeaGreen, 0, 210, 600, 90); $g.Dispose(); $i.Save("$box\images\sun.png"); $i.Dispose()
 try {
   Settings @{ edge = 'top'; brought = $true; apps = $Own }; $back.Show(); Start-Bar
-  $set = [N]::Of($bar.Id, 'BarSettings', '')[0]; $find = [N]::Of($bar.Id, 'BarSearch', '')[0]
-  (Named (Island 'Apps' $b) 'Start').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Pump 600
-  foreach ($c in 'gumdrop set'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Pump 600; Tap $find 13; Pump 900
-  Pick 'Pill, page*'; Shot 'pill-plain' $set 20; Now 'plain'
+  Open-Page; Shot 'pill-plain' $set 20; Now 'plain'
   foreach ($s in @('Channel', 'dots', 'static'), @('Resonance', 'threads', 'rings')) {
     Pick "$($s[0]), pill style*"; $p = (Saved).pill; Say "$($s[0]) saved: $($p.pattern), $($p.accent), $($p.arrive)" ($p.pattern -eq $s[1] -and $p.arrive -eq $s[2]); Shot "pill-$($s[0])" $set 20; Now $s[0]
   }
   Pick 'Pattern, Stripes*'; Say 'a change becomes Yours' ((Named $set 'Yours, pill style, chosen') -and (Saved).pill.pattern -eq 'stripes'); Shot 'pill-yours' $set 20; Now 'yours'
   Pick 'Plain, pill style*'; Say 'back to plain' ((Saved).pill.pattern -eq 'none'); Pick 'Yours, pill style*'; Say 'Yours is still there' ((Saved).pill.pattern -eq 'stripes')
-  foreach ($i in 1..9) { [void][N]::PostMessageW($set, 0x20A, [IntPtr](-120 * 65536), [IntPtr]0) }; Pump 700; Shot 'pill-end' $set 20 # to the end of the page
+  To-End; Shot 'pill-end' $set 20 # to the end of the page
   Pick 'When news arrives, Static*' 0; Now 'news-static'; Say 'arrival changed' ((Saved).pill.arrive -eq 'static'); Pump 1500; Pick 'When news arrives, Rings*' 0; Now 'news-rings'; Say 'arrival saved' ((Saved).pill.arrive -eq 'rings')
   $c = (Get-Process -Id $bar.Id).CPU; Pump 5000; "     processor while the page stands open: $([math]::Round(((Get-Process -Id $bar.Id).CPU - $c) / 5 * 100, 1))% of one core"
   Tap $set 27; Pump 500
@@ -49,6 +56,10 @@ try {
   }
   Stop-Bar; Settings @{ edge = 'top'; brought = $true; apps = $Own; pill = @{ pattern = 'none'; picture = 'ball.gif'; show = 100; blur = 40; big = 70; across = 30 } }; Start-Bar; Pump 1500
   foreach ($n in 1..3) { Now "blur-gif-$n"; Pump 170 }; Say 'a blurred and moved GIF still plays' ((Differ 'blur-gif-1-pill' 'blur-gif-2-pill') -or (Differ 'blur-gif-2-pill' 'blur-gif-3-pill'))
+  # The same four with the sliders themselves.
+  Open-Page; To-End; Shot 'pill-sliders' $set 20
+  foreach ($k in @('Picture size', 'big', 20), @('Left and right', 'across', 80), @('Up and down', 'down', 10), @('Picture blur', 'blur', 80)) { Drag "$($k[0]),*" 0.5 ($k[2] / 100); Now "held-$($k[1])"; Drop; $v = (Saved).pill.($k[1]); Say "$($k[0]) saved: $v" ([Math]::Abs($v - $k[2]) -le 1) }
+  foreach ($n in 1..3) { Now "let-go-$n"; Pump 170 }; Say 'the GIF plays on after the blur slider' ((Differ 'let-go-1-pill' 'let-go-2-pill') -or (Differ 'let-go-2-pill' 'let-go-3-pill')); Tap $set 27; Pump 500
   # A window over the whole screen hides the bar, and then nothing has to move.
   $full = New-Object System.Windows.Forms.Form -Property @{ Text = 'Full'; FormBorderStyle = 'None'; StartPosition = 'Manual'; Bounds = $b; BackColor = 'Black' }; $full.Show(); $full.Activate(); Pump 2500
   if ([N]::IsWindowVisible((Island 'Now' $b))) { '     not checked: the bar did not hide' } else { $c = Spent; Say "hidden: $c ms in 5 s" ($c -lt 15) }; $full.Close(); Pump 1500
