@@ -8,11 +8,14 @@ type Manager = GlobalSystemMediaTransportControlsSessionManager;
 type Session = GlobalSystemMediaTransportControlsSession;
 type Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
+pub use windows::Media::MediaPlaybackAutoRepeatMode as Repeat;
 pub type Lyrics = Vec<(u32, String)>;
 #[derive(Clone)]
 pub struct Track {
     pub title: String, pub artist: String, pub playing: bool, pub length: u32,
     pub cover: Option<Arc<Image>>, pub lyrics: Arc<Lyrics>,
+    /// What the player lets others change. Nothing for shuffle and repeat when it does not.
+    pub seeks: bool, pub shuffle: Option<bool>, pub repeat: Option<Repeat>,
     /// Position in ms at a moment, when the player reports one.
     at: Option<(u32, Instant)>,
 }
@@ -20,6 +23,7 @@ impl Track {
     pub fn position(&self) -> Option<u32> {
         self.at.map(|(ms, t)| if self.playing { ms + t.elapsed().as_millis() as u32 } else { ms })
     }
+    pub fn jump(&mut self, ms: u32) { self.at = Some((ms, Instant::now())); }
     /// The line being sung, and how long until the next one.
     pub fn line(&self) -> (Option<&str>, Option<u32>) {
         let Some(now) = self.position() else { return (None, None) };
@@ -28,7 +32,7 @@ impl Track {
     }
 }
 
-pub enum Cmd { Session, Song, State, Lyrics(String, Lyrics), Toggle, Next, Previous }
+pub enum Cmd { Session, Song, State, Lyrics(String, Lyrics), Toggle, Next, Previous, Seek(u32), Shuffle, Repeat }
 pub type Shared = Arc<Mutex<Option<Track>>>;
 
 /// Posts `msg` to `notify` whenever the shared track changes.
@@ -71,6 +75,10 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, changed: impl Fn()) -> 
             Cmd::Toggle => { let _ = s.TryTogglePlayPauseAsync(); continue }
             Cmd::Next => { let _ = s.TrySkipNextAsync(); continue }
             Cmd::Previous => { let _ = s.TrySkipPreviousAsync(); continue }
+            Cmd::Shuffle => { if let Some(on) = track.as_ref().and_then(|t| t.shuffle) { let _ = s.TryChangeShuffleActiveAsync(!on); } continue }
+            Cmd::Repeat => { if let Some(r) = track.as_ref().and_then(|t| t.repeat) { let _ = s.TryChangeAutoRepeatModeAsync(after(r)); } continue }
+            // Some players tell their new position late. When this one refuses, the old position is shown again.
+            Cmd::Seek(ms) => { let went = s.TryChangePlaybackPositionAsync(ms as i64 * 10_000).and_then(|o| o.join()).unwrap_or(false); if let (true, Some(t)) = (went, &mut track) { t.jump(ms) } }
             Cmd::Lyrics(key, l) => match &mut track { Some(t) if song_key(t) == key => t.lyrics = Arc::new(l), _ => continue },
             Cmd::Session | Cmd::Song => {
                 let new = song(s).ok();
@@ -89,6 +97,8 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, changed: impl Fn()) -> 
     }
     Ok(())
 }
+/// Off, everything, this song, and off again.
+fn after(r: Repeat) -> Repeat { match r { Repeat::None => Repeat::List, Repeat::List => Repeat::Track, _ => Repeat::None } }
 fn song_key(t: &Track) -> String { format!("{}\n{}", t.artist, t.title) }
 
 fn song(s: &Session) -> Result<Track> {
@@ -99,10 +109,16 @@ fn song(s: &Session) -> Result<Track> {
         let stream = p.Thumbnail()?.OpenReadAsync()?.join()?;
         image::from_stream(&unsafe { CreateStreamOverRandomAccessStream::<_, IStream>(&stream)? }, 160)
     })();
-    Ok(Track { title, artist: p.Artist()?.to_string(), playing: false, length: 0, cover: cover.ok().map(Arc::new), lyrics: Default::default(), at: None })
+    Ok(Track { title, artist: p.Artist()?.to_string(), playing: false, length: 0, seeks: false, shuffle: None, repeat: None, cover: cover.ok().map(Arc::new), lyrics: Default::default(), at: None })
 }
 fn timing(s: &Session, t: &mut Track) {
-    t.playing = s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).is_ok_and(|p| p == Status::Playing);
+    let info = s.GetPlaybackInfo();
+    t.playing = info.as_ref().is_ok_and(|p| p.PlaybackStatus().is_ok_and(|p| p == Status::Playing));
+    let can = info.as_ref().ok().and_then(|p| p.Controls().ok());
+    let (can, info) = (can.as_ref(), info.as_ref().ok());
+    t.seeks = can.is_some_and(|c| c.IsPlaybackPositionEnabled().unwrap_or(false));
+    t.shuffle = can.filter(|c| c.IsShuffleEnabled().unwrap_or(false)).map(|_| info.and_then(|p| p.IsShuffleActive().ok()?.Value().ok()).unwrap_or(false));
+    t.repeat = can.filter(|c| c.IsRepeatEnabled().unwrap_or(false)).map(|_| info.and_then(|p| p.AutoRepeatMode().ok()?.Value().ok()).unwrap_or(Repeat::None));
     let Ok(l) = s.GetTimelineProperties() else { return };
     let ms = |d: Result<windows::Foundation::TimeSpan>| d.map_or(0, |d| (d.Duration / 10_000).max(0) as u32);
     t.length = ms(l.EndTime());
@@ -147,11 +163,14 @@ mod tests {
     #[test] fn lyrics() {
         let l = parse("[ar:Someone]\n[00:10.00] one\n[01:02.50] two\nnoise\n[01:05.00]");
         assert_eq!(l, vec![(10_000, "one".into()), (62_500, "two".into()), (65_000, "".into())]);
-        let mut t = Track { title: "".into(), artist: "".into(), playing: false, length: 1, cover: None, lyrics: Arc::new(l), at: Some((5_000, Instant::now())) };
+        let mut t = Track { title: "".into(), artist: "".into(), playing: false, length: 1, seeks: false, shuffle: None, repeat: None, cover: None, lyrics: Arc::new(l), at: Some((5_000, Instant::now())) };
         assert_eq!(t.line(), (None, Some(5_000)));
         t.at = Some((62_500, Instant::now()));
         assert_eq!(t.line(), (Some("two"), Some(2_500)));
         t.at = Some((70_000, Instant::now()));
         assert_eq!(t.line(), (None, None));
+        t.jump(10_500);
+        assert_eq!(t.line(), (Some("one"), Some(52_000)));
     }
+    #[test] fn repeat() { assert_eq!([Repeat::None, Repeat::List, Repeat::Track].map(after), [Repeat::List, Repeat::Track, Repeat::None]); }
 }
