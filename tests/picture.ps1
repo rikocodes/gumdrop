@@ -23,13 +23,18 @@ try {
   Click $clock ((End-Of $clock) - 8) 20; Pump 1800; Shot 'board' $board; Click $clock ((End-Of $clock) - 8) 20; Leave $clock; Pump 500
   if (-not $NoSong) {
     [Pw]::Tell($hub, "Maya`nI'll be there in ten minutes"); Pump 6000
-    $player.PlaybackSession.Position = [TimeSpan]::FromSeconds(74); Pump 500; Move-To $pill 100 20; Pump 1500; Shot 'pill' $pill; Leave $pill; Pump 500
+    $player.PlaybackSession.Position = [TimeSpan]::FromSeconds(74); Pump 500; 
+    # The way Win+N opens it, on the screen with the mouse. A mouse that is only pretended can leave again at once.
+    $pill = Island 'Now' ([System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).Bounds)
+    [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200
+    # It opens on the list of notifications, which has real ones too. This goes back to the week.
+    Click $pill (101 * $Size / 100) (269 * $Size / 100); Pump 1200; Shot 'pill' $pill; [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 600
   }
   [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; "search open: $([N]::IsWindowVisible($find))"; foreach ($c in '(240 + 60) / 4'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1); Pump 40 }; Pump 1500; Shot 'search' $find
   Tap $find 27; Pump 400
   # The settings window in three looks.
   Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase; $A = [System.Windows.Automation.AutomationElement]; $set = [N]::Of($bar.Id, 'BarSettings', '')[0]
-  [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; foreach ($c in 'gumdrop set'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Pump 700; Tap $find 13; Pump 1200
+  [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; foreach ($c in 'gumdrop set'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Pump 700; Tap $find 13; Pump 2200
   foreach ($l in 'Paper', 'Candy', 'Gumdrop') {
     $r = ($A::FromHandle($set).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like "$l, look*" } | Select-Object -First 1).Current.BoundingRectangle; $o = [N]::Rect($set); $k = [N]::GetDpiForWindow($set) / 96
     Click $set (($r.X + $r.Width / 2 - $o.L) / $k) (($r.Y + $r.Height / 2 - $o.T) / $k); Leave $set; Pump 1500; Shot "look-$l" $set
