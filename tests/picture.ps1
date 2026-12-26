@@ -1,39 +1,30 @@
-# Takes the picture for the readme: the pill with a song, and the board, with made-up content on a plain background.
-# With -Swap it closes the Gumdrop that is running first, and starts it again at the end. About 30 seconds.
-param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\picture", [switch]$Swap)
-$Exe = [IO.Path]::GetFullPath($Exe); $Out = [IO.Path]::GetFullPath($Out)
-# The helpers and the made-up song are the ones light.ps1 uses.
-$light = Get-Content "$PSScriptRoot\light.ps1" -Raw -Encoding UTF8
-. ([scriptblock]::Create($light.Substring($light.IndexOf('Add-Type -AssemblyName'), $light.IndexOf("if ([F]::FindWindow('BarControl'") - $light.IndexOf('Add-Type -AssemblyName'))))
-Add-Type 'using System;using System.Runtime.InteropServices;public class Q{[DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);[DllImport("user32.dll")]public static extern bool PostThreadMessage(uint t,uint m,IntPtr w,IntPtr l);}'
-$real = [F]::FindWindow('BarControl', $null); $again = $null
-if ($real -ne [IntPtr]::Zero) {
-  if (-not $Swap) { 'another bar is running, not touching it'; exit 1 }
-  $p = 0; $t = [Q]::GetWindowThreadProcessId($real, [ref]$p); $old = Get-Process -Id $p; $again = $old.Path
-  [void][Q]::PostThreadMessage($t, 0x12, [IntPtr]0, [IntPtr]0); [void]$old.WaitForExit(5000); Pump 1000
-}
-$from = $light.IndexOf('$box = Join-Path'); $to = $light.IndexOf('$player = $null; $mouse')
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-picture-$PID"; $keep = $env:GUMDROP_HOME
-. ([scriptblock]::Create($light.Substring($from, $to - $from)))
-$player = $null; $mouse = [System.Windows.Forms.Cursor]::Position; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $day = (Get-Date).ToString('yyyy-MM-dd'); $next = (Get-Date).AddDays(1).ToString('yyyy-MM-dd')
-@{ brought = $true; size = 130; city = 'London'; bar = @('processor', 'memory', 'weather', 'date'); clocks = @('America/New_York', 'Asia/Tokyo')
-  apps = @(@{ app = "|$env:WINDIR\System32\notepad.exe"; name = 'Notepad' })
+# Takes the pictures for the readme from a second bar with made-up content. It never closes the bar in use or touches the mouse. About 30 seconds.
+# With -NoSong it leaves out the pill, so it can run while other music plays.
+# Each window is photographed by itself, so nothing else on the screen gets in. Look at them before you share them: apps.png also shows the apps that are open.
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\picture", [int]$Size = 160, [switch]$NoSong)
+. "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
+# The made-up song is the one light.ps1 uses.
+$light = Get-Content "$PSScriptRoot\light.ps1" -Raw -Encoding UTF8; $from = $light.IndexOf('[void][Reflection.Assembly]::LoadWithPartialName'); $to = $light.IndexOf('$player = $null; $mouse')
+$player = $null; . ([scriptblock]::Create($light.Substring($from, $to - $from)))
+[void][Type]::GetType('Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime')
+$manager = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+if (-not $NoSong -and @($manager.GetSessions() | Where-Object { "$($_.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing' }).Count) { 'other music is playing, not touching it'; exit 1 }
+Add-Type 'using System;using System.Runtime.InteropServices;public class Pw{[StructLayout(LayoutKind.Sequential)]struct D{public IntPtr What;public int Size;public IntPtr Data;}[DllImport("user32.dll")]public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);[DllImport("user32.dll")]static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,ref D d);public static void Tell(IntPtr h,string s){var b=System.Text.Encoding.Unicode.GetBytes(s);var p=Marshal.AllocHGlobal(b.Length);Marshal.Copy(b,0,p,b.Length);var d=new D{What=IntPtr.Zero,Size=b.Length,Data=p};SendMessageW(h,0x4A,IntPtr.Zero,ref d);Marshal.FreeHGlobal(p);}}'
+function Shot($name, $h) { $r = [N]::Rect($h); $e = [N]::Edge($h); $i = New-Object System.Drawing.Bitmap ($r.R - $r.L + 2 * $e), ($r.B - $r.T + 2 * $e); $g = [System.Drawing.Graphics]::FromImage($i); $dc = $g.GetHdc(); [void][Pw]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $g.Dispose(); $i.Save("$Out\$name.png"); "$name $($i.Width)x$($i.Height), edge $e"; $i.Dispose() }
+$next = (Get-Date).AddDays(1).ToString('yyyy-MM-dd'); $day = (Get-Date).ToString('yyyy-MM-dd'); $win = "|$env:windir"
+Settings @{ edge = 'top'; brought = $true; size = $Size; city = 'London'; bar = @('memory', 'weather', 'date'); clocks = @('America/New_York', 'Asia/Tokyo')
+  apps = @(@{ app = "$win\explorer.exe"; name = 'File Explorer' }, @{ app = "$win\System32\notepad.exe"; name = 'Notepad' }, @{ app = "$win\System32\charmap.exe"; name = 'Character Map' }, @{ app = "$win\regedit.exe"; name = 'Registry Editor' })
   todos = @(@{ text = 'Buy milk'; done = $false }, @{ text = 'Send the invoice'; done = $false }, @{ text = 'Book the train'; done = $true })
-  events = @(@{ title = 'Dentist'; at = "$next 10:15" }, @{ title = 'Walk'; at = "$next 17:00" }) } | ConvertTo-Json -Depth 5 | ForEach-Object { [IO.File]::WriteAllText("$box\settings.json", $_) }
-# One row short of the whole screen, because the bar steps aside for a full-screen window.
-$back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; Bounds = (New-Object System.Drawing.Rectangle $b.Left, ($b.Top + 1), $b.Width, ($b.Height - 1)) }
-$back.Add_Paint({ param($s, $e) $r = $s.ClientRectangle; $e.Graphics.FillRectangle((New-Object System.Drawing.Drawing2D.LinearGradientBrush $r, ([System.Drawing.Color]::FromArgb(255, 196, 140)), ([System.Drawing.Color]::FromArgb(150, 70, 130)), 60.0), $r) })
-function Whole($name) { $i = New-Object System.Drawing.Bitmap $b.Width, ($b.Height - 1); $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Left, $b.Top + 1, 0, 0, $i.Size); $g.Dispose(); $i.Save("$Out\$name.png"); $i.Dispose() }
-function Away { [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($b.Left + 1200), ($b.Top + 500); Pump 500 }
+  events = @(@{ title = 'Cinema with Sam'; at = "$day 20:30" }, @{ title = 'Dentist'; at = "$next 10:15" }, @{ title = 'Walk'; at = "$next 17:00" }) }
 try {
-  $back.Show(); $back.Activate(); Start-Song; Away; Start-Bar; Pump 5000
-  $pill = [F]::Island('Now', $b.Left, $b.Right); $clock = [F]::Island('Clock', $b.Left, $b.Right); $k = [F]::GetDpiForWindow($clock) / 96
-  Whole 'rest'
-  Point-At $pill 100 20; Pump 1500; Whole 'pill'; Away; Pump 800
-  $r = [F]::Rect($clock); Point-At $clock (($r.R - $r.L) / $k - 28) 20; Click; Pump 2500; Whole 'board'; [F]::Tap($ESC); Pump 300
-  "pictures in $Out"
-} finally {
-  [System.Windows.Forms.Cursor]::Position = $mouse; if ($player) { $player.Dispose() }; if ($bar -and -not $bar.HasExited) { Stop-Process -Id $bar.Id -Force }; Pump 1500; $back.Close()
-  Remove-Item -Recurse -Force $box -ErrorAction SilentlyContinue
-  if ($again) { Remove-Item Env:GUMDROP_HOME -ErrorAction SilentlyContinue; Start-Process $again; 'started your own again' } else { $env:GUMDROP_HOME = $keep }
-}
+  if (-not $NoSong) { Start-Song; $player.CommandManager.ShuffleBehavior.EnablingRule = 'Always'; $player.CommandManager.AutoRepeatModeBehavior.EnablingRule = 'Always'; Pump 1500 }; Start-Bar; Pump 5000
+  $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]; $pill = Island 'Now' $b; $clock = Island 'Clock' $b; $apps = Island 'Apps' $b; $find = [N]::Of($bar.Id, 'BarSearch', '')[0]; $board = [N]::Of($bar.Id, 'BarBoard', '')[0]
+  if (-not $NoSong) { Shot 'rest' $pill }; Shot 'clock' $clock; Shot 'apps' $apps
+  Click $clock ((End-Of $clock) - 8) 20; Pump 1800; Shot 'board' $board; Click $clock ((End-Of $clock) - 8) 20; Leave $clock; Pump 500
+  if (-not $NoSong) {
+    [Pw]::Tell($hub, "Maya`nI'll be there in ten minutes"); Pump 6000
+    $player.PlaybackSession.Position = [TimeSpan]::FromSeconds(74); Pump 500; Move-To $pill 100 20; Pump 1500; Shot 'pill' $pill; Leave $pill; Pump 500
+  }
+  [void][N]::PostMessageW($hub, 0x8003, [IntPtr]0, [IntPtr]0); Pump 700; "search open: $([N]::IsWindowVisible($find))"; foreach ($c in '(240 + 60) / 4'.ToCharArray()) { [void][N]::PostMessageW($find, 0x102, [IntPtr][int]$c, [IntPtr]1); Pump 40 }; Pump 1500; Shot 'search' $find
+  if ($bar.HasExited) { "BAR CRASHED, code $($bar.ExitCode)" }
+} finally { Stop-Bar; if ($player) { $player.Dispose() }; Remove-Item -Recurse $box -ErrorAction SilentlyContinue }
