@@ -68,7 +68,7 @@ impl Setup {
                 let mut v = vec![Row::Looks, Row::Pick(Pick::Mode, "Brightness", words(&["Dark", "Light", "Like Windows"]), l.mode as usize),
                     Row::Pick(Pick::Accent, "Colour", words(&["Wallpaper", "Windows", "My own"]), match l.accent { Accent::Wallpaper => 0, Accent::Windows => 1, Accent::Own(_) => 2 })];
                 if matches!(l.accent, Accent::Own(_)) { v.extend([Row::Slide(Slide::Hue, "My colour"), Row::Slide(Slide::Strength, "How strong")]); }
-                v.extend([Row::Slide(Slide::Tint, "Background tint"), Row::Slide(Slide::Clear, "See-through"), Row::Slide(Slide::Corners, "Round corners"), Row::Flip(Flip::Depth, "Depth and glow".into(), "Deeper shadows, and the colours of the song in the pill", !l.flat)]);
+                v.extend([Row::Slide(Slide::Tint, "Background tint"), Row::Slide(Slide::Clear, "Frosted glass"), Row::Slide(Slide::Corners, "Round corners"), Row::Flip(Flip::Depth, "Depth and glow".into(), "Deeper shadows, and the colours of the song in the pill", !l.flat)]);
                 v
             }
             1 => {

@@ -1,5 +1,5 @@
 //! One shared canvas for every island. It is drawn only when something changed, then handed to Windows.
-use crate::{image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}};
+use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*}, UI::WindowsAndMessaging::*}};
 pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
@@ -10,6 +10,7 @@ pub struct Canvas {
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
     pub motion: Motion, pub hold: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
+    frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
 /// What the shaders add to a finished picture: clouds of colour with their strength, how far a light has run around the outline, and sound bars at a place. In units.
 pub struct Light { pub outline: (Rect, f32), pub spare: (Rect, f32), pub field: Option<Field>, pub strength: f32, pub run: Option<(f32, [f32; 3])>, pub bars: Option<(f32, f32, [f32; 3])>, pub sound: [f32; 4] }
@@ -36,7 +37,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0. })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -65,6 +66,7 @@ impl Canvas {
             self.rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: size.cx, bottom: size.cy })?;
             self.rt.SetDpi(96. * scale, 96. * scale);
             self.rt.BeginDraw();
+            self.panes.clear();
             self.rt.Clear(Some(&D2D1_COLOR_F::default()));
             self.look((1., e as f32 / scale, e as f32 / scale));
             let drawn = f(self);
@@ -83,8 +85,23 @@ impl Canvas {
                 ReleaseDC(Some(h), to);
                 return done
             }
-            self.show(h, r)
+            self.show(h, r)?;
+            let fade = self.fade;
+            self.frost.set(h, &self.panes.iter().map(|p| Pane { a: p.a * fade, ..*p }).collect::<Vec<_>>());
+            Ok(())
         }
+    }
+    /// The blur behind a plate. It ends just inside the rim, so none of it sticks out.
+    fn pane(&mut self, r: Rect, radius: f32) {
+        let ((zoom, x, y), s) = (self.view, self.last.1);
+        let k = zoom * s;
+        let p = Pane { x: r.left * k + x * s + 0.5, y: r.top * k + y * s + 0.5, w: (r.right - r.left) * k - 1., h: (r.bottom - r.top) * k - 1., radius: radius * k - 0.5, a: self.alpha };
+        if self.clear > 0.004 && !self.panes.contains(&p) { self.panes.push(p); }
+    }
+    /// The same for a picture of a whole window, whose corner is `edge` units outside.
+    pub fn panes(&mut self, all: &[Pane], edge: f32) {
+        let s = self.last.1;
+        for p in all { self.pane(rect(p.x / s - edge, p.y / s - edge, p.w / s, p.h / s), p.radius / s); }
     }
     unsafe fn show(&self, h: HWND, r: RECT) -> Result<()> {
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (self.fade * 255.) as u8, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
@@ -242,14 +259,15 @@ impl Canvas {
         let drop = edge * 0.2;
         let below = Rect { top: r.top + drop, bottom: r.bottom + drop, ..r };
         let reach = edge - drop;
+        self.pane(r, radius);
         unsafe {
-            self.rt.FillRoundedRectangle(&round(below, 0.), &self.brush([0.; 3], dark)?);
+            self.rt.FillRoundedRectangle(&round(below, 0.), &self.brush([0.; 3], dark * (1. - self.clear))?);
             // Rings instead of a blur: only the outline costs anything.
             for i in 0..reach as i32 { let k = 1. - (i as f32 + 0.5) / reach; self.rt.DrawRoundedRectangle(&round(below, i as f32 + 0.5), &self.brush([0.; 3], dark * k * k)?, 1., None); }
             let line = |a: &ID2D1GradientStopCollection| self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(0., r.top), endPoint: point(0., r.bottom) }, None, a);
             self.rt.FillRoundedRectangle(&round(r, 0.), &line(&self.stops(&[(0., pal.back.map(|c| c + if flat || light { 0. } else { 0.045 }), 1. - self.clear), (1., pal.back, 1. - self.clear)])?)?);
             let rim = round(r, -0.5);
-            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.6 * self.clear), (0.5, WHITE, 0.07 + 0.4 * self.clear), (1., WHITE, 0.05 + 0.4 * self.clear)] })?)?, 1., None);
+            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.25 * self.clear), (0.5, WHITE, 0.07 + 0.15 * self.clear), (1., WHITE, 0.05 + 0.15 * self.clear)] })?)?, 1., None);
             let lit = self.motion.at(LIGHT, 2);
             if lit > 0.01 && !flat {
                 let glow = self.stops(&[(0., pal.accent.map(|c| if light { c } else { mix(c, 1., 0.35) }), 0.85 * lit), (1., pal.accent, 0.)])?;

@@ -9,6 +9,7 @@ mod calendar;
 mod clip;
 mod day;
 mod draw;
+mod frost;
 mod image;
 mod access;
 mod clock;
@@ -107,7 +108,7 @@ impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else 
 
 struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND } // `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back
 /// A window on its way in, or the picture of one on its way out.
-struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, seconds: f32, from: (f32, f32), pieces: Vec<Rect>, pal: image::Palette }
+struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, seconds: f32, from: (f32, f32), pieces: Vec<Rect>, pal: image::Palette, panes: Vec<frost::Pane> }
 struct Drag { island: HWND, id: isize, start: f32, x: f32, moving: bool }
 // Names for the things that move.
 const WIDE: u32 = 1; const TALL: u32 = 2; const SAID: u32 = 3; const HOVER: u32 = 4; const ACTIVE: u32 = 5; const SEAT: u32 = 6; const SIZE: u32 = 7; const PRESS: u32 = 8;
@@ -813,7 +814,7 @@ impl App {
         self.canvas.hold = false;
         if let (true, Ok(shot)) = (self.canvas.motion.on, self.canvas.shot()) {
             let (at, scale) = self.canvas.last;
-            self.arriving = Some(Scene { window, at, scale, shot, k: 0., seconds, from, pieces, pal });
+            self.arriving = Some(Scene { window, at, scale, shot, k: 0., seconds, from, pieces, pal, panes: self.canvas.panes.clone() });
             self.play(0.);
             self.animate();
         } else { draw(self); }
@@ -829,7 +830,7 @@ impl App {
             self.canvas.hold = false;
             if let Ok(shot) = self.canvas.shot() {
                 let (at, scale) = self.canvas.last;
-                self.leaving = Some(Scene { window: self.ghost, at, scale, shot, k: 1., seconds: 0.11, from, pieces: vec![], pal: Default::default() });
+                self.leaving = Some(Scene { window: self.ghost, at, scale, shot, k: 1., seconds: 0.11, from, pieces: vec![], pal: Default::default(), panes: self.canvas.panes.clone() });
                 self.play(0.);
                 unsafe { let _ = ShowWindow(self.ghost, SW_SHOWNA); }
                 self.animate();
@@ -855,7 +856,7 @@ impl App {
                 let edge = e as f32 / a.scale;
                 let r = self.canvas.paint(a.window, inner, SHADE, a.scale, |c| c.moved(motion::mix(0.90, 1., k), a.from, (0., 0.), a.k * 4., |c| {
                     // Pieces with their own plate behind them would make a see-through one solid.
-                    if c.look.clear > 0 { c.piece(&a.shot, rect(-edge, -edge, w + edge * 2., h + edge * 2.), edge, a.scale); return Ok(()) }
+                    if c.look.clear > 0 { c.piece(&a.shot, rect(-edge, -edge, w + edge * 2., h + edge * 2.), edge, a.scale); c.panes(&a.panes, edge); return Ok(()) }
                     c.plate(rect(0., 0., w, h), 24., SHADE, a.pal)?;
                     for (n, p) in a.pieces.iter().enumerate() {
                         let late = n.min(7) as f32 * 0.05;
@@ -875,7 +876,7 @@ impl App {
                 if self.panel.open.is_none() && self.board.open.is_none() && self.searching.is_none() && self.setup.open.is_none() && !self.switcher.open && !self.peek.open { let _ = self.canvas.resize(self.small.0, self.small.1); }
             } else {
                 let (w, h) = ((a.at.right - a.at.left) as f32 / a.scale, (a.at.bottom - a.at.top) as f32 / a.scale);
-                let r = self.canvas.paint(self.ghost, a.at, 0., a.scale, |c| { c.moved(motion::mix(0.96, 1., a.k), a.from, (0., 0.), a.k, |c| c.piece(&a.shot, rect(0., 0., w, h), 0., a.scale)); Ok(()) });
+                let r = self.canvas.paint(self.ghost, a.at, 0., a.scale, |c| { c.moved(motion::mix(0.96, 1., a.k), a.from, (0., 0.), a.k, |c| { c.piece(&a.shot, rect(0., 0., w, h), 0., a.scale); c.panes(&a.panes, 0.) }); Ok(()) });
                 if let Err(e) = r { eprintln!("leaving: {e}"); }
                 self.leaving = Some(a);
             }
@@ -1786,7 +1787,7 @@ impl App {
     // ---- Settings ----
     /// Puts the look on everything that is on the screen.
     fn restyle(&mut self) {
-        self.canvas.look = self.settings.look;
+        self.canvas.look = self.settings.look.on(self.system);
         for b in &mut self.bars { b.palette = self.settings.look.wear(b.wall, self.system); }
         for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw_all(k); }
         self.draw_setup();
@@ -2561,7 +2562,7 @@ fn main() -> Result<()> {
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
-        app.canvas.look = app.settings.look;
+        app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
         // Known before the quick controls open, so they open at their full height.
         for b in &app.bars { let _ = app.control_status.send(status::Cmd::ReadBrightness(b.monitor.0 as isize)); }

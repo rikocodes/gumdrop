@@ -11,20 +11,23 @@ pub enum Accent { #[default] Wallpaper, Windows, Own([u8; 3]) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look { pub mode: Mode, pub accent: Accent, pub clear: u32, pub tint: u32, pub corners: u32, pub flat: bool }
 impl Default for Look { fn default() -> Self { LOOKS[0].1 } }
-pub const CLEAR: u32 = 50; // more, and words get lost over a busy window
+pub const CLEAR: u32 = 80; // more, and words get lost over a busy window
 const fn look(mode: Mode, clear: u32, tint: u32, corners: u32, flat: bool) -> Look { Look { mode, accent: Accent::Wallpaper, clear, tint, corners, flat } }
-pub const LOOKS: [(&str, Look); 5] = [("Gumdrop", look(Mode::Dark, 0, 50, 100, false)), ("Glass", look(Mode::Dark, 40, 50, 100, false)), ("Paper", look(Mode::Light, 0, 30, 60, true)), ("Ink", look(Mode::Dark, 0, 0, 60, true)), ("Candy", look(Mode::Dark, 0, 100, 100, false))];
+pub const LOOKS: [(&str, Look); 5] = [("Gumdrop", look(Mode::Dark, 0, 50, 100, false)), ("Glass", look(Mode::Dark, 60, 50, 100, false)), ("Paper", look(Mode::Light, 0, 30, 60, true)), ("Ink", look(Mode::Dark, 0, 0, 60, true)), ("Candy", look(Mode::Dark, 0, 100, 100, false))];
 
 /// What Windows itself is set to.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct System { pub light: bool, pub accent: [f32; 3] }
+pub struct System { pub light: bool, pub glass: bool, pub accent: [f32; 3] }
 pub fn system() -> System {
     let read = |place, name| { let (mut v, mut n) = (0u32, 4u32); unsafe { RegGetValueW(HKEY_CURRENT_USER, place, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok().then_some(v) };
     let c = read(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).unwrap_or(0xFFD47800).to_le_bytes(); // red comes first
-    System { light: read(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("SystemUsesLightTheme")) == Some(1), accent: [c[0], c[1], c[2]].map(|c| c as f32 / 255.) }
+    let theme = |name| read(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), name);
+    System { light: theme(w!("SystemUsesLightTheme")) == Some(1), glass: theme(w!("EnableTransparency")) != Some(0), accent: [c[0], c[1], c[2]].map(|c| c as f32 / 255.) }
 }
 
 impl Look {
+    /// Windows has a switch that turns see-through things off everywhere.
+    pub fn on(self, system: System) -> Look { if system.glass { self } else { Look { clear: 0, ..self } } }
     /// The same choices, apart from the colour, which a ready-made look leaves alone.
     pub fn same(&self, o: &Look) -> bool { Look { accent: o.accent, ..*self } == *o }
     /// Turns the colours of a picture into the ones this look draws with.
@@ -55,7 +58,7 @@ fn readable(c: [f32; 3], back: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const SYSTEM: System = System { light: true, accent: [0., 0.47, 0.83] };
+    const SYSTEM: System = System { light: true, glass: true, accent: [0., 0.47, 0.83] };
     fn wall(h: f32, s: f32) -> Palette { Palette { back: rgb(h, s, 0.11), accent: rgb(h, s, 1.) } }
     #[test] fn the_first_look_changes_nothing() {
         for h in 0..24 { for s in [0., 0.3, 0.55] {
