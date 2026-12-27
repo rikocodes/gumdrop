@@ -180,7 +180,19 @@ pub fn hide_taskbar() {
 }
 /// How the taskbar was before we hid it.
 /// The PC is locked, shows a screen saver or belongs to someone else for now.
-pub fn locked() -> bool { unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_NOT_PRESENT) } }
+pub fn locked() -> bool {
+    use windows::Win32::System::RemoteDesktop::*;
+    unsafe {
+        if SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_NOT_PRESENT) { return true }
+        // Behind the lock screen that sometimes answers 0, which means nothing, so the session is asked too.
+        let (mut p, mut n) = (PWSTR::null(), 0);
+        if WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).is_err() { return false }
+        let i = p.0 as *const WTSINFOEXW;
+        let is = n as usize >= size_of::<WTSINFOEXW>() && (*i).Level == 1 && (*i).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+        WTSFreeMemory(p.0 as _);
+        is
+    }
+}
 
 static BEFORE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Windows remembers this setting, and the watchdog does not live to undo it when the PC shuts down.
