@@ -525,6 +525,14 @@ impl App {
         if !self.bars[i].brink.is_invalid() { unsafe { let _ = ShowWindow(self.bars[i].brink, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
         for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
     }
+    /// A window that is always on top lies over the bar once it comes forward, so the bar goes back above it. Not above one that fills the screen, like a screenshot tool.
+    fn rise(&self) {
+        let front = unsafe { GetForegroundWindow() };
+        if !on_top(front) { return }
+        for b in self.bars.iter().filter(|b| !fills(front, &b.area)) {
+            for h in [b.brink].into_iter().chain(b.islands).filter(|h| !h.is_invalid()) { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
+        }
+    }
     /// Gives the time since the last call to the app that was in front, and goes on with the one of `front`.
     fn count_time(&mut self, front: HWND) {
         let playing = self.playing().is_some();
@@ -3186,6 +3194,9 @@ fn main() -> Result<()> {
         // The shell only tells about the window in front, but others can be minimized too.
         unsafe extern "system" fn parked(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) { with(App::refresh); }
         windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(parked), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        unsafe extern "system" fn raised(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) { with(|a| a.rise()); }
+        windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(raised), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        with(|a| a.rise()); // one may have come forward since the islands were made
         let _ = AddClipboardFormatListener(hub);
         desks::watch(hub, MSG_DESKS);
         shell::watch_bin(hub, MSG_BIN);
