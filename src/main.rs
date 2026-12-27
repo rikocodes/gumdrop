@@ -25,6 +25,7 @@ mod motion;
 mod notes;
 mod pad;
 mod panel;
+mod profiles;
 mod phones;
 mod search;
 mod setup;
@@ -55,7 +56,7 @@ use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Media:
 
 /// What a file is chosen for.
 #[derive(Clone, PartialEq)]
-enum Ask { Picture, Copy, Restore }
+enum Ask { Picture, Copy, Restore, Icon(String) }
 const LIP: f32 = GAP; // room for an island's shadow, which also reaches the edge of the screen
 const SHADE: f32 = 22.; // and for a window's
 const HEIGHT: f32 = 44.; // an island at rest
@@ -66,6 +67,7 @@ const OPEN: (f32, f32) = (380., 136.); // the pill when it is open
 const MID: f32 = HEIGHT / 2.;
 const ICON: f32 = 22.;
 const SLOT: f32 = 44.;
+const BIGGER: f32 = 0.4; // how much bigger an icon gets under the mouse, when that is on
 const NAME: f32 = 104.; // for the words next to an icon. Always the same, so the bar holds still while titles change
 const WHITE: [f32; 3] = [1.; 3];
 const AMBER: [f32; 3] = [1., 0.62, 0.2]; // wants something from you
@@ -677,6 +679,7 @@ impl App {
                     }
                     let (held, onto) = (drag.map(|d| d.id), drag.and_then(|d| Some(d.onto.as_ref()?.0)));
                     let badge = |a: &Item| a.windows.iter().find_map(|w| badges.get(&(w.0 as isize)));
+                    let (grow, lift) = if set.has("grow") { (BIGGER, 3.) } else { (0.07, 1.5) };
                     for (n, a) in apps.iter().enumerate() {
                         let (id, pin) = (a.id, !matches!(a.slot, Slot::Win(_)));
                         if held == Some(id) { continue }
@@ -686,7 +689,7 @@ impl App {
                         let join = c.motion.to(JOIN, id, (onto == Some(id)) as u8 as f32, GLIDE);
                         if join > 0.02 { c.moved(0.8 + 0.2 * join, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.fill(rect(x + 3., y + 3., 38., 38.), 12., pal.accent, 0.4 * join))?; }
                         let k = c.motion.from(SIZE, id, if pin { 1. } else if a.pin.is_some() { 0.8 } else { 0. }, 1., POP) * press(c, id, pressed == Hit::App(n));
-                        let up = c.motion.to(LIFT, id, if hit == Hit::App(n) && drag.is_none() { 1. } else { 0. }, GLIDE);
+                        let up = c.motion.to(LIFT, id, match hit { Hit::App(h) if drag.is_none() => match h.abs_diff(n) { 0 => 1., 1 if set.has("grow") => 0.4, _ => 0. }, _ => 0. }, GLIDE);
                         let work = busy(a);
                         draw_mark(c, id, (x, y), a.mark, front == Some(n) || work.is_some(), a.windows.len() > 1, pal.accent)?;
                         let seen = c.motion.from(WORK, id, 0., work.is_some() as u8 as f32, TOUCH);
@@ -698,7 +701,7 @@ impl App {
                             c.fill(rect(x + 10., y + 35.5, (24. * part).max(3.), 3.), 1.5, colour, solid * seen)?;
                         }
                         let hop = c.motion.at(DIP, id) - c.motion.at(JUMP, id).abs();
-                        c.moved(1., (0., 0.), (0., hop - up * 1.5), 1., |c| one(c, id, &a.app, &a.apps, v, k * (1. + up * 0.07), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
+                        c.moved(1., (0., 0.), (0., hop - up * lift), 1., |c| one(c, id, &a.app, &a.apps, v, k * (1. + up * grow), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
                         if let Some(t) = &a.name { c.text(t, rect(x + 40., 0., a.wide() - 50., HEIGHT), Font { size: 12., ..TEXT }, WHITE, if front == Some(n) { 1. } else { 0.8 } * k.min(1.))?; }
                     }
                     if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { let k = c.motion.to(JOIN, -1, onto.is_some() as u8 as f32, GLIDE); one(c, a.id, &a.app, &a.apps, d.x, 1.15 - 0.45 * k, 1., false, badge(a))?; }
@@ -706,7 +709,7 @@ impl App {
                     if let Some(full) = bin {
                         let (k, (x, y)) = (press(c, 3, pressed == Hit::Bin), spot(c.motion.to(SEAT, 3, end, GLIDE)));
                         let up = c.motion.to(LIFT, 3, (hit == Hit::Bin) as u8 as f32, GLIDE);
-                        c.moved(k * (1. + up * 0.07), (x + SLOT / 2., y + MID), (0., -up * 1.5), 1., |c| c.text("\u{E74D}", rect(x, y + 5., SLOT, 32.), Font { size: 17., icons: true, centre: true, bold: false }, WHITE, 0.92))?;
+                        c.moved(k * (1. + up * grow), (x + SLOT / 2., y + MID), (0., -up * lift), 1., |c| c.text("\u{E74D}", rect(x, y + 5., SLOT, 32.), Font { size: 17., icons: true, centre: true, bold: false }, WHITE, 0.92))?;
                         let there = c.motion.to(MARK, 3, full as u8 as f32, TOUCH);
                         if there > 0.02 { c.dot(x + SLOT / 2., y + 36.75, 0., there, pal.accent, there)?; }
                     }
@@ -2127,9 +2130,9 @@ impl App {
                 let zip = matches!(what, Ask::Copy | Ask::Restore);
                 let kind = if zip { h("Settings of Gumdrop") } else { h("Pictures") };
                 let d: IFileDialog = if what == Ask::Copy { CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()? } else { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()? };
-                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: if zip { w!("*.zip") } else { w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") } }])?;
+                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: if zip { w!("*.zip") } else { w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico") } }])?;
                 if what == Ask::Copy { d.SetDefaultExtension(w!("zip"))?; d.SetFileName(w!("Gumdrop.zip"))?; }
-                d.Show(Some(HWND(owner as _)))?;
+                d.Show((!matches!(what, Ask::Icon(_))).then_some(HWND(owner as _)))?;
                 let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let path = p.to_string().unwrap_or_default().into();
                 CoTaskMemFree(Some(p.0 as _));
@@ -2151,9 +2154,18 @@ impl App {
         }
         if image::from_file(&HSTRING::from(from.as_path()), 32).is_err() { return self.tell(t("That picture can\u{2019}t be read").into()) }
         match store::keep_picture(&from) {
+            Ok(name) if matches!(what, Ask::Icon(_)) => if let Ask::Icon(app) = what { self.wear_icon(&app, Some(name)) },
             Ok(name) => { self.settings.skin.picture = name; self.saved(); self.restyle(); }
             Err(e) => { eprintln!("picture: {e}"); self.tell(t("That picture can\u{2019}t be copied").into()) }
         }
+    }
+    /// Gives an app a picture of yours for its icon, or its own back.
+    fn wear_icon(&mut self, app: &str, picture: Option<String>) {
+        self.settings.faces.retain(|f| !spaces::same(&f.0, app));
+        self.settings.faces.extend(picture.map(|p| (app.to_string(), p)));
+        self.saved();
+        self.icons.clear();
+        self.draw_all(Kind::Apps);
     }
     fn open_notes(&mut self) {
         let Some(b) = self.bars.get(self.here()) else { return };
@@ -2269,7 +2281,7 @@ impl App {
     fn only_on(&mut self, screen: String) { self.settings.screen = screen; self.saved(); let _ = self.build(); }
     fn resize(&mut self, size: u32) { self.settings.size = size; self.saved(); self.icons.clear(); let _ = self.build(); } // icons are read again, so they stay sharp
     fn everywhere(&mut self) { self.settings.everywhere ^= true; self.saved(); self.refresh(); }
-    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 9 { self.icons.clear(); } if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
     /// Asks what is in the Recycle Bin. Off this thread, because it can be big.
     fn read_bin(&self) {
         if !self.settings.has("bin") { return }
@@ -2495,7 +2507,11 @@ impl App {
     }
     fn load_icon(&mut self, key: String, s: f32) {
         if self.icons.contains_key(&key) { return }
-        let b = shell::icon(&key, (ICON * s) as i32).and_then(|i| self.canvas.bitmap(&i).ok());
+        let px = ICON * s * if self.settings.has("grow") { 1. + BIGGER } else { 1. };
+        // A picture that went missing leaves the app its own icon.
+        let own = self.settings.face(&key).and_then(|f| image::from_file(&HSTRING::from(store::home().join("images").join(f).as_path()), px as u32).ok()).map(image::square);
+        let own = own.or_else(|| image::from_file(&HSTRING::from(profiles::icon(&key)?.as_path()), px as u32).ok());
+        let b = own.or_else(|| shell::icon(&key, px as i32)).and_then(|i| self.canvas.bitmap(&i).ok());
         self.icons.insert(key, b);
     }
 }
@@ -2536,10 +2552,11 @@ enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, &str); 9] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb")];
+const CHOICES: [(&str, &str); 10] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse")];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
+const PROFILE: usize = 3000; // and up: the profiles of a browser
 const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
@@ -2560,7 +2577,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         let icons = with(|a| a.programs()).unwrap_or_default();
         let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, &words::h(CHOICES[i].1)); };
         let all: Vec<_> = screens().into_iter().map(screen).collect();
-        let (mut lists, mut pids, mut links, mut others) = (vec![], vec![], vec![], vec![]);
+        let (mut lists, mut pids, mut links, mut others, mut profiles) = (vec![], vec![], vec![], vec![], vec![]);
         match &under {
             Under::App(i, windows) => {
                 lists = jump::read(&i.app, windows.first().copied().unwrap_or_default());
@@ -2574,6 +2591,16 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 add(m, 7, if windows.is_empty() { words::t("Open") } else { words::t("Open another window") });
                 add(m, 8, words::t("Run as administrator"));
                 add(m, 3, if i.pin.is_some() { words::t("Unpin from the bar") } else { words::t("Pin to the bar") });
+                profiles = profiles::all(&i.app);
+                if let (true, Ok(sub)) = (profiles.len() > 1, CreatePopupMenu()) {
+                    for (n, p) in profiles.iter().enumerate() {
+                        let pinned = with(|a| a.settings.apps.iter().any(|o| spaces::same(&o.app, &p.app))).unwrap_or(false);
+                        let _ = AppendMenuW(sub, if pinned { MF_CHECKED } else { MF_STRING }, PROFILE + n, &HSTRING::from(label(&p.name)));
+                    }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &words::h("Buttons for its profiles"));
+                }
+                add(m, 36, words::t("Choose another icon\u{2026}"));
+                if with(|a| a.settings.face(&i.app).is_some()).unwrap_or(false) { add(m, 37, words::t("Use its own icon")); }
                 others = with(|a| a.partners(&i.app)).unwrap_or_default();
                 if let (false, Ok(sub)) = (others.is_empty(), CreatePopupMenu()) {
                     for (n, o) in others.iter().enumerate() { add(sub, FOLDER + n, &label(&o.1)); }
@@ -2623,7 +2650,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, &words::h("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
-            for i in [1, 2, 3, 7] { choice(looks, i); }
+            for i in [1, 2, 9, 3, 7] { choice(looks, i); }
             if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, &words::h("Show open apps on every screen")); }
             let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, &words::h("App icons"));
         }
@@ -2654,6 +2681,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
         let _ = DestroyMenu(m);
         match (pick.0, under) {
+            (n, Under::App(..)) if n as usize >= PROFILE => { if let Some(p) = profiles.get(n as usize - PROFILE) { with(|a| a.toggle_pin(&p.app)); } }
             (n, Under::App(i, _)) if n as usize >= FOLDER => { if let Some(o) = others.get(n as usize - FOLDER) { with(|a| a.put_with(&i.app, &o.0)); } }
             (n, Under::Folder(_, apps)) if n as usize >= FOLDER => { if let Some(o) = apps.get(n as usize - FOLDER) { with(|a| a.part(std::slice::from_ref(o))); } }
             (19, Under::Folder(f, _)) => { with(|a| a.name_folder(f)); }
@@ -2670,7 +2698,9 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (n, _) if (PLACE..PLACE + 4).contains(&(n as usize)) => { with(|a| a.stand(store::EDGES[n as usize - PLACE].0)); }
             (n, _) if (SCREEN..=SCREEN + all.len()).contains(&(n as usize)) => { with(|a| a.only_on((n as usize - SCREEN).checked_sub(1).map(|i| all[i].0.clone()).unwrap_or_default())); }
             (n @ 10..=13, _) => { with(|a| a.resize(SIZES[n as usize - 10].0)); }
-            (n @ 20..=37, _) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - 20) { a.toggle_number(b.0.into()) }); }
+            (36, Under::App(i, _)) => { with(|a| a.ask_file(Ask::Icon(i.app))); }
+            (37, Under::App(i, _)) => { with(|a| a.wear_icon(&i.app, None)); }
+            (n @ 20..=35, _) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - 20) { a.toggle_number(b.0.into()) }); }
             (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| a.choose(n as usize - CHOICE)); }
             (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| a.keep_icon(icons[n as usize - TRAY].0.clone())); }
             (2, _) => PostQuitMessage(0),

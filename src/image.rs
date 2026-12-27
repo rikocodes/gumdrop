@@ -13,7 +13,19 @@ impl Default for Palette {
 
 /// Decodes to premultiplied BGRA with the shorter side at `side` pixels.
 unsafe fn decode(f: &IWICImagingFactory, d: &IWICBitmapDecoder, side: u32) -> Result<Image> {
-    shrink(f, &d.GetFrame(0)?.cast()?, side)
+    // An icon file holds the same picture in several sizes.
+    let mut best = (0, d.GetFrame(0)?);
+    if d.GetContainerFormat()? == GUID_ContainerFormatIco { for i in 0..d.GetFrameCount()? { let (f, mut w, mut h) = (d.GetFrame(i)?, 0, 0); f.GetSize(&mut w, &mut h)?; if w > best.0 { best = (w, f); } } }
+    shrink(f, &best.1.cast()?, side)
+}
+/// The whole picture in the middle of a square, with nothing around it.
+pub fn square(i: Image) -> Image {
+    if i.w == i.h { return i }
+    let side = i.w.max(i.h);
+    let (x, y, line) = (((side - i.w) / 2) as usize, ((side - i.h) / 2) as usize, i.w as usize * 4);
+    let mut bgra = vec![0; (side * side * 4) as usize];
+    for (n, row) in i.bgra.chunks_exact(line).enumerate() { let at = ((y + n) * side as usize + x) * 4; bgra[at..at + line].copy_from_slice(row); }
+    Image { w: side, h: side, bgra }
 }
 unsafe fn shrink(f: &IWICImagingFactory, from: &IWICBitmapSource, side: u32) -> Result<Image> {
     let (mut w, mut h) = (0, 0);
@@ -177,6 +189,7 @@ pub fn rgb(h: f32, s: f32, v: f32) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
+    #[test] fn squares() { let i = super::square(super::Image { w: 1, h: 3, bgra: vec![9; 12] }); assert_eq!((i.w, i.h, i.bgra.iter().filter(|b| **b == 9).count(), i.bgra[4]), (3, 3, 12, 9)); }
     use super::*;
     fn solid(b: u8, g: u8, r: u8) -> Image { Image { w: 4, h: 4, bgra: [b, g, r, 255].repeat(16) } }
     #[test] fn blue_wallpaper_gives_blue_accent_on_dark() {

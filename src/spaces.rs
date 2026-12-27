@@ -37,6 +37,7 @@ pub fn pair<'a>(saved: &'a [Placed], open: &[(HWND, String, String)]) -> (Vec<(H
 }
 /// What a person calls this app.
 pub fn name(app: &str) -> String {
+    if let Some(n) = crate::profiles::name(app) { return n }
     let (id, exe) = app.split_once('|').unwrap_or(("", app));
     let listed = |id: &str| -> Result<String> { unsafe {
         let p = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(format!("shell:AppsFolder\\{id}")), None)?.GetDisplayName(SIGDN_NORMALDISPLAY)?;
@@ -111,6 +112,7 @@ pub fn launch(app: &str, show: SHOW_WINDOW_CMD) { start(app, w!("open"), show); 
 pub fn launch_as_admin(app: &str) { start(app, w!("runas"), SW_SHOWNORMAL); }
 fn start(app: &str, how: PCWSTR, show: SHOW_WINDOW_CMD) {
     let (id, exe) = app.split_once('|').unwrap_or(("", app));
+    if let Some(a) = crate::profiles::asks(app) { unsafe { ShellExecuteW(None, how, &HSTRING::from(exe), &HSTRING::from(a), None, show); } return }
     let entry = HSTRING::from(format!("shell:AppsFolder\\{id}"));
     unsafe {
         let listed = !id.is_empty() && SHCreateItemFromParsingName::<_, _, IShellItem>(&entry, None).is_ok();
