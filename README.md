@@ -35,7 +35,8 @@ It shows what is happening now. Rest on it and it opens.
 
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
 - Timers, notifications and login codes
-- Your week, your next event and your to-dos
+- The volume and Caps Lock, when they change
+- Your week, your to-dos, and your next event half an hour before it starts
 - Files you drop on it, kept until you need them
 
 </td>
@@ -88,7 +89,7 @@ Open the quick controls and click the arrow beside the volume.
 
 | Part | What you get |
 | :-- | :-- |
-| **Apps** | Badges, progress and live previews. Right-click for recent files, a new window, or to close it. The far corner shows the desktop. |
+| **Apps** | Badges, progress and live previews. Right-click a pinned app to put it in a folder with another, or any app for recent files, a new window, or to close it. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
@@ -122,7 +123,7 @@ What you make is kept as **Yours** while you try the others.
 
 The bar itself can change too:
 
-- Put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only
+- Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - Group the windows of an app, or show names beside the icons
 - Add a button for virtual desktops, or keep tray icons in the bar
 - Start it with Windows, or not

@@ -40,8 +40,9 @@ pub struct Settings {
     /// The style of the pill, and the last one you made yourself.
     pub skin: Skin, pub mine: Option<Skin>,
 }
+/// Pins with the same `folder` share one place in the bar, where the first of them is. 0 is none.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Pin { pub app: String, pub name: String }
+pub struct Pin { pub app: String, pub name: String, pub folder: u32 }
 /// `at` is in minutes since 1970 on the local clock.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Typed { pub title: String, pub at: i64, pub all_day: bool }
@@ -123,7 +124,7 @@ fn parse(t: &str) -> Result<Settings> {
         city: text(&o, "city"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
         bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
         skin: o.GetNamedObject(h!("pill")).map(|l| skin(&l)).unwrap_or_default(), mine: o.GetNamedObject(h!("mine")).ok().map(|l| skin(&l)),
-        apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name") }).collect(),
+        apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name"), folder: number(a, "folder") as u32 }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         todos: objects(&o, "todos").iter().map(|t| (text(t, "text"), t.GetNamedBoolean(h!("done")).unwrap_or(false))).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
@@ -152,7 +153,7 @@ impl Settings {
             let w: Vec<_> = s.windows.iter().map(|w| format!("\n      {{\"app\": {}, \"title\": {}, \"show\": {}, \"at\": {:?}}}", q(&w.app), q(&w.title), w.show, w.at)).collect();
             format!("\n    {{\"name\": {}, \"windows\": [{}]}}", q(&s.name), w.join(","))
         }).collect();
-        let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}}}", q(&a.app), q(&a.name))).collect();
+        let apps: Vec<_> = self.apps.iter().map(|a| format!("\n    {{\"app\": {}, \"name\": {}{}}}", q(&a.app), q(&a.name), if a.folder > 0 { format!(", \"folder\": {}", a.folder) } else { String::new() })).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
         let skin = |k: &Skin| format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\", \"blur\": {}, \"big\": {}, \"across\": {}, \"down\": {}}}",
             PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1, k.blur, k.big, k.across, k.down);
@@ -182,7 +183,7 @@ mod tests {
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
-            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into() }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
+            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);

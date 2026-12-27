@@ -102,7 +102,7 @@ impl Setup {
                 let mut v = vec![Row::Pick(Pick::Edge, "Edge of the screen", words(&["Bottom", "Top", "Left", "Right"]), s.edge as usize)];
                 if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, "Screens", std::iter::once("All".into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
                 v.push(Row::Pick(Pick::Size, "Size", crate::SIZES.iter().map(|s| unsafe { s.1.to_string() }.unwrap_or_default()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
-                v.extend((0..4).map(|i| choice(i, "")));
+                v.extend([0, 6, 1, 2, 3].map(|i| choice(i, "")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, "All open apps on every screen".into(), "", s.everywhere)); }
                 v.push(Row::Flip(Flip::Startup, "Start with Windows".into(), "Gumdrop opens by itself when you sign in", self.startup));
                 v

@@ -102,15 +102,15 @@ const KEEP: usize = 20; // notes you can scroll back through
 enum Kind { Apps, Pill, Clock }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit { Start, Desks, App(usize), More, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
-/// One place in the apps island: a pinned app that is not running here, or a window.
+/// One place in the apps island: a pinned app that is not running here, a window, or a folder of pinned apps.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Slot { Pin(usize), Win(usize) }
+enum Slot { Pin(usize), Win(usize), Folder(u32) }
 /// What the mark under an icon says about its app: not running, a window to look at, or only minimized ones.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Mark { Closed, Open, Small }
-/// `id` names it for the things that move. `windows` are the ones it stands for on this screen, `name` is what is written next to it.
+/// `id` names it for the things that move. `windows` are the ones it stands for on this screen, `name` is what is written next to it. `apps` are the ones in a folder.
 #[derive(Clone)]
-struct Item { slot: Slot, id: isize, windows: Vec<HWND>, app: String, pin: Option<usize>, mark: Mark, name: Option<String> }
+struct Item { slot: Slot, id: isize, windows: Vec<HWND>, app: String, apps: Vec<String>, pin: Option<usize>, mark: Mark, name: Option<String> }
 impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else { SLOT } } }
 
 type Worn = (String, bool, u32); // which file your picture is, whether it is for dark words, and how blurred
@@ -136,7 +136,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<String>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -181,6 +181,30 @@ fn grouped(places: Vec<(Slot, Option<usize>)>, windows: &[(&str, bool)]) -> Vec<
         match v.iter_mut().find(|o| matches!(o.0, Slot::Win(f) if spaces::same(windows[f].0, windows[w].0))) { Some(o) => o.2.push(w), None => v.push((slot, pin, vec![w])) }
     }
     v
+}
+/// The folder a pin is in. An app that is alone in one is not in a folder.
+fn folder(pins: &[store::Pin], p: usize) -> Option<u32> { let f = pins[p].folder; (f > 0 && pins.iter().filter(|p| p.folder == f).count() > 1).then_some(f) }
+/// The places of the apps in a folder become one, where the first of them was.
+fn foldered(places: Vec<(Slot, Option<usize>, Vec<usize>)>, pins: &[store::Pin]) -> Vec<(Slot, Option<usize>, Vec<usize>)> {
+    let mut v: Vec<(Slot, Option<usize>, Vec<usize>)> = vec![];
+    for (slot, pin, all) in places {
+        let Some(f) = pin.and_then(|p| folder(pins, p)) else { v.push((slot, pin, all)); continue };
+        match v.iter_mut().find(|o| o.0 == Slot::Folder(f)) { Some(o) => o.2.extend(all), None => v.push((Slot::Folder(f), pin, all)) }
+    }
+    v
+}
+/// Moves a pin to the place of another. A folder moves as a whole, and nothing lands inside one.
+fn moved(pins: &[store::Pin], from: usize, to: usize) -> Vec<store::Pin> {
+    let mut v: Vec<Vec<usize>> = vec![];
+    for p in 0..pins.len() {
+        let f = folder(pins, p);
+        match v.iter_mut().find(|o| f.is_some() && folder(pins, o[0]) == f) { Some(o) => o.push(p), None => v.push(vec![p]) }
+    }
+    let at = |p: usize| v.iter().position(|o| o.contains(&p)).unwrap_or(0);
+    let (from, to) = (at(from), at(to));
+    let one = v.remove(from);
+    v.insert(to, one);
+    v.concat().into_iter().map(|p| pins[p].clone()).collect()
 }
 /// `small` says for each window whether it is minimized.
 fn mark(small: impl Iterator<Item = bool>) -> Mark { small.fold(Mark::Closed, |m, s| if !s { Mark::Open } else if m == Mark::Closed { Mark::Small } else { m }) }
@@ -234,18 +258,26 @@ impl App {
         let windows: Vec<_> = self.windows.iter().map(|w| (w.app.as_str(), self.settings.everywhere || self.alone || w.monitor == self.bars[b].monitor)).collect();
         let (places, group, names) = (arrange(&self.settings.apps, &windows), self.settings.has("group"), self.settings.has("names") && !self.edge.side());
         let places = if group { grouped(places, &windows) } else { places.into_iter().map(|(s, p)| (s, p, if let Slot::Win(w) = s { vec![w] } else { vec![] })).collect() };
+        let places = foldered(places, &self.settings.apps);
         places.into_iter().map(|(slot, pin, all)| match slot {
-            Slot::Pin(p) => { let app = &self.settings.apps[p].app; Item { slot, id: pin_id(app), windows: vec![], app: app.clone(), pin, name: None,
+            Slot::Pin(p) => { let app = &self.settings.apps[p].app; Item { slot, id: pin_id(app), windows: vec![], app: app.clone(), apps: vec![], pin, name: None,
                 mark: mark(self.windows.iter().filter(|w| spaces::same(&w.app, app)).map(|w| w.small)) } } // a click goes to its window on the other screen, so the mark tells about that
+            Slot::Folder(f) => {
+                let apps: Vec<String> = self.settings.apps.iter().filter(|p| p.folder == f).map(|p| p.app.clone()).collect();
+                let small = self.windows.iter().filter(|w| apps.iter().any(|a| spaces::same(a, &w.app))).map(|w| w.small);
+                Item { slot, id: pin_id(&format!("folder {f}")), windows: all.iter().map(|w| self.windows[*w].hwnd).collect(), app: apps[0].clone(), pin, mark: mark(small), name: names.then(|| self.inside(&apps)), apps }
+            }
             Slot::Win(w) => {
                 let w = &self.windows[w];
                 // A group keeps the name of its pin, so its icon stays the same one when windows come and go.
                 let id = if group { pin_id(pin.map_or(&w.app, |p| &self.settings.apps[p].app)) } else { w.hwnd.0 as isize };
                 let name = names.then(|| if all.len() > 1 { self.app_name(&w.app) } else { shell::title(w.hwnd) });
-                Item { slot, id, app: w.app.clone(), pin, mark: mark(all.iter().map(|w| self.windows[*w].small)), windows: all.iter().map(|w| self.windows[*w].hwnd).collect(), name }
+                Item { slot, id, app: w.app.clone(), apps: vec![], pin, mark: mark(all.iter().map(|w| self.windows[*w].small)), windows: all.iter().map(|w| self.windows[*w].hwnd).collect(), name }
             }
         }).collect()
     }
+    /// What a folder is called: the apps in it.
+    fn inside(&self, apps: &[String]) -> String { apps.iter().map(|a| self.app_name(a)).collect::<Vec<_>>().join(", ") }
     /// Badges and progress that apps gave their icons.
     fn read_signs(&mut self) {
         self.signs = tray::signs();
@@ -272,12 +304,12 @@ impl App {
     /// What the pill says at rest, and what stands in front of it.
     fn message(&self, bar: usize) -> (String, Lead) {
         if let (Some((b, Kind::Apps)), Hit::App(i)) = (self.find(self.hover.0), self.hover.1) {
-            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
+            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Folder(_) => self.inside(&i.apps), Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (format!("{}  \u{2022}  {} of {}", self.desks.names[self.desks.at], self.desks.at + 1, self.desks.names.len()), Lead::Name) }
         if let (Some((b, Kind::Clock)), Hit::Tray(i)) = (self.find(self.hover.0), self.hover.1) { if let (true, Some(t)) = (b == bar, self.kept.get(i).and_then(|k| k.0.tip.lines().next()).filter(|t| !t.is_empty())) { return (t.into(), Lead::Name) } }
         if self.drop_here { return ("Drop to keep it here".into(), Lead::Sign("\u{E896}")) }
-        if let Some(t) = &self.told { return (t.clone(), Lead::Sign("\u{E73E}")) }
+        if let Some((t, sign)) = &self.told { return (t.clone(), Lead::Sign(sign)) }
         if let Some(n) = self.note.and_then(|n| self.notes.get(n)) {
             if let Some(c) = &n.code { return (c.clone(), Lead::Code) }
             return ([&n.title, &n.body].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("  \u{2022}  "), Lead::Sign(if n.sign.is_empty() { "\u{EA8F}" } else { n.sign }))
@@ -327,7 +359,7 @@ impl App {
             // When the chosen screen is not connected, the others have the bar.
             if monitors.iter().any(|m| screen(*m).0 == self.settings.screen) { monitors.retain(|m| screen(*m).0 == self.settings.screen); }
             self.alone = monitors.len() < all;
-            let hides = self.settings.has("hide");
+            let hides = self.hides();
             for m in monitors {
                 let area = screen(m).1;
                 let (mut dpi, mut y) = (96, 96);
@@ -368,10 +400,13 @@ impl App {
             Ok(b)
         }
     }
-    /// Looks now and then whether the bar can go. It sleeps while they are all gone.
+    fn hides(&self) -> bool { self.settings.has("hide") || self.settings.has("maximised") }
+    /// Nothing on this screen asks the bar to go.
+    fn clear(&self, b: usize) -> bool { !self.settings.has("hide") && !self.windows.iter().any(|w| w.monitor == self.bars[b].monitor && unsafe { IsZoomed(w.hwnd).as_bool() && !IsIconic(w.hwnd).as_bool() }) }
+    /// Looks now and then whether the bar can go. It sleeps while they are all gone, unless a window that is made smaller brings them back: Windows does not tell when that happens.
     fn arm_away(&mut self) {
         self.calm = 0;
-        unsafe { if self.settings.has("hide") && self.bars.iter().any(|b| !b.away) { SetTimer(Some(self.control), TIMER_AWAY, 300, None); } else { let _ = KillTimer(Some(self.control), TIMER_AWAY); } }
+        unsafe { if self.settings.has("maximised") || self.settings.has("hide") && self.bars.iter().any(|b| !b.away) { SetTimer(Some(self.control), TIMER_AWAY, 300, None); } else { let _ = KillTimer(Some(self.control), TIMER_AWAY); } }
     }
     /// Someone looks at this bar, points at it, or it has something to say.
     fn needed(&self, b: usize) -> bool {
@@ -379,10 +414,13 @@ impl App {
             || self.peek.open || self.drag.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
     }
     fn leave_edge(&mut self) {
-        if (0..self.bars.len()).any(|b| !self.bars[b].away && self.needed(b)) { self.calm = 0; return }
+        let clear: Vec<usize> = (0..self.bars.len()).filter(|b| self.clear(*b)).collect();
+        for b in &clear { if self.bars[*b].away { self.come(*b); } }
+        let go: Vec<usize> = (0..self.bars.len()).filter(|b| !self.bars[*b].away && !clear.contains(b)).collect();
+        if go.is_empty() || go.iter().any(|b| self.needed(*b)) { self.calm = 0; return }
         self.calm += 1;
         if self.calm < 3 { return }
-        for b in 0..self.bars.len() { self.step_aside(b, true); }
+        for b in go { self.step_aside(b, true); }
         self.arm_away();
     }
     /// Brings a bar back to the edge.
@@ -496,7 +534,7 @@ impl App {
         let hit = if self.hover.0 == h { self.hover.1 } else { Hit::None };
         let pressed = if self.pressed.0 == h { self.pressed.1 } else { Hit::None };
         let (message, lead) = if kind == Kind::Pill { self.message(i) } else { (String::new(), Lead::Nothing) };
-        for a in &apps { self.load_icon(a.app.clone(), s); }
+        for a in &apps { for app in std::iter::once(&a.app).chain(&a.apps) { self.load_icon(app.clone(), s); } }
         let code_left = self.note_until.map_or(0., |t| t.saturating_duration_since(Instant::now()).as_secs_f32() / CODE);
         let ring = self.timer.map(|t| self.left(t).as_secs_f32() / self.timer_length.max(1.));
         let (lead_width, glyphs) = (self.lead(h), self.glyphs());
@@ -557,12 +595,22 @@ impl App {
                         let mut at = x + SLOT / 2. - (n as f32 * 5. + 3.) / 2.;
                         for i in 0..n { let on = c.motion.to(DESK, i as isize, (i == d.at.min(5)) as u8 as f32, GLIDE); c.fill(rect(at, y + 35., 3. + 5. * on, 3.), 1.5, if on > 0.5 { pal.accent } else { WHITE }, 0.45 + 0.55 * on)?; at += 5. + 5. * on; }
                     }
-                    let one = |c: &mut Canvas, id: isize, app: &str, v: f32, size: f32, a: f32, calls: bool, badge: Option<&ID2D1Bitmap>| -> Result<()> {
+                    let one = |c: &mut Canvas, id: isize, app: &str, inside: &[String], v: f32, size: f32, a: f32, calls: bool, badge: Option<&ID2D1Bitmap>| -> Result<()> {
                         let (x, y) = spot(v);
-                        match icons.get(app) {
+                        // Up to four of the apps in a folder, small, on a plate of their own.
+                        if !inside.is_empty() {
+                            c.moved(size, (x + SLOT / 2., y + MID), (0., 0.), a, |c| {
+                                c.fill(rect(x + 9., y + 8., 26., 26.), 8., WHITE, 0.14)?;
+                                for (n, app) in inside.iter().take(4).enumerate() {
+                                    let r = rect(x + 11.5 + (n % 2) as f32 * 11., y + 10.5 + (n / 2) as f32 * 11., 10., 10.);
+                                    if let Some(Some(b)) = icons.get(app) { c.picture(b, r, 0., 1.)? } else { c.fill(r, 3., WHITE, 0.4)? }
+                                }
+                                Ok::<(), Error>(())
+                            })
+                        } else { match icons.get(app) {
                             Some(Some(b)) => c.moved(size, (x + SLOT / 2., y + MID), (0., 0.), a, |c| c.picture(b, rect(x + (SLOT - ICON) / 2., y + 10., ICON, ICON), 0., 1.)),
                             _ => c.moved(size, (x + SLOT / 2., y + MID), (0., 0.), a, |c| c.text("\u{E737}", rect(x + 2., y + 3., SLOT - 4., HEIGHT - 8.), Font { size: 16., icons: true, centre: true, bold: false }, WHITE, 0.9)),
-                        }?;
+                        } }?;
                         let mark = c.motion.from(BADGE, id, 0., calls as u8 as f32, POP);
                         if mark > 0.02 { let d = 4. * mark; c.fill(rect(x + 34. - d, y + 10. - d, d * 2., d * 2.), d, AMBER, 1.)?; }
                         // What the app itself hangs on its icon, such as how many messages wait.
@@ -572,12 +620,12 @@ impl App {
                     };
                     for (id, app, _) in gone.iter().filter(|g| g.2 == monitor) {
                         let k = c.motion.to(SIZE, *id, 0., TOUCH);
-                        if k > 0.02 { let x = c.motion.at(SEAT, *id); one(c, *id, app, x, k, k, false, None)?; }
+                        if k > 0.02 { let x = c.motion.at(SEAT, *id); one(c, *id, app, &[], x, k, k, false, None)?; }
                     }
                     let held = drag.map(|d| d.id);
                     let badge = |a: &Item| a.windows.iter().find_map(|w| badges.get(&(w.0 as isize)));
                     for (n, a) in apps.iter().enumerate() {
-                        let (id, pin) = (a.id, matches!(a.slot, Slot::Pin(_)));
+                        let (id, pin) = (a.id, !matches!(a.slot, Slot::Win(_)));
                         if held == Some(id) { continue }
                         let v = c.motion.to(SEAT, id, seat(base, &apps, n), GLIDE);
                         let (x, y) = spot(v);
@@ -594,10 +642,10 @@ impl App {
                             c.fill(rect(x + 10., y + 35.5, (24. * part).max(3.), 3.), 1.5, colour, solid * seen)?;
                         }
                         let hop = c.motion.at(DIP, id) - c.motion.at(JUMP, id).abs();
-                        c.moved(1., (0., 0.), (0., hop - up * 1.5), 1., |c| one(c, id, &a.app, v, k * (1. + up * 0.07), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
+                        c.moved(1., (0., 0.), (0., hop - up * 1.5), 1., |c| one(c, id, &a.app, &a.apps, v, k * (1. + up * 0.07), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
                         if let Some(t) = &a.name { c.text(t, rect(x + 40., 0., a.wide() - 50., HEIGHT), Font { size: 12., ..TEXT }, WHITE, if front == Some(n) { 1. } else { 0.8 } * k.min(1.))?; }
                     }
-                    if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { one(c, a.id, &a.app, d.x, 1.15, 1., false, badge(a))?; }
+                    if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { one(c, a.id, &a.app, &a.apps, d.x, 1.15, 1., false, badge(a))?; }
                     if extra > 0 { let k = press(c, 1, pressed == Hit::More); let (x, y) = spot(last); c.moved(k, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(x, y, SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
                 }
                 // The same things under each other.
@@ -1077,11 +1125,11 @@ impl App {
         match (on[from].slot, on[to].slot, on[from].pin, on[to].pin) {
             _ if to == from => {}
             (_, _, Some(a), Some(b2)) if a != b2 => {
-                let pin = self.settings.apps.remove(a);
-                self.settings.apps.insert(b2, pin);
+                let new = moved(&self.settings.apps, a, b2);
+                let old = std::mem::replace(&mut self.settings.apps, new);
                 // Past an app with many windows it may land further off than it was. Then it waits.
                 let now = self.items(b).iter().position(|i| i.id == id).unwrap_or(from);
-                if now.abs_diff(to) >= from.abs_diff(to) { let pin = self.settings.apps.remove(b2); self.settings.apps.insert(a, pin); }
+                if now.abs_diff(to) >= from.abs_diff(to) { self.settings.apps = old; }
             }
             (Slot::Win(_), Slot::Win(_), ..) => {
                 // All windows of a group move along, past all windows of the other.
@@ -1136,6 +1184,7 @@ impl App {
             Hit::App(n) => {
                 let Some(i) = self.find(h).and_then(|(b, _)| self.items(b).get(n).cloned()) else { return };
                 let w = match i.slot {
+                    Slot::Folder(_) => return self.open_folder(h, i.id),
                     Slot::Win(_) if i.windows.len() > 1 => return self.open_peek(), // which one?
                     Slot::Win(_) => i.windows[0],
                     Slot::Pin(_) => match self.windows.iter().find(|w| spaces::same(&w.app, &i.app)) {
@@ -1166,11 +1215,11 @@ impl App {
     }
     fn start_at(&mut self, h: HWND, hit: Hit, admin: bool) {
         let Hit::App(n) = hit else { return };
-        if let Some(i) = self.find(h).and_then(|(b, _)| self.items(b).get(n).cloned()) { self.close_peek(); self.start(h, &i, admin); }
+        if let Some(i) = self.find(h).and_then(|(b, _)| self.items(b).get(n).cloned()).filter(|i| i.apps.is_empty()) { self.close_peek(); self.start(h, &i, admin); }
     }
     /// What an icon stands for: its own window, or every window of a pinned app that is only open on another screen.
     fn windows_of(&self, i: &Item) -> Vec<shell::Window> {
-        self.windows.iter().filter(|w| match i.slot { Slot::Win(_) => i.windows.contains(&w.hwnd), Slot::Pin(_) => spaces::same(&w.app, &i.app) }).cloned().collect()
+        self.windows.iter().filter(|w| match i.slot { Slot::Win(_) => i.windows.contains(&w.hwnd), Slot::Pin(_) => spaces::same(&w.app, &i.app), Slot::Folder(_) => i.apps.iter().any(|a| spaces::same(&w.app, a)) }).cloned().collect()
     }
 
     /// The programs with a tray icon: what they are called, what the icon says, and whether it stays in the bar.
@@ -1192,7 +1241,7 @@ impl App {
                 let mut v = vec![(Hit::Start, "Start".to_string(), r(4., SLOT))];
                 if self.settings.has("desktops") { v.push((Hit::Desks, format!("Virtual desktops, {}", self.desks.names[self.desks.at]), r(4. + SLOT, SLOT))); }
                 for (n, i) in on.iter().enumerate() {
-                    let name = match i.windows.len() { 0 => format!("{}, not open", self.app_name(&i.app)), 1 => format!("{}, {}", shell::title(i.windows[0]), self.app_name(&i.app)), w => format!("{}, {w} windows", self.app_name(&i.app)) };
+                    let name = match i.windows.len() { _ if !i.apps.is_empty() => format!("Folder, {}", self.inside(&i.apps)), 0 => format!("{}, not open", self.app_name(&i.app)), 1 => format!("{}, {}", shell::title(i.windows[0]), self.app_name(&i.app)), w => format!("{}, {w} windows", self.app_name(&i.app)) };
                     v.push((Hit::App(n), name, r(seat(base, &on, n), i.wide())));
                 }
                 if extra > 0 { v.push((Hit::More, format!("{extra} more apps"), r(seat(base, &on, on.len()), SLOT))); }
@@ -1266,6 +1315,7 @@ impl App {
             keys::PICK => {
                 let (n, shift, control) = (c & 0xFF, c & keys::SHIFT != 0, c & keys::CONTROL != 0);
                 let Some(i) = self.items(self.here()).get(n).cloned() else { return };
+                if !i.apps.is_empty() { return self.click(islands[0], Hit::App(n)) }
                 if shift { return self.start(islands[0], &i, control) }
                 // Again and again goes through all its windows. The one used last comes first.
                 let all = self.windows_of(&i);
@@ -1410,10 +1460,26 @@ impl App {
         apps.retain(|p| !spaces::same(&p.app, app));
         let gone = apps.len() < n;
         let name = spaces::name(app);
-        if !gone { apps.push(store::Pin { app: app.into(), name: name.clone() }); }
+        if !gone { apps.push(store::Pin { app: app.into(), name: name.clone(), folder: 0 }); }
         self.saved();
         self.refresh();
         self.tell(format!("{} {name}", if gone { "Unpinned" } else { "Pinned" }));
+    }
+    /// Puts an app in the folder of a pinned one, or makes a folder of the two.
+    fn put_with(&mut self, app: &str, with: &str) {
+        let apps = &mut self.settings.apps;
+        let Some(to) = apps.iter().position(|p| p.app == with) else { return };
+        let f = folder(apps, to).unwrap_or_else(|| apps.iter().map(|p| p.folder).max().unwrap_or(0) + 1);
+        apps[to].folder = f;
+        match apps.iter_mut().find(|p| spaces::same(&p.app, app)) { Some(p) => p.folder = f, None => apps.push(store::Pin { app: app.into(), name: spaces::name(app), folder: f }) }
+        self.saved();
+        self.refresh();
+    }
+    /// Takes these out of their folder. They stay pinned, next to it.
+    fn part(&mut self, out: &[String]) {
+        for p in self.settings.apps.iter_mut().filter(|p| out.contains(&p.app)) { p.folder = 0; }
+        self.saved();
+        self.refresh();
     }
     fn dropping(&mut self, on: bool) { if self.drop_here != on { self.drop_here = on; self.set_open(None); self.say(); } }
     fn keep(&mut self, files: Vec<String>) {
@@ -1427,12 +1493,18 @@ impl App {
         self.tell(said);
     }
     fn unkeep(&mut self, path: &str) { self.settings.stash.retain(|p| p != path); self.icons.remove(&format!("|{path}")); self.saved(); self.say(); }
+    /// The pinned apps and folders that an app can share a folder with, each by one of its apps, and what they are called.
+    fn partners(&self, app: &str) -> Vec<(String, String)> {
+        let pins = &self.settings.apps;
+        let first = |p: usize| folder(pins, p).is_none_or(|f| pins.iter().position(|o| o.folder == f) == Some(p));
+        (0..pins.len()).filter(|p| first(*p) && !spaces::same(&pins[*p].app, app)).map(|p| (pins[p].app.clone(), folder(pins, p).map_or(pins[p].name.clone(), |f| self.inside(&pins.iter().filter(|o| o.folder == f).map(|o| o.app.clone()).collect::<Vec<_>>())))).collect()
+    }
     /// What the right-click menu is about.
     fn under(&self, h: HWND, hit: Hit) -> Under {
         match (hit, self.find(h)) {
             (Hit::Start, _) => Under::Start,
             (Hit::Desks, _) => Under::Desks(self.desks.clone()),
-            (Hit::App(n), Some((b, _))) => self.items(b).get(n).map_or(Under::Nothing, |i| Under::App(i.clone(), self.windows_of(i).iter().map(|w| w.hwnd).collect())),
+            (Hit::App(n), Some((b, _))) => self.items(b).get(n).map_or(Under::Nothing, |i| if i.apps.is_empty() { Under::App(i.clone(), self.windows_of(i).iter().map(|w| w.hwnd).collect()) } else { Under::Folder(i.apps.clone()) }),
             (Hit::Row(Row::File(i)), _) => self.settings.stash.get(i).map_or(Under::Nothing, |p| Under::File(p.clone())),
             _ => Under::Nothing,
         }
@@ -1440,7 +1512,10 @@ impl App {
 
     // ---- Messages ----
     /// A short answer to something you just did.
-    fn tell(&mut self, s: String) { self.come_all(); self.note = None; self.told = Some(s); self.arm_note(1800); self.say(); }
+    fn tell(&mut self, s: String) { self.tell_with(s, "\u{E73E}"); }
+    fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
+    /// Something changed that nobody asked the bar for. A message or a login code that is being read stays.
+    fn mention(&mut self, s: String, sign: &'static str) { if self.note.is_none() && !self.rang { self.tell_with(s, sign); } }
     fn arm_note(&self, ms: u32) { unsafe { SetTimer(Some(self.control), TIMER_NOTE, ms, None); } }
     fn show_note(&mut self, i: usize) {
         self.come_all();
@@ -1505,7 +1580,7 @@ impl App {
         let v = ((now * 50.).round() + if up { 1. } else { -1. }).clamp(0., 50.) / 50.;
         self.use_panel(panel::Hit::Volume(v));
         self.draw_all(Kind::Clock);
-        self.tell(format!("Volume {}%", (v * 100.).round()));
+        self.tell_with(format!("Volume {}%", (v * 100.).round()), panel::speaker(&self.panel.status));
     }
     fn glyphs(&self) -> Vec<&'static str> {
         let s = &self.panel.status;
@@ -1578,6 +1653,13 @@ impl App {
         let (from, ht) = (self.panel_from(), self.panel.height());
         self.arrive(self.panel.window, from, 0.30, self.panel.pieces(ht), self.bars[b].palette, App::draw_panel);
     }
+    /// The apps in a folder, listed above it. A second click closes the list.
+    fn open_folder(&mut self, h: HWND, id: isize) {
+        let was = self.panel.folder;
+        if self.panel.open.is_some() { self.close_panel(); if was == id { return } }
+        self.panel.folder = id;
+        self.toggle_panel(h, panel::Page::Apps);
+    }
     fn shown_icons(&self) -> Vec<tray::Icon> { self.tray.lock().unwrap().iter().filter(|i| i.shown() && !self.kept.iter().any(|k| (k.0.owner, k.0.id) == (i.owner, i.id))).cloned().collect() }
     fn panel_size(&self) -> (f32, f32) { (panel::WIDTH, self.panel.height()) }
     /// A place for a window next to the bar, that starts `v` along the edge if there is room.
@@ -1599,7 +1681,12 @@ impl App {
         let Some(b) = self.panel.open.filter(|b| *b < self.bars.len() && self.panel.page == panel::Page::Apps) else { return };
         let (all, s) = (self.items(b), self.bars[b].scale);
         let mut v = vec![];
-        for i in &all[self.shown(b).0.len()..] {
+        let shown = if self.panel.folder == 0 { &all[self.shown(b).0.len()..] } else { all.iter().find(|i| i.id == self.panel.folder).map_or(&[][..], std::slice::from_ref) };
+        // A folder is a row for each window and closed app in it.
+        let rows: Vec<Item> = shown.iter().flat_map(|i| if i.apps.is_empty() { vec![i.clone()] } else {
+            i.apps.iter().map(|a| Item { id: pin_id(a), app: a.clone(), windows: self.windows.iter().filter(|w| spaces::same(&w.app, a)).map(|w| w.hwnd).collect(), ..i.clone() }).collect()
+        }).collect();
+        for i in &rows {
             self.load_icon(i.app.clone(), s);
             let (name, picture) = (self.app_name(&i.app), self.icons.get(&i.app).cloned().flatten());
             let one = |id, window, title, note| panel::More { id, window, app: i.app.clone(), name: title, note, on: window == self.active && !window.is_invalid(), picture: picture.clone() };
@@ -1697,13 +1784,19 @@ impl App {
         self.panel.load(&self.canvas);
         self.canvas.motion.window = self.panel.window.0 as isize;
         let ht = self.canvas.motion.to(panel::TALL, 0, self.panel.height(), FOLD);
-        let x = if self.panel.page == panel::Page::Apps { let (v, base) = (self.shown(self.panel.open.unwrap_or(0)).0, self.base()); GAP + seat(base, &v, v.len()) + SLOT / 2. - if self.edge.side() { ht } else { panel::WIDTH } / 2. } else { f32::MAX };
+        let x = if self.panel.page == panel::Page::Apps { let (v, base) = (self.shown(self.panel.open.unwrap_or(0)).0, self.base()); let n = v.iter().position(|i| i.id == self.panel.folder).unwrap_or(v.len()); GAP + seat(base, &v, n) + SLOT / 2. - if self.edge.side() { ht } else { panel::WIDTH } / 2. } else { f32::MAX };
         let at = pixels(area, s, self.float(self.panel.open.unwrap_or(0), panel::WIDTH, ht, x));
         let p = &self.panel;
         if let Err(e) = self.canvas.paint(p.window, at, SHADE, s, |c| p.draw(c, pal, ht)) { eprintln!("panel: {e}"); }
     }
     fn status_changed(&mut self) {
         self.panel.status = self.status.lock().unwrap().clone();
+        let s = &self.panel.status;
+        let heard = s.volume.map(|v| (s.outputs.iter().find(|o| o.on).map(|o| o.id.clone()).unwrap_or_default(), (v * 100.).round() as i32, s.muted));
+        // Another device has its own volume, which nobody changed. With the quick controls open the slider tells.
+        let changed = matches!((&self.heard, &heard), (Some(a), Some(b)) if a.0 == b.0 && a != b) && self.panel.open.is_none();
+        self.heard = heard;
+        if let (true, Some((_, v, muted))) = (changed, &self.heard) { self.mention(if *muted { "Muted".into() } else { format!("Volume {v}%") }, panel::speaker(&self.panel.status)); }
         self.meter = None; // the speakers may be others now
         self.arm_sound();
         self.draw_all(Kind::Clock);
@@ -2007,7 +2100,7 @@ impl App {
     fn only_on(&mut self, screen: String) { self.settings.screen = screen; self.saved(); let _ = self.build(); }
     fn resize(&mut self, size: u32) { self.settings.size = size; self.saved(); self.icons.clear(); let _ = self.build(); } // icons are read again, so they stay sharp
     fn everywhere(&mut self) { self.settings.everywhere ^= true; self.saved(); self.refresh(); }
-    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 0 { let _ = self.build(); } self.read_numbers(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
     fn keep_icon(&mut self, p: String) { let t = &mut self.settings.tray; if t.contains(&p) { t.retain(|t| *t != p) } else { t.push(p) } self.saved(); self.read_kept(); }
 
     // ---- Workspaces ----
@@ -2239,13 +2332,14 @@ static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Asks for a message when the mouse leaves. A test only sends messages, and the real mouse is somewhere else then.
 fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } } }
-enum Under { App(Item, Vec<HWND>), File(String), Start, Desks(desks::Desks), Nothing }
+enum Under { App(Item, Vec<HWND>), Folder(Vec<String>), File(String), Start, Desks(desks::Desks), Nothing }
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> HSTRING { let t: String = s.chars().take(48).collect(); HSTRING::from(format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" })) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, PCWSTR); 6] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings"))];
+const CHOICES: [(&str, PCWSTR); 7] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings")), ("maximised", w!("Hide the bar only while a window is maximised"))];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
+const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
 const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
@@ -2266,7 +2360,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         let icons = with(|a| a.programs()).unwrap_or_default();
         let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, CHOICES[i].1); };
         let all: Vec<_> = screens().into_iter().map(screen).collect();
-        let (mut lists, mut pids, mut links) = (vec![], vec![], vec![]);
+        let (mut lists, mut pids, mut links, mut others) = (vec![], vec![], vec![], vec![]);
         match &under {
             Under::App(i, windows) => {
                 lists = jump::read(&i.app, windows.first().copied().unwrap_or_default());
@@ -2280,6 +2374,11 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 add(m, 7, if windows.is_empty() { w!("Open") } else { w!("Open another window") });
                 add(m, 8, w!("Run as administrator"));
                 add(m, 3, if i.pin.is_some() { w!("Unpin from the bar") } else { w!("Pin to the bar") });
+                others = with(|a| a.partners(&i.app)).unwrap_or_default();
+                if let (false, Ok(sub)) = (others.is_empty(), CreatePopupMenu()) {
+                    for (n, o) in others.iter().enumerate() { add(sub, FOLDER + n, PCWSTR(label(&o.1).as_ptr())); }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Put in a folder with"));
+                }
                 if !windows.is_empty() {
                     line(m);
                     add(m, 9, if windows.len() > 1 { w!("Close all windows") } else { w!("Close window") });
@@ -2288,6 +2387,13 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                     pids.dedup();
                     if !pids.is_empty() { add(m, 15, w!("End task")); }
                 }
+            }
+            Under::Folder(apps) => {
+                if let Ok(sub) = CreatePopupMenu() {
+                    for (n, a) in apps.iter().enumerate() { add(sub, FOLDER + n, PCWSTR(label(&with(|s| s.app_name(a)).unwrap_or_default()).as_ptr())); }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Take out of the folder"));
+                }
+                add(m, 14, w!("Remove the folder, keep its apps"));
             }
             Under::File(_) => { add(m, 4, w!("Show in its folder")); add(m, 5, w!("Remove from the pill")); }
             Under::Start => {
@@ -2329,6 +2435,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             for (i, name) in [w!("Bottom"), w!("Top"), w!("Left"), w!("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
             line(place);
             choice(place, 0);
+            choice(place, 6);
             if all.len() > 1 {
                 line(place);
                 let one = all.iter().any(|s| s.0 == only);
@@ -2343,6 +2450,9 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
         let _ = DestroyMenu(m);
         match (pick.0, under) {
+            (n, Under::App(i, _)) if n as usize >= FOLDER => { if let Some(o) = others.get(n as usize - FOLDER) { with(|a| a.put_with(&i.app, &o.0)); } }
+            (n, Under::Folder(apps)) if n as usize >= FOLDER => { if let Some(o) = apps.get(n as usize - FOLDER) { with(|a| a.part(std::slice::from_ref(o))); } }
+            (14, Under::Folder(apps)) => { with(|a| a.part(&apps)); }
             (3, Under::App(i, _)) => { with(|a| a.toggle_pin(&i.app)); }
             (n @ 7..=8, Under::App(i, _)) => { with(|a| a.start(h, &i, n == 8)); }
             (9, Under::App(_, windows)) => { with(|a| for w in windows { a.close_window(w); }); }
@@ -2454,6 +2564,8 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
+        // Now, and not in the hook, because there the key has not changed anything yet.
+        MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on" } else { "Caps Lock is off" }.into(), "\u{E752}"),
         MSG_KEY if w.0 >= keys::PICK => a.shortcut(w.0, l.0 as usize),
         MSG_KEY if w.0 == keys::LANGUAGE => a.arm_language(),
         MSG_KEY => a.switch(w.0, l.0 as u16),
@@ -2719,7 +2831,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
@@ -2769,7 +2881,7 @@ mod tests {
         assert!(!covers(&RECT { bottom: 1388, ..m }, &m));
     }
     #[test] fn pins_come_first() {
-        let pin = |a: &str| store::Pin { app: a.into(), name: a.into() };
+        let pin = |a: &str| store::Pin { app: a.into(), name: a.into(), folder: 0 };
         let (pins, windows) = ([pin("mail|"), pin("web|")], [("notes|", true), ("web|", true), ("mail|", false), ("web|", true)]);
         assert_eq!(arrange(&pins, &windows), [(Slot::Pin(0), Some(0)), (Slot::Win(1), Some(1)), (Slot::Win(3), Some(1)), (Slot::Win(0), None)]);
         assert!(pin_id("a") < 0 && pin_id("a") != pin_id("b"));
@@ -2801,13 +2913,20 @@ mod tests {
             c.save(&format!("target\\marks-{s}.bmp"));
         }
     }
-    fn item(name: bool) -> Item { Item { slot: Slot::Pin(0), id: 0, windows: vec![], app: String::new(), pin: None, mark: Mark::Closed, name: name.then(String::new) } }
+    fn item(name: bool) -> Item { Item { slot: Slot::Pin(0), id: 0, windows: vec![], app: String::new(), apps: vec![], pin: None, mark: Mark::Closed, name: name.then(String::new) } }
     #[test] fn icons_fit() {
         let all: Vec<Item> = (0..30).map(|i| item(i % 3 == 0)).collect();
         for w in [100., 400., 700.5, 1200.] { let n = fits(48., &all, w); assert!(seat(48., &all, n) + SLOT + 4. <= w && seat(48., &all, n + 1) + SLOT + 4. > w, "{w}"); }
         assert_eq!((fits(48., &all[..5], 9999.), fits(48., &all, 10.)), (5, 0));
         let few = vec![item(false); 3];
         assert_eq!((fits(48., &few, seat(48., &few, 3) + 4.), fits(48., &few, seat(48., &few, 3) + 3.)), (3, 1)); // the count needs a place too
+    }
+    #[test] fn folders() {
+        let pins: Vec<_> = [("a", 1), ("b", 0), ("c", 1), ("d", 2), ("e", 0)].map(|(a, folder)| store::Pin { app: a.into(), name: a.into(), folder }).into();
+        let places = vec![(Slot::Win(0), Some(0), vec![0]), (Slot::Pin(1), Some(1), vec![]), (Slot::Win(1), Some(2), vec![1, 2]), (Slot::Pin(3), Some(3), vec![]), (Slot::Win(3), None, vec![3])];
+        assert_eq!(foldered(places, &pins), [(Slot::Folder(1), Some(0), vec![0, 1, 2]), (Slot::Pin(1), Some(1), vec![]), (Slot::Pin(3), Some(3), vec![]), (Slot::Win(3), None, vec![3])]);
+        let order = |from, to| moved(&pins, from, to).into_iter().map(|p| p.app).collect::<String>();
+        assert_eq!((order(0, 4), order(4, 0), order(1, 0), order(0, 1)), ("bdeac".into(), "eacbd".into(), "bacde".into(), "bacde".into()));
     }
     #[test] fn one_place_for_an_app() {
         let w = [("a|", true), ("b|", true), ("a|", true)];

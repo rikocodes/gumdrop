@@ -147,7 +147,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         }
         let now = calendar::now();
         let soon: Vec<Event> = out.lock().unwrap().events.iter().filter(|e| !e.all_day && (0..=EARLY).contains(&(e.start - now))).cloned().collect();
-        for e in soon { if told.insert((e.start, e.title.clone())) { tell(Note { title: e.title.clone(), body: format!("starts at {}", hour(e.start)), ..Default::default() }); } }
+        for e in soon { if told.insert((e.start, e.title.clone())) { tell(Note { title: e.title.clone(), body: format!("starts at {}", hour(e.start)), sign: "\u{E787}", ..Default::default() }); } }
         told.retain(|t| t.0 > now - DAY);
     }
 }
