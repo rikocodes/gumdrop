@@ -469,3 +469,12 @@ Troubleshoot | 疑难解答 | Risoluzione problemi | Résolution des problèmes
 fix problem | 修复 问题 | ripara errore | réparer problème
 For developers | 开发者选项 | Per sviluppatori | Pour les développeurs
 developer mode | 开发者 模式 | sviluppatore | développeur mode
+# Copy of the settings
+All settings | 所有设置 | Tutte le opzioni | Tous les réglages
+Save a copy… | 保存副本… | Salva una copia… | Enregistrer une copie…
+Restore… | 恢复… | Ripristina… | Restaurer…
+Settings of Gumdrop | Gumdrop 设置 | Opzioni di Gumdrop | Réglages de Gumdrop
+The copy could not be saved | 无法保存副本 | La copia non è stata salvata | La copie n’a pas pu être enregistrée
+That is not a copy of the settings | 这不是设置副本 | Quella non è una copia delle opzioni | Ce n’est pas une copie des réglages
+Saved {} | 已保存 {} | {} salvato | {} enregistré
+Settings restored | 设置已恢复 | Opzioni ripristinate | Réglages restaurés

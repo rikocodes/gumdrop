@@ -14,7 +14,7 @@ const SMALL: Font = Font { size: 12., ..TEXT };
 pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS: u32 = 5; const ON: u32 = 6; const FILL: u32 = 7; const NEAR: u32 = 8; const SEEN: u32 = 9; const RING: u32 = 10; const PICKED: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language }
+pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language, Copy }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +105,7 @@ impl Setup {
                 v.extend([0, 6, 1, 2, 3, 7].map(|i| choice(i, "")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, t("All open apps on every screen").into(), "", s.everywhere)); }
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
+                v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
                 v.push(Row::Flip(Flip::Startup, t("Start with Windows").into(), t("Gumdrop opens by itself when you sign in"), self.startup));
                 v
             }

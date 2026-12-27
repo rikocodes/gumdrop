@@ -52,6 +52,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::{atomic::Ordering::
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Media::Audio::{eMultimedia, eRender, Endpoints::IAudioMeterInformation, IMMDeviceEnumerator, MMDeviceEnumerator}, System::Diagnostics::Debug::MessageBeep, System::{Com::*, SystemServices::{MK_CONTROL, MK_SHIFT}, DataExchange::*, Ole::{OleInitialize, RevokeDragDrop}, LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
     UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
 
+/// What a file is chosen for.
+#[derive(Clone, PartialEq)]
+enum Ask { Picture, Copy, Restore }
 const LIP: f32 = GAP; // room for an island's shadow, which also reaches the edge of the screen
 const SHADE: f32 = 22.; // and for a window's
 const HEIGHT: f32 = 44.; // an island at rest
@@ -148,7 +151,7 @@ struct App {
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
-    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
+    setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
@@ -2110,31 +2113,65 @@ impl App {
         unsafe { SetTimer(Some(self.control), TIMER_REEL, wait, None); }
     }
     /// Windows' own window for choosing a file, which would hold up the bar if it did not have its own thread.
-    fn ask_picture(&self) {
+    fn ask_file(&self, what: Ask) {
         let (owner, to, picked) = (self.setup.window.0 as usize, self.control.0 as usize, self.picked.clone());
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let ask = || -> Result<std::path::PathBuf> {
-                let kind = h("Pictures");
-                let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") }])?;
+                let zip = matches!(what, Ask::Copy | Ask::Restore);
+                let kind = if zip { h("Settings of Gumdrop") } else { h("Pictures") };
+                let d: IFileDialog = if what == Ask::Copy { CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()? } else { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()? };
+                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: if zip { w!("*.zip") } else { w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") } }])?;
+                if what == Ask::Copy { d.SetDefaultExtension(w!("zip"))?; d.SetFileName(w!("Gumdrop.zip"))?; }
                 d.Show(Some(HWND(owner as _)))?;
                 let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let path = p.to_string().unwrap_or_default().into();
                 CoTaskMemFree(Some(p.0 as _));
                 Ok(path)
             };
-            if let Ok(p) = ask() { *picked.lock().unwrap() = Some(p); let _ = PostMessageW(Some(HWND(to as _)), MSG_PICTURE, WPARAM(0), LPARAM(0)); }
+            if let Ok(p) = ask() {
+                let read = match what { Ask::Copy => store::backup(&p).map(|_| None), Ask::Restore => store::restore(&p).map(Some), _ => Ok(None) };
+                *picked.lock().unwrap() = Some((what, p, read)); let _ = PostMessageW(Some(HWND(to as _)), MSG_PICTURE, WPARAM(0), LPARAM(0)); }
         });
     }
-    /// Keeps a copy, so the pill still has its picture when the file is moved.
-    fn take_picture(&mut self) {
-        let Some(from) = self.picked.lock().unwrap().take() else { return };
+    /// Uses the file that was chosen. A picture is copied, so the pill still has it when the file is moved.
+    fn take_file(&mut self) {
+        let Some((what, from, read)) = self.picked.lock().unwrap().take() else { return };
+        match (&what, read) {
+            (Ask::Copy | Ask::Restore, Err(e)) => { eprintln!("copy: {e}"); return self.tell(t(if what == Ask::Copy { "The copy could not be saved" } else { "That is not a copy of the settings" }).into()) }
+            (Ask::Copy, _) => return self.tell(f("Saved {}", &[&day::name(&from.to_string_lossy())])),
+            (Ask::Restore, Ok(Some(new))) => return self.wear(new),
+            _ => {}
+        }
         if image::from_file(&HSTRING::from(from.as_path()), 32).is_err() { return self.tell(t("That picture can\u{2019}t be read").into()) }
         match store::keep_picture(&from) {
             Ok(name) => { self.settings.skin.picture = name; self.saved(); self.restyle(); }
             Err(e) => { eprintln!("picture: {e}"); self.tell(t("That picture can\u{2019}t be copied").into()) }
         }
+    }
+    /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
+    fn wear(&mut self, new: store::Settings) {
+        self.settings = store::Settings { saver: self.settings.saver, brought: true, ..new };
+        self.edge = self.settings.edge;
+        self.icons.clear();
+        self.saved();
+        clock::follow(&self.settings);
+        self.speak();
+        self.arm_second();
+        let _ = self.build();
+        self.restyle();
+        self.read_numbers();
+        self.read_bin();
+        self.refresh();
+        self.tell(t("Settings restored").into());
+    }
+    /// Uses the language of the settings from now on.
+    fn speak(&mut self) {
+        if !words::follow(&self.settings) { return }
+        self.canvas.forget_fonts();
+        for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
+        let _ = self.build();
+        self.read_numbers();
     }
     fn open_setup(&mut self) {
         if self.bars.is_empty() { return }
@@ -2185,17 +2222,15 @@ impl App {
             Pick(Pick::Colour, i) => { let from = self.setup.wall.accent; let k = &mut self.settings.skin; k.accent = (i == 1).then(|| k.accent.unwrap_or(setup::bytes(from))); }
             Pick(Pick::Ground, i) => { let from = self.setup.wall.accent; let k = &mut self.settings.skin; k.ground = (i == 1).then(|| k.ground.unwrap_or([(image::hsv(from[0], from[1], from[2]).0 * 359.) as u32, 40])); }
             Pick(Pick::Arrive, i) => { self.settings.skin.arrive = skin::ARRIVALS[i].0; self.signal(Default::default()); } // shows it at once
-            Pick(Pick::Picture, 0) => return self.ask_picture(),
+            Pick(Pick::Picture, 0) => return self.ask_file(Ask::Picture),
+            Pick(Pick::Copy, i) => return self.ask_file(if i == 0 { Ask::Copy } else { Ask::Restore }),
             Pick(Pick::Picture, _) => self.settings.skin.picture.clear(),
             Pick(Pick::Fit, i) => self.settings.skin.fit = skin::FITS[i].0,
             Flip(Flip::Depth) => look.flat ^= true,
             Pick(Pick::Edge, i) => self.stand(store::EDGES[i].0),
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),
-            Pick(Pick::Language, i) => { self.settings.language = words::LANGUAGES[i].0.into(); if words::follow(&self.settings) {
-                self.canvas.forget_fonts();
-                for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
-                let _ = self.build(); self.read_numbers(); } }
+            Pick(Pick::Language, i) => { self.settings.language = words::LANGUAGES[i].0.into(); self.speak(); }
             Flip(Flip::Everywhere) => self.everywhere(),
             Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
             Flip(Flip::Choice(i)) => self.choose(i),
@@ -2707,7 +2742,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_TRAY if w.0 == 1 => a.read_signs(),
         MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
-        MSG_PICTURE => a.take_picture(),
+        MSG_PICTURE => a.take_file(),
         MSG_REEL => a.take_reel(),
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
         MSG_BOARD => {

@@ -103,6 +103,42 @@ pub fn keep_picture(from: &Path) -> std::io::Result<String> {
     }
     unreachable!()
 }
+/// What a copy of the settings holds: the file, your pictures and your widgets.
+const KEPT: [&str; 3] = ["settings.json", "images", "widgets"];
+/// Windows' own tar, which also reads and writes zip files.
+fn tar(args: &[&std::ffi::OsStr]) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let exe = Path::new(&std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\tar.exe");
+    let done = std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).status()?; // no console window
+    if done.success() { Ok(()) } else { Err(std::io::Error::other("tar could not do it")) }
+}
+/// Writes everything into one zip file.
+pub fn backup(to: &Path) -> std::io::Result<()> { pack(&home(), to) }
+fn pack(home: &Path, to: &Path) -> std::io::Result<()> {
+    let mut args = vec!["-a".as_ref(), "-c".as_ref(), "-f".as_ref(), to.as_os_str(), "-C".as_ref(), home.as_os_str()];
+    args.extend(KEPT.iter().filter(|k| home.join(k).exists()).map(|k| std::ffi::OsStr::new(*k)));
+    tar(&args)
+}
+/// Reads such a file. The pictures and widgets are put in place, and the settings come back for the bar to wear.
+/// What was there before stays in "before restore.zip".
+pub fn restore(from: &Path) -> std::io::Result<Settings> { unpack(from, &home()) }
+fn unpack(from: &Path, home: &Path) -> std::io::Result<Settings> {
+    let dir = home.join("restoring");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    let read = || {
+        tar(&["-x".as_ref(), "-f".as_ref(), from.as_os_str(), "-C".as_ref(), dir.as_os_str()])?;
+        let new = parse(&std::fs::read_to_string(dir.join(KEPT[0]))?).map_err(|_| std::io::Error::other("not a settings file"))?;
+        if home.join(KEPT[0]).exists() { pack(home, &home.join("before restore.zip"))?; }
+        for part in &KEPT[1..] {
+            for f in std::fs::read_dir(dir.join(part)).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_file())) { std::fs::create_dir_all(home.join(part))?; std::fs::copy(f.path(), home.join(part).join(f.file_name()))?; }
+        }
+        Ok(new)
+    };
+    let new = read();
+    let _ = std::fs::remove_dir_all(&dir);
+    new
+}
 pub fn load() -> Settings {
     if std::env::var_os("GUMDROP_HOME").is_none() { if let Err(e) = bring(&roaming().join("Bar"), &home()) { eprintln!("settings: {e}"); } }
     let path = home().join("settings.json");
@@ -192,6 +228,23 @@ mod tests {
         std::fs::write(new.join("settings.json"), "two").unwrap(); bring(&old, &new).unwrap();
         assert_eq!(read(new.join("settings.json")), "two");
         std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test] fn copies_and_restores() {
+        let dir = std::env::temp_dir().join(format!("gumdrop-copy-{}", std::process::id()));
+        let (old, new, zip) = (dir.join("old"), dir.join("new"), dir.join("copy \u{E9}.zip"));
+        std::fs::create_dir_all(old.join("images")).unwrap();
+        std::fs::create_dir_all(new.join("widgets")).unwrap();
+        let set = Settings { city: "Rome".into(), ..Default::default() };
+        std::fs::write(old.join("settings.json"), set.json()).unwrap();
+        std::fs::write(old.join("images").join("a b.png"), "x").unwrap();
+        std::fs::write(new.join("settings.json"), "{}").unwrap();
+        std::fs::write(new.join("widgets").join("mine.json"), "y").unwrap();
+        pack(&old, &zip).unwrap();
+        assert_eq!(unpack(&zip, &new).unwrap(), set);
+        assert!(new.join("images").join("a b.png").exists() && new.join("widgets").join("mine.json").exists() && new.join("before restore.zip").exists() && !new.join("restoring").exists());
+        std::fs::write(&zip, "not a zip").unwrap();
+        assert!(unpack(&zip, &new).is_err() && new.join("images").join("a b.png").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![Todo { text: "a\nb\\".into(), done: true, due: None }, Todo { text: "Rent".into(), done: false, due: Some((days(2027, 1, 1) * DAY + 540, false)) }, Todo { text: "Cake".into(), done: false, due: Some((days(2027, 1, 2) * DAY, true)) }], pins: vec!["é\u{1F600}".into()],
