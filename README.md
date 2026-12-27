@@ -97,7 +97,7 @@ Open the quick controls and click the arrow beside the volume.
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
-| **Bluetooth devices** | When headphones, earbuds, a speaker, a gamepad or a phone connects, the pill shows a 3D model of it that turns, with its battery. Mice and keyboards show when you click the Bluetooth battery next to the clock. Move the mouse over it to turn it yourself. |
+| **Bluetooth devices** | When earbuds connect, the pill shows a 3D pair that turns, with the battery. Move the mouse over it to turn it yourself. Other devices show their name and battery. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |

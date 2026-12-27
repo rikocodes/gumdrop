@@ -1,7 +1,7 @@
-//! The card a Bluetooth device gets in the pill when it connects: a small model of it that turns, its name and how full it is.
-use crate::{draw::*, image::Palette, model::{Kind, Model}, motion::{self, POP}, words::t, AMBER, WHITE};
+//! The card earbuds get in the pill when they connect: a small model of them that turns, their name and how full they are.
+use crate::{draw::*, image::Palette, model::Model, motion::{self, POP}, words::t, AMBER, WHITE};
 use std::time::Instant;
-use windows::core::Result;
+use windows::{core::Result, Win32::Graphics::Direct2D::ID2D1Bitmap};
 
 pub const SIZE: (f32, f32) = (326., 124.);
 /// Turns once around in this many seconds, which is drawn at every frame. Then it only sways.
@@ -12,18 +12,27 @@ const SCALE: u32 = 63; const COUNT: u32 = 64; // names for the things that move,
 /// A new one grows and counts again, also when another is still there.
 pub fn start(m: &mut motion::Motion) { m.set(SCALE, 0, 0.6); m.set(COUNT, 0, 0.); }
 
-pub struct Card { name: String, battery: Option<u8>, model: Model, since: Instant, turned: f32, mouse: Option<f32> }
+/// The model as it was drawn last: how big, how far turned, in which colour, and when.
+struct Drawn { picture: ID2D1Bitmap, px: u32, turn: f32, accent: [f32; 3], at: f32 }
+pub struct Card { name: String, battery: Option<u8>, model: Model, since: Instant, turned: f32, mouse: Option<f32>, drawn: Option<Drawn> }
 impl Card {
-    pub fn new(kind: Kind, name: String, battery: Option<u8>) -> Self { Self { name, battery, model: Model::new(kind), since: Instant::now(), turned: 0., mouse: None } }
+    pub fn new(name: String, battery: Option<u8>) -> Self { Self { name, battery, model: Model::new(), since: Instant::now(), turned: 0., mouse: None, drawn: None } }
     pub fn arrives(&self) -> bool { self.since.elapsed().as_secs_f32() < ARRIVES }
+    fn turn(&self) -> f32 { self.turned + spin(self.since.elapsed().as_secs_f32()) }
+    /// It has turned so far since the last picture that its edge is half a pixel further.
+    pub fn moved(&self) -> bool { self.drawn.as_ref().is_none_or(|d| (self.turn() - d.turn).abs() * d.px as f32 > 1.) }
     /// The mouse over the card turns the thing. None when it left.
     pub fn mouse(&mut self, x: Option<f32>) { if let (Some(a), Some(b)) = (self.mouse, x) { self.turned += (b - a) * 0.014; } self.mouse = x; }
     /// `there` goes from 0 to 1 while the pill grows, `r` is the pill and `wide` how wide it will be.
     pub fn draw(&mut self, c: &mut Canvas, pal: Palette, r: (f32, f32), wide: f32, on_top: bool, there: f32) -> Result<()> {
         let (x, y) = ((r.0 - wide) / 2., if on_top { 0. } else { r.1 - SIZE.1 });
-        let turn = self.turned + if c.motion.on { spin(self.since.elapsed().as_secs_f32()) } else { 0. };
+        let (turn, now) = (if c.motion.on { self.turn() } else { self.turned }, self.since.elapsed().as_secs_f32());
         let px = (THING * c.last.1).round() as u32;
-        let picture = c.bitmap(&self.model.draw(px, turn, pal.accent))?;
+        // A fast screen shows the pill more often than anyone sees the thing turn, so it keeps its picture for every other frame.
+        let picture = match &self.drawn {
+            Some(d) if d.px == px && d.accent == pal.accent && ((turn - d.turn).abs() * px as f32 <= 1. || (0. ..0.0125).contains(&(now - d.at))) => d.picture.clone(),
+            _ => { let picture = c.bitmap(&self.model.draw(px, turn, pal.accent))?; self.drawn = Some(Drawn { picture: picture.clone(), px, turn, accent: pal.accent, at: now }); picture }
+        };
         let grown = c.motion.from(SCALE, 0, 0.6, 1., POP);
         let step = |n: f32| motion::ease_out((there - 0.3 - n * 0.12) / 0.4);
         c.clip(rect(0., 0., r.0, r.1), |c| {
@@ -56,28 +65,30 @@ mod tests {
     #[test] fn turns_and_comes_to_rest() {
         assert!(spin(0.) < -5. && spin(ARRIVES).abs() < 0.2);
         assert!((0..600).map(|i| i as f32 / 60.).all(|s| s < 1.2 || (spin(s + 1. / 60.) - spin(s)).abs() < 0.02)); // no jump from one frame to the next
-        let mut c = Card::new(Kind::Mouse, "a".into(), None);
+        let mut c = Card::new("a".into(), None);
         for x in [Some(10.), Some(20.), None, Some(90.)] { c.mouse(x); }
         assert!((c.turned - 0.14).abs() < 1e-4); // coming back from elsewhere does not turn it
     }
-    /// What one frame of the whole card costs, and a picture of each device at 200%.
+    /// What a frame of the whole card costs on a screen of 60 and one of 144 pictures a second, and a picture of it at 200%.
     #[test] #[ignore] fn card_cost() {
         use windows::Win32::Foundation::{HWND, RECT};
-        let all = [(Kind::Headphones, "Studio headphones", Some(80)), (Kind::Buds, "My earbuds", Some(64)), (Kind::Speaker, "Kitchen speaker", Some(100)), (Kind::Mouse, "A mouse with quite a long name", Some(15)), (Kind::Keyboard, "Keyboard", Some(42)), (Kind::Gamepad, "Wireless Controller", Some(55)), (Kind::Phone, "Phone", None)];
         let mut c = Canvas::new(400, 52).unwrap();
         c.hold = true; c.motion.on = true;
         let pal = Palette { back: [0.08, 0.09, 0.12], accent: [0.35, 0.6, 1.] };
-        for scale in [1., 1.5, 2.] {
+        for scale in [1., 1.5, 2.] { for rate in [60, 144] {
             let at = RECT { left: 0, top: 0, right: (SIZE.0 * scale) as i32, bottom: (SIZE.1 * scale) as i32 };
-            for (kind, name, full) in all {
-                let mut card = Card::new(kind, name.into(), full);
-                start(&mut c.motion);
-                let frame = |c: &mut Canvas, card: &mut Card| { c.motion.step(0.016); c.paint(HWND::default(), at, 6., scale, |c| { c.ground(rect(0., 0., SIZE.0, SIZE.1), 28., 6., pal, None, None, &Default::default())?; card.draw(c, pal, SIZE, SIZE.0, false, 1.) }).unwrap() };
-                let mut v: Vec<f64> = (0..120).map(|i| { card.since = Instant::now() - std::time::Duration::from_millis(16 * i); let t = Instant::now(); frame(&mut c, &mut card); t.elapsed().as_secs_f64() * 1000. }).collect();
-                v.sort_by(f64::total_cmp);
-                println!("{kind:?} at {}%: {:.2} ms a frame, slowest of 20 {:.2} ms", scale * 100., v[60], v[114]);
-                if scale == 2. { card.since = Instant::now() - std::time::Duration::from_millis(1900); frame(&mut c, &mut card); c.save(&format!("target\\snap\\card-{kind:?}.bmp")); }
+            let mut card = Card::new("My earbuds".into(), Some(64));
+            start(&mut c.motion);
+            let (n, mut sum) = ((ARRIVES * rate as f32) as u32, 0.);
+            for i in 0..n {
+                card.since = Instant::now() - std::time::Duration::from_secs(1) * i / rate;
+                let t = Instant::now();
+                c.motion.step(1. / rate as f32);
+                c.paint(HWND::default(), at, 6., scale, |c| { c.ground(rect(0., 0., SIZE.0, SIZE.1), 28., 6., pal, None, None, &Default::default())?; card.draw(c, pal, SIZE, SIZE.0, false, 1.) }).unwrap();
+                sum += t.elapsed().as_secs_f64() * 1000.;
             }
-        }
+            println!("{}% at {rate} Hz: {:.2} ms a frame, {:.1}% of one core", scale * 100., sum / n as f64, sum / ARRIVES as f64 / 10.);
+        } }
+        c.save("target\\snap\\card.bmp");
     }
 }

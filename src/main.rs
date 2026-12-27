@@ -1717,10 +1717,10 @@ impl App {
     /// A short answer to something you just did.
     fn tell(&mut self, s: String) { self.tell_with(s, "\u{E73E}"); }
     fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.card = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
-    /// The device itself instead of only its name.
+    /// What a device says about itself. Earbuds show themselves too.
     fn present(&mut self, d: &blue::Device) {
         self.tell_with(d.says(), d.sign);
-        if let Some(k) = model::Kind::of(d.sign, &d.name) { self.put_card(card::Card::new(k, d.name.clone(), d.battery)); self.arm_note(5_000); }
+        if d.sign == "\u{E7F6}" && model::buds(&d.name) { self.put_card(card::Card::new(d.name.clone(), d.battery)); self.arm_note(5_000); } else { self.arm_note(3_000); }
     }
     fn put_card(&mut self, c: card::Card) {
         self.card = Some(c);
@@ -1732,7 +1732,7 @@ impl App {
     fn next_device(&mut self) -> bool {
         let all: Vec<_> = self.panel.status.paired.charged().into_iter().cloned().collect();
         if all.is_empty() { return false }
-        if self.card.is_none() { self.shown_device = 0; }
+        if self.told.is_none() { self.shown_device = 0; }
         self.present(&all[self.shown_device % all.len()]);
         self.shown_device += 1;
         true
@@ -1752,7 +1752,7 @@ impl App {
         self.arm_note(if code { 1000 } else { 7_000 });
         if self.settings.skin.arrive != skin::Arrive::Light { self.signal(None); }
         let n = &self.notes[i];
-        if let Some((k, b)) = n.device { let c = card::Card::new(k, n.title.clone(), b); return self.put_card(c) }
+        if n.buds { let c = card::Card::new(n.title.clone(), n.battery); return self.put_card(c) }
         self.say();
     }
     /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
@@ -2901,7 +2901,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         let mut w = s.split('|');
         let (sign, name, battery) = (w.next().unwrap_or(""), w.next().unwrap_or("").to_string(), w.next().and_then(|b| b.parse().ok()));
         let Some(sign) = ["\u{E7F6}", "\u{E7F5}", "\u{E962}", "\u{E92E}", "\u{E7FC}", "\u{E8EA}"].into_iter().find(|s| *s == sign) else { return LRESULT(0) };
-        with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default() }); } a.card = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.card.is_none()) { a.present(&d); } });
+        with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default() }); } a.told = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.told.is_none()) { a.present(&d); } });
         return LRESULT(1) } }
     if m == WM_COPYDATA { if let Some(mut n) = agent::heard(l) { with(|a| { // The agent's own short-lived program writes English.
         let asks = n.title.ends_with(" needs you");
@@ -2929,7 +2929,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             // A device stays while the mouse is on it.
             TIMER_NOTE if a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill && a.carded(f.0)) => a.arm_note(1_500),
             TIMER_NOTE => a.hush(),
-            TIMER_CARD => if a.card.is_none() { let _ = KillTimer(Some(h), TIMER_CARD); } else if !a.moving { a.draw_all(Kind::Pill); },
+            TIMER_CARD => if a.card.is_none() { let _ = KillTimer(Some(h), TIMER_CARD); } else if !a.moving && a.card.as_ref().is_some_and(card::Card::moved) { a.draw_all(Kind::Pill); },
             TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); let to = h.0 as usize; if clip::remember(&mut a.history, calendar::now(), move || { let _ = PostMessageW(Some(HWND(to as _)), MSG_SHOT, WPARAM(0), LPARAM(0)); }).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
             TIMER_SOUND => a.hear(),
             TIMER_LANGUAGE => { let _ = KillTimer(Some(h), TIMER_LANGUAGE); a.read_language(); }

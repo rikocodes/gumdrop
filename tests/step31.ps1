@@ -1,4 +1,4 @@
-# The card of a Bluetooth device that connects, and the readings that came with it. A test has no Bluetooth, so the second bar is told what connects. It also measures what the card costs. About two minutes. Made for the sandbox, because it shows a second bar.
+# The card of earbuds that connect, and the readings that came with it. A test has no Bluetooth, so the second bar is told what connects. It also measures what the card costs. About two minutes. Made for the sandbox, because it shows a second bar.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 Add-Type @'
@@ -25,24 +25,24 @@ try {
   Right (Island 'Clock' $b) 400 22; Area 'menu' ($b.Right - 900) ($b.Bottom - 800) 900 800; Menus | ForEach-Object { [N]::Send($_, 0x100, 0x1B, 0, 0) }; Pump 600
   Cost 'at rest' 8000
   $n = 0
-  foreach ($d in @(0xE7F6, 'Studio headphones', 80), @(0xE7F6, 'My earbuds', 64), @(0xE962, 'Desk mouse', 15), @(0xE7FC, 'Wireless Controller', 55), @(0xE8EA, 'Phone', '')) {
+  foreach ($d in @(0xE7F6, 'My earbuds', 64), @(0xE7F6, 'Studio headphones', 80), @(0xE962, 'Desk mouse', 15), @(0xE7FC, 'Wireless Controller', 55), @(0xE8EA, 'Phone', '')) {
     Joins $d[0] $d[1] $d[2]
     if ($n -eq 0) { foreach ($i in 0..7) { Shot "arrives-$i" (Pill) 10; Pump 90 } }
-    Pump 1800; Say "$($d[1]) makes the pill $(Tall) high" ((Tall) -eq 124); Shot "card-$n" (Pill) 10; $n++
+    Pump 1500; $like = if ($n) { 44 } else { 124 }; Say "$($d[1]) makes the pill $(Tall) high" ((Tall) -eq $like); Shot "card-$n" (Pill) 10; $n++
   }
-  Click (Pill) 60 60; Pump 900; Say "a click closes it: $(Tall)" ((Tall) -eq 44); Leave (Pill)
+  Joins 0xE7F6 'My earbuds' 64; Pump 2000; Click (Pill) 60 60; Pump 900; Say "a click closes it: $(Tall)" ((Tall) -eq 44); Leave (Pill)
   Shot 'readings-devices' (Island 'Clock' $b) 10
-  Joins 0xE7F6 'Studio headphones' 80; Cost 'arriving, the first 1.7 s' 1700; Cost 'swaying' 3000
+  Joins 0xE7F6 'My earbuds' 64; Cost 'arriving, the first 1.7 s' 1700; Cost 'swaying' 3000
   Pump 1800; Say "after five seconds it is gone: $(Tall)" ((Tall) -eq 44)
   Pump 1500; Cost 'at rest again' 8000
   # The mouse turns it and keeps it.
-  Joins 0xE7F6 'Studio headphones' 80; Pump 2200; Shot 'turn-0' (Pill) 10
+  Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'turn-0' (Pill) 10
   foreach ($x in 0..20) { Move-To (Pill) (40 + $x * 10) 60 }; Shot 'turn-1' (Pill) 10; Pump 6000
   Say "under the mouse it stays: $(Tall)" ((Tall) -eq 124); Leave (Pill); Pump 2600; Say "and goes when the mouse goes: $(Tall)" ((Tall) -eq 44)
   # A click on the battery in the bar shows the emptiest first.
-  Click (Island 'Clock' $b) 30 22; Pump 2200; Say "a click on the battery shows it: $(Tall)" ((Tall) -eq 124); Shot 'clicked' (Pill) 10
-  Click (Island 'Clock' $b) 30 22; Pump 2200; Shot 'clicked-again' (Pill) 10; Leave (Island 'Clock' $b); Stop-Bar
-  foreach ($e in 'top', 'left') { Settings ($base + @{ edge = $e }); Start-Bar; Joins 0xE7FC 'Wireless Controller' 55; Pump 2200; Shot "edge-$e" (Pill) 10; Stop-Bar }
-  $clear = $base.Clone(); $clear.look = @{ mode = 'dark'; accent = '#5b9bff'; clear = 100; blur = $false }; Settings $clear; Start-Bar; Joins 0xE7F6 'Studio headphones' 80; Pump 2200; Shot 'clear' (Pill) 10; Stop-Bar
+  Click (Island 'Clock' $b) 30 22; Pump 900; Say "a click on the battery tells the emptiest: $(Tall)" ((Tall) -eq 44); Shot 'clicked' (Pill) 10
+  foreach ($i in 1, 2) { Click (Island 'Clock' $b) 30 22; Pump 900 }; Say "and two more clicks reach the earbuds: $(Tall)" ((Tall) -eq 124); Shot 'clicked-again' (Pill) 10; Leave (Island 'Clock' $b); Stop-Bar
+  foreach ($e in 'top', 'left') { Settings ($base + @{ edge = $e }); Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot "edge-$e" (Pill) 10; Stop-Bar }
+  $clear = $base.Clone(); $clear.look = @{ mode = 'dark'; accent = '#5b9bff'; clear = 100; blur = $false }; Settings $clear; Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'clear' (Pill) 10; Stop-Bar
   $light = $base.Clone(); $light.look = @{ mode = 'light'; accent = '#e0467c' }; $light.size = 150; Settings $light; Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'light' (Pill) 10; Stop-Bar
 } finally { Stop-Bar; Remove-Item $box -Recurse -Force -EA 0 }

@@ -66,8 +66,8 @@ pub fn joined(id: &str) -> Option<Note> {
     // The battery is reported a moment after the sound.
     let mut full = None;
     for _ in 0..4 { std::thread::sleep(Duration::from_millis(1200)); full = parts().iter().filter(|p| p.0 == thing).find_map(|p| p.1); if full.is_some() { break } }
-    let device = crate::model::Kind::of(sign, &name).map(|k| (k, full));
-    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign, device, ..Default::default() })
+    let buds = sign == "\u{E7F6}" && crate::model::buds(&name);
+    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign, buds, battery: full, ..Default::default() })
 }
 
 #[cfg(test)]
