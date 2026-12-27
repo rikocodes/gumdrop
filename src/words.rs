@@ -6,7 +6,8 @@ use windows::{core::HSTRING, Win32::Globalization::GetUserDefaultUILanguage};
 pub const LANGUAGES: [(&str, &str); 5] = [("", "Windows"), ("en", "English"), ("zh", "\u{4E2D}\u{6587}"), ("it", "Italiano"), ("fr", "Fran\u{E7}ais")];
 const TABLE: &str = include_str!("words.txt");
 /// What starts a command in the search, in English and then in each other language.
-const COMMANDS: [(&str, [&str; 3]); 21] = [
+const COMMANDS: [(&str, [&str; 3]); 22] = [
+    ("currency", ["\u{8D27}\u{5E01}", "valuta", "devise"]),
     ("screen time", ["\u{5C4F}\u{5E55}\u{65F6}\u{95F4}", "tempo di utilizzo", "temps d\u{2019}\u{E9}cran"]),
     ("screenshot", ["\u{622A}\u{56FE}", "schermata", "capture"]),
     ("stopwatch", ["\u{79D2}\u{8868}", "cronometro", "chronom\u{E8}tre"]), ("note", ["\u{7B14}\u{8BB0}", "nota", "note"]),

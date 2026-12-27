@@ -99,10 +99,17 @@ fn paired() -> Result<Vec<Device>> {
 }
 /// What to say when a device came or went, with its sign. Mice and keyboards do that all day to save their battery.
 /// Headphones that come are announced with their battery, in phones.rs.
-pub fn news(old: &Paired, new: &Paired) -> Option<(String, &'static str)> {
+pub fn news<'a>(old: &Paired, new: &'a Paired) -> Option<&'a Device> {
     if !old.known { return None }
     new.all.iter().filter(|d| !["\u{E962}", "\u{E92E}"].contains(&d.sign) && !(d.on && d.sound)).find(|d| old.all.iter().any(|o| o.id == d.id && o.on != d.on))
-        .map(|d| (format!("{}  \u{2022}  {}", d.name, crate::words::t(if d.on { "connected" } else { "disconnected" })), d.sign))
+}
+impl Device {
+    /// Its name and how it is, for the pill.
+    pub fn says(&self) -> String { format!("{}  \u{2022}  {}", self.name, match self.battery { _ if !self.on => crate::words::t("disconnected").into(), Some(b) => crate::words::f("{}% battery", &[&b]), None => crate::words::t("connected").to_string() }) }
+}
+impl Paired {
+    /// The connected ones that tell how full they are, the emptiest first.
+    pub fn charged(&self) -> Vec<&Device> { let mut v: Vec<_> = self.all.iter().filter(|d| d.on && d.battery.is_some()).collect(); v.sort_by_key(|d| d.battery); v }
 }
 fn sign(kinds: &str, sound: bool) -> &'static str {
     [("Speaker", "\u{E7F5}"), ("Head", "\u{E7F6}"), ("Mouse", "\u{E962}"), ("Keyboard", "\u{E92E}"), ("Game", "\u{E7FC}"), ("Phone", "\u{E8EA}")].iter().find(|k| kinds.contains(k.0)).map_or(if sound { "\u{E7F6}" } else { "\u{E702}" }, |k| k.1)
@@ -139,14 +146,19 @@ pub mod tests {
         assert_eq!((b.paired.busy, b.paired.failed), (None, Some("a".into())));
     }
     #[test] fn signs() { assert_eq!((sign("Audio.Headphone", true), sign("Input.Mouse", false), sign("", true), sign("", false)), ("\u{E7F6}", "\u{E962}", "\u{E7F6}", "\u{E702}")); }
+    #[test] fn the_emptiest_first() {
+        let p = Paired { all: vec![fake("Buds", "", true, true, Some(80)), fake("Off", "", false, false, Some(5)), fake("Mouse", "", true, false, Some(15)), fake("Pad", "", true, false, None)], known: true, ..Default::default() };
+        assert_eq!(p.charged().iter().map(|d| d.says()).collect::<Vec<_>>(), ["Mouse  \u{2022}  15% battery", "Buds  \u{2022}  80% battery"]);
+    }
     #[test] fn comes_and_goes() {
         let d = |id: &str, sign, on, sound| Device { id: id.into(), name: id.into(), sign, on, sound, battery: None, thing: GUID::zeroed() };
         let p = |all: Vec<Device>| Paired { all, known: true, ..Default::default() };
         let (pad, off) = (p(vec![d("Pad", "\u{E7FC}", true, false)]), p(vec![d("Pad", "\u{E7FC}", false, false)]));
-        assert_eq!((news(&off, &pad), news(&pad, &off)), (Some(("Pad  \u{2022}  connected".into(), "\u{E7FC}")), Some(("Pad  \u{2022}  disconnected".into(), "\u{E7FC}"))));
+        let news = |a: &Paired, b: &Paired| news(a, b).map(Device::says);
+        assert_eq!((news(&off, &pad), news(&pad, &off)), (Some("Pad  \u{2022}  connected".into()), Some("Pad  \u{2022}  disconnected".into())));
         assert_eq!((news(&Paired::default(), &pad), news(&pad, &pad), news(&p(vec![]), &pad)), (None, None, None));
         let two = |on| p(vec![d("Mouse", "\u{E962}", on, false), d("Buds", "\u{E7F6}", on, true)]);
-        assert_eq!((news(&two(false), &two(true)), news(&two(true), &two(false)).map(|n| n.0)), (None, Some("Buds  \u{2022}  disconnected".into())));
+        assert_eq!((news(&two(false), &two(true)), news(&two(true), &two(false))), (None, Some("Buds  \u{2022}  disconnected".into())));
     }
     /// Only reads, and prints no names: cargo test paired_here -- --ignored --nocapture
     #[test] #[ignore] fn paired_here() {

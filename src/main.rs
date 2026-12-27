@@ -20,6 +20,8 @@ mod lang;
 mod listen;
 mod look;
 mod media;
+mod card;
+mod model;
 mod mixer;
 mod motion;
 mod notes;
@@ -92,6 +94,7 @@ const TIMER_HOVER: usize = 3;
 const TIMER_PROGRESS: usize = 4;
 const TIMER_TICK: usize = 5;
 const TIMER_NOTE: usize = 6;
+const TIMER_CARD: usize = 19; // the slow sway of the thing on the card
 const TIMER_CLIP: usize = 7;
 const TIMER_SOUND: usize = 8;
 const TIMER_LANGUAGE: usize = 9;
@@ -149,7 +152,7 @@ struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, se
 struct Drag { island: HWND, id: isize, start: f32, x: f32, moving: bool, rest: f32, onto: Option<(isize, String, bool)> }
 // Names for the things that move.
 const WIDE: u32 = 1; const TALL: u32 = 2; const SAID: u32 = 3; const HOVER: u32 = 4; const ACTIVE: u32 = 5; const SEAT: u32 = 6; const SIZE: u32 = 7; const PRESS: u32 = 8;
-const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34; const JOIN: u32 = 61; const USED: u32 = 62; const AWAY: u32 = 60; /* day.rs has 30 to 44 in the same window */ const DESK: u32 = 36;
+const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34; const JOIN: u32 = 61; const USED: u32 = 62; const CARD: u32 = 65; const AWAY: u32 = 60; /* day.rs has 30 to 44 in the same window */ const DESK: u32 = 36;
 
 /// What stands in front of the pill's words.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -164,7 +167,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -416,15 +419,18 @@ impl App {
         let n = spaces::name(&format!("{app}!App|"));
         if n.is_empty() { app.split('_').next().unwrap_or(app).rsplit('.').next().unwrap_or(app).into() } else { n }
     }
+    /// The pill of this bar shows a device. At the side there is only room for its words.
+    fn carded(&self, bar: usize) -> bool { self.card.is_some() && (self.told.is_some() || self.note.is_some()) && !self.edge.side() && self.open != Some(self.bars[bar].islands[1]) }
     fn target(&mut self, bar: usize) -> (f32, f32) {
         if self.open == Some(self.bars[bar].islands[1]) { return (OPEN.0, self.rows(bar).1) }
+        // A long message ends where the islands beside it start.
+        let most = if self.edge.side() { f32::MAX } else { let b = &self.bars[bar]; self.full(bar) - b.long[0].max(b.long[1]) * 2. - GAP * 4. };
+        if self.carded(bar) { return (card::SIZE.0.min(most), card::SIZE.1) }
         let (s, lead) = self.message(bar);
         // At the side there is no room for words that stay.
         if self.edge.side() && matches!(lead, Lead::Nothing | Lead::Song | Lead::Timer) { return (HEIGHT, HEIGHT) }
         // A song keeps one width, so the pill does not jump with every lyric.
         let room = self.listening().len() as f32 * SIGNED;
-        // A long message ends where the islands beside it start.
-        let most = if self.edge.side() { f32::MAX } else { let b = &self.bars[bar]; self.full(bar) - b.long[0].max(b.long[1]) * 2. - GAP * 4. };
         ((room + match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing | Lead::Name => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + if matches!(lead, Lead::Sign(_)) && self.playing().is_some() { 82. } else { 58. }).clamp(120., 440.) }).min(most), HEIGHT)
     }
 
@@ -525,6 +531,14 @@ impl App {
         if !self.bars[i].brink.is_invalid() { unsafe { let _ = ShowWindow(self.bars[i].brink, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
         for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
     }
+    /// A window that is always on top lies over the bar once it comes forward, so the bar goes back above it. Not above one that fills the screen, like a screenshot tool.
+    fn rise(&self) {
+        let front = unsafe { GetForegroundWindow() };
+        if !on_top(front) { return }
+        for b in self.bars.iter().filter(|b| !fills(front, &b.area)) {
+            for h in [b.brink].into_iter().chain(b.islands).filter(|h| !h.is_invalid()) { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
+        }
+    }
     /// Gives the time since the last call to the app that was in front, and goes on with the one of `front`.
     fn count_time(&mut self, front: HWND) {
         let playing = self.playing().is_some();
@@ -596,9 +610,10 @@ impl App {
         if kind == Kind::Pill { pal = look::dress(pal, &self.settings.skin); }
         let rows = if kind == Kind::Pill { self.rows(i).0 } else { Default::default() };
         self.canvas.motion.window = h.0 as isize;
+        let shows = kind == Kind::Pill && self.carded(i);
         let m = &mut self.canvas.motion;
         let pal = image::Palette { back: m.colour(BACK, pal.back), accent: m.colour(ACCENT, pal.accent) };
-        let (mut open, mut apps, mut extra, mut taken) = (0., vec![], 0, self.bars[i].long);
+        let (mut open, mut carded, mut apps, mut extra, mut taken) = (0., 0., vec![], 0, self.bars[i].long);
         // How far along the edge it starts.
         let (at, w, ht) = match kind {
             Kind::Apps => {
@@ -611,7 +626,8 @@ impl App {
             Kind::Pill => {
                 let feel = if target.1 > HEIGHT { GROW } else if target.0 < m.at(WIDE, 0) { FOLD } else { GLIDE };
                 let (w, ht) = (m.to(WIDE, 0, target.0, feel), m.to(TALL, 0, target.1, feel).max(HEIGHT));
-                open = m.to(OPENED, 0, (target.1 > HEIGHT) as u8 as f32, feel).clamp(0., 1.);
+                open = m.to(OPENED, 0, (target.1 > HEIGHT && !shows) as u8 as f32, feel).clamp(0., 1.);
+                carded = m.to(CARD, 0, shows as u8 as f32, feel).clamp(0., 1.);
                 ((full - if side { ht } else { w }) / 2. + m.at(SHAKE, 0), w, ht)
             }
             Kind::Clock => { 
@@ -653,14 +669,15 @@ impl App {
         let (signs, badges) = (&self.signs, &self.badges);
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
-        self.canvas.fade = 1. - away;
+        let mut card = if kind == Kind::Pill { self.card.take() } else { None };
+        (self.canvas.fade, self.canvas.open) = (1. - away, open.max(carded));
         let bin = self.settings.has("bin").then_some(self.bin.0 > 0);
         let (base, desks) = (self.base(), self.settings.has("desktops").then_some(&self.desks));
         let r = self.canvas.paint(h, at, LIP, s, |c| {
             // Too faint to see, but it makes the edge of the screen part of the island, so a click there still lands.
             c.fill(rect(-LIP, -LIP, w + LIP * 2., ht + LIP * 2.), 0., [0.; 3], 0.006)?;
             let lead_room = if kind == Kind::Clock { lead_width } else { 0. };
-            let (plate, round) = (if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open);
+            let (plate, round) = (if side { rect(0., lead_room, w, ht - lead_room) } else { rect(lead_room, 0., w - lead_room, ht) }, HEIGHT / 2. + 6. * open.max(carded));
             if kind == Kind::Pill { c.ground(plate, round, LIP, pal, picture.as_ref(), frame.clone(), &set.skin)?; } else { c.plate(plate, round, LIP, pal)?; }
             // The tray icons that stay in the bar.
             let keep = |c: &mut Canvas| -> Result<()> {
@@ -839,7 +856,7 @@ impl App {
                     c.moved(k, ((split + w) / 2., MID), (0., 0.), 1., |c| { let (r, f) = (rect(split, 0., w - split - 4., HEIGHT), Font { bold: true, centre: true, ..TEXT }); if clock::seconds() { c.text(&time(), r, f, WHITE, 0.95) } else { c.roll(SAID + 100, &time(), r, f, WHITE, 0.95) } })?
                 }
                 Kind::Pill => {
-                    let rest = (1. - open * 2.6).max(0.);
+                    let rest = (1. - open.max(carded) * 2.6).max(0.);
                     let top = if side { (ht - HEIGHT) / 2. } else if on_top { 0. } else { ht - HEIGHT };
                     let ease = motion::ease_out(open);
                     // The small cover becomes the big one instead of being replaced by it.
@@ -853,7 +870,7 @@ impl App {
                     let bars = (lead == Lead::Song && rest >= 1. && !side && motif.is_none()).then_some((w - 32. - room, top + MID, pal.accent));
                     let motif = motif.map(|m| skin::Motif { colour: pal.accent, ..m });
                     let spare = if track.is_some() && seen > 0. { (art.0, art.1 * c.round) } else { (rect(-99., -99., 0., 0.), 0.) }; // no cover, nothing to leave free
-                    if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare, field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
+                    if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open.max(carded)) * c.round - 0.5 * c.round), spare, field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
                     if let (Some(_), true) = (track, seen > 0.) {
                         let (r, round) = art;
                         match cover {
@@ -861,6 +878,7 @@ impl App {
                             None => { c.fill(r, round, pal.accent, 0.16 * seen)?; c.text("\u{E8D6}", r, Font { size: 15., icons: true, centre: true, bold: false }, pal.accent, seen)? }
                         }
                     }
+                    if let (Some(d), true) = (&mut card, carded > 0.02) { d.draw(c, pal, (w, ht), if shows { target.0 } else { w.max(card::SIZE.0) }, on_top, carded)?; }
                     if rest > 0. {
                         c.moved(1., (0., 0.), (0., if on_top { -1. } else { 1. } * 10. * (1. - rest)), rest, |c| {
                             let mut x = 18.;
@@ -966,6 +984,7 @@ impl App {
             Ok(())
         });
         self.canvas.fade = 1.;
+        if card.is_some() { self.card = card; }
         if let Err(e) = r { eprintln!("draw {kind:?}: {e}"); }
         if taken != self.bars[i].long { self.bars[i].long = taken; self.draw(i, Kind::Pill); }
     }
@@ -975,6 +994,10 @@ impl App {
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
         let mut moved = self.canvas.motion.step(dt);
+        // Kept until the pill is small again, so the thing does not vanish before its card does.
+        if self.told.is_none() && self.note.is_none() && !self.canvas.motion.awake() { self.card = None; }
+        let arrives = self.canvas.motion.on && self.card.as_ref().is_some_and(card::Card::arrives);
+        if arrives { for b in &self.bars { let h = b.islands[1].0 as isize; if !self.stale.contains(&h) { self.stale.push(h); } } }
         // What the mouse is on changed, but nothing moves yet.
         for w in std::mem::take(&mut self.stale) { if let Some(m) = moved.iter_mut().find(|m| m.0 == w) { m.1.push(HOVER) } else { moved.push((w, vec![HOVER])) } }
         for (w, what) in moved {
@@ -992,7 +1015,7 @@ impl App {
         let motion = &mut self.canvas.motion;
         self.gone.retain(|g| { motion.window = self.bars.iter().find(|b| b.monitor == g.2 && !b.covered).map_or(0, |b| b.islands[0].0 as isize); let stays = motion.at(SIZE, g.0) > 0.02; if !stays { motion.drop_item(g.0); } stays });
         self.play(dt);
-        self.moving = self.canvas.motion.awake() || self.arriving.is_some() || self.leaving.is_some();
+        self.moving = arrives || self.canvas.motion.awake() || self.arriving.is_some() || self.leaving.is_some();
     }
     fn animate(&mut self) { if !self.moving { self.moving = true; self.last_frame = Instant::now(); } }
 
@@ -1202,6 +1225,8 @@ impl App {
     }
     /// True when the pill has nothing to say that opening it would hide.
     fn quiet(&self) -> bool { self.note.is_none() && self.told.is_none() && !self.rang && !self.drop_here }
+    /// The mouse over a device turns it.
+    fn turn_card(&mut self, bar: usize, h: HWND, x: f32) { if h == self.bars[bar].islands[1] && self.carded(bar) { if let Some(c) = &mut self.card { c.mouse(Some(x)); } if !self.canvas.motion.on { self.draw(bar, Kind::Pill); } } }
     fn aim(&mut self, h: HWND, at: Option<(f32, f32)>) { self.canvas.light(h, at); }
     fn press(&mut self, h: HWND, l: LPARAM) {
         let hit = self.hit(h, l);
@@ -1334,6 +1359,7 @@ impl App {
             Hit::Language => self.toggle_panel(h, panel::Page::Languages),
             Hit::Status => self.toggle_panel(h, panel::Page::Main),
             Hit::Desktop => shell::toggle_desktop(),
+            Hit::Number(i) if self.numbers.get(i).is_some_and(|n| n.id == pin_id("devices")) && self.next_device() => {}
             Hit::Clock | Hit::Number(_) => self.toggle_board(h),
             Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.done ^= true; self.saved(); self.say(); } }
             Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell(t("That file is gone").into()); } },
@@ -1361,6 +1387,7 @@ impl App {
                 bring(w);
             }
             Hit::None => {
+                if self.find(h).is_some_and(|f| f.1 == Kind::Pill && self.carded(f.0)) { return self.hush() }
                 if self.told.is_some() { return }
                 if let Some(n) = self.note.take() { self.open_note(n); } else { self.rang = false; self.focus = self.focus && self.timer.is_some(); }
                 self.say();
@@ -1689,7 +1716,29 @@ impl App {
     // ---- Messages ----
     /// A short answer to something you just did.
     fn tell(&mut self, s: String) { self.tell_with(s, "\u{E73E}"); }
-    fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
+    fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.card = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
+    /// The device itself instead of only its name.
+    fn present(&mut self, d: &blue::Device) {
+        self.tell_with(d.says(), d.sign);
+        if let Some(k) = model::Kind::of(d.sign, &d.name) { self.put_card(card::Card::new(k, d.name.clone(), d.battery)); self.arm_note(5_000); }
+    }
+    fn put_card(&mut self, c: card::Card) {
+        self.card = Some(c);
+        for b in &self.bars { self.canvas.motion.window = b.islands[1].0 as isize; card::start(&mut self.canvas.motion); }
+        if self.canvas.motion.on { unsafe { SetTimer(Some(self.control), TIMER_CARD, 33, None); } }
+        self.say();
+    }
+    /// The next of the devices that tell their battery, for a click on the smallest one in the bar.
+    fn next_device(&mut self) -> bool {
+        let all: Vec<_> = self.panel.status.paired.charged().into_iter().cloned().collect();
+        if all.is_empty() { return false }
+        if self.card.is_none() { self.shown_device = 0; }
+        self.present(&all[self.shown_device % all.len()]);
+        self.shown_device += 1;
+        true
+    }
+    /// Nothing more to say.
+    fn hush(&mut self) { unsafe { let _ = KillTimer(Some(self.control), TIMER_NOTE); } self.note = None; self.note_until = None; self.told = None; self.say(); }
     /// Something changed that nobody asked the bar for. A message or a login code that is being read stays.
     fn mention(&mut self, s: String, sign: &'static str) { if self.note.is_none() && !self.rang { self.tell_with(s, sign); } }
     fn arm_note(&self, ms: u32) { unsafe { SetTimer(Some(self.control), TIMER_NOTE, ms, None); } }
@@ -1697,10 +1746,13 @@ impl App {
         self.come_all();
         self.note = Some(i);
         self.told = None;
+        self.card = None;
         let code = self.notes[i].code.is_some();
         self.note_until = code.then(|| Instant::now() + Duration::from_secs_f32(CODE));
         self.arm_note(if code { 1000 } else { 7_000 });
         if self.settings.skin.arrive != skin::Arrive::Light { self.signal(None); }
+        let n = &self.notes[i];
+        if let Some((k, b)) = n.device { let c = card::Card::new(k, n.title.clone(), b); return self.put_card(c) }
         self.say();
     }
     /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
@@ -1780,6 +1832,8 @@ impl App {
         }
         v
     }
+    /// Not every device says when its battery changed, so they are asked now and then.
+    fn read_devices(&self) { if calendar::now() % 5 == 0 && self.settings.bar.iter().any(|b| b == "devices") { let _ = self.control_status.send(status::Cmd::Blue(blue::News::Changed)); } }
     /// The readings kept next to the clock. True when one changed.
     fn read_numbers(&mut self) -> bool {
         let f = Font { size: 12., ..TEXT };
@@ -1792,6 +1846,9 @@ impl App {
                 let (h, m, day) = calendar::time_in(z)?;
                 board::Brief { sign: "\u{E774}", text: clock::at((h * 60 + m) as i64), more: format!("{}{}", board::city(z), match day { 0 => "", d if d > 0 => t(", tomorrow"), _ => t(", yesterday") }), ..Default::default() }
             }
+            // The one that is empty first. The others are under the mouse, and a click shows them.
+            "devices" => match self.panel.status.paired.charged()[..] { [] => board::Brief { sign: "\u{E702}", text: "\u{2014}".into(), more: t("No connected device tells its battery").into(), ..Default::default() }, ref all => board::Brief { sign: all[0].sign, text: format!("{}%", all[0].battery.unwrap_or(0)), more: all.iter().take(3).map(|d| format!("{} {}%", d.name, d.battery.unwrap_or(0))).collect::<Vec<_>>().join("  \u{2022}  "), ..Default::default() } },
+            "to-dos" => { let mut left = self.settings.todos.iter().filter(|t| !t.done); let first = left.next(); board::Brief { sign: "\u{E73A}", text: (first.is_some() as usize + left.count()).to_string(), more: first.map_or(t("All done").into(), |t| t.text.chars().take(40).collect()), ..Default::default() } }
             n => d.brief(n)?,
         }))).filter(|n| !n.1.text.is_empty()).collect() };
         let new: Vec<Number> = shown.into_iter().map(|(id, show)| {
@@ -1985,7 +2042,8 @@ impl App {
     }
     fn status_changed(&mut self) {
         let old = std::mem::replace(&mut self.panel.status, self.status.lock().unwrap().clone());
-        if let Some((t, sign)) = blue::news(&old.paired, &self.panel.status.paired).filter(|_| self.panel.open.is_none()) { self.mention(t, sign); }
+        if let Some(d) = blue::news(&old.paired, &self.panel.status.paired).filter(|_| self.panel.open.is_none()).cloned() { if !d.on { self.mention(d.says(), d.sign); } else if self.note.is_none() && !self.rang { self.present(&d); } }
+        if old.paired != self.panel.status.paired && self.read_numbers() { self.draw_all(Kind::Clock); }
         let s = &self.panel.status;
         let heard = s.volume.map(|v| (s.outputs.iter().find(|o| o.on).map(|o| o.id.clone()).unwrap_or_default(), (v * 100.).round() as i32, s.muted));
         // Another device has its own volume, which nobody changed. With the quick controls open the slider tells.
@@ -2117,6 +2175,7 @@ impl App {
         if b.last().is_some_and(|n| n == "screen time") && !self.settings.has("time") { self.choose(10); }
         let b = &self.settings.bar;
         if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell(t("Search \u{201C}clock London\u{201D} to pick a place").into()); }
+        if more && self.settings.city.is_empty() && self.settings.bar.last().is_some_and(|n| n == "sun" || n == "weather") { self.tell(t("Search \u{201C}weather Rome\u{201D} to pick a place").into()); }
         self.saved();
         if more && self.bars.get(self.here()).is_some_and(|b| !b.covered && self.numbers.len() > b.fit.numbers) { self.tell(t("Not everything fits in the bar on this screen").into()); }
     }
@@ -2324,6 +2383,7 @@ impl App {
             Pick(Pick::Picture, _) => self.settings.skin.picture.clear(),
             Pick(Pick::Fit, i) => self.settings.skin.fit = skin::FITS[i].0,
             Flip(Flip::Depth) => look.flat ^= true,
+            Flip(Flip::Blur) => look.blur ^= true,
             Pick(Pick::Edge, i) => self.stand(store::EDGES[i].0),
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),
@@ -2491,6 +2551,7 @@ impl App {
             search::Action::Note(n) => { pad::add(n); self.tell_with(t("Added to your notes").into(), "\u{E70B}"); }
             search::Action::Todo(t) => { self.settings.todos.push(t.clone()); self.saved(); }
             search::Action::NameFolder(f, n) => { let v = &mut self.settings.folders; v.retain(|o| o.0 != *f); if !n.is_empty() { v.push((*f, n.clone())); } self.saved(); self.draw_all(Kind::Apps); }
+            search::Action::Money(m) => { self.settings.money = m.clone(); if self.settings.bar.iter().any(|b| b == "currencies") { self.saved(); } else { self.toggle_number("currencies".into()); } }
             search::Action::Weather(c) => { self.settings.city = c.clone(); self.saved(); }
             search::Action::Calendar(l) => { let c = &mut self.settings.calendars; if l.is_empty() { c.clear() } else if !c.contains(l) { c.push(l.clone()) } self.saved(); }
             search::Action::Clock(z) => { let c = &mut self.settings.clocks; if !c.contains(z) { c.insert(0, z.clone()); c.truncate(3); } self.saved(); }
@@ -2800,7 +2861,7 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
         WM_MOUSEMOVE => {
             tell_leave(h);
             with(|a| {
-                if let Some((b, _)) = a.find(h) { let at = local(l, a.bars[b].scale, LIP); a.aim(h, Some(at)); }
+                if let Some((b, _)) = a.find(h) { let at = local(l, a.bars[b].scale, LIP); a.aim(h, Some(at)); a.turn_card(b, h, at.0); }
                 a.carry(l);
                 a.drag_seek(h, l);
                 let hit = if a.seek.is_some() { Hit::Seek } else { a.hit(h, l) };
@@ -2808,7 +2869,7 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             });
             if let Some(p) = with(|a| a.pulled(h, l)).flatten() { let _ = ReleaseCapture(); meanwhile(|| stash::carry(&p)); }
         }
-        WM_MOUSELEAVE => { with(|a| { if a.seek.is_some() { return } if a.day.typing.is_none() { a.set_open(None); } a.aim(h, None); a.hovered(HWND::default(), Hit::None) }); }
+        WM_MOUSELEAVE => { with(|a| { if let Some(c) = &mut a.card { c.mouse(None); } if a.seek.is_some() { return } if a.day.typing.is_none() { a.set_open(None); } a.aim(h, None); a.hovered(HWND::default(), Hit::None) }); }
         WM_LBUTTONDOWN => { SetCapture(h); with(|a| a.press(h, l)); }
         WM_LBUTTONUP => {
             let click = with(|a| a.let_go(h, l)).unwrap_or(false);
@@ -2834,6 +2895,14 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
 }
 unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_COPYDATA && BESIDE.load(SeqCst) { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == 1 && !c.lpData.is_null() { let d = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize); with(|a| { tray::record(&mut a.tray.lock().unwrap(), d); }); with(App::read_kept); return LRESULT(1) } }
+    // And a device that connects: its sign, its name and its battery, because a test has no Bluetooth.
+    if m == WM_COPYDATA && BESIDE.load(SeqCst) { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == 2 && !c.lpData.is_null() {
+        let s = String::from_utf8_lossy(std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize)).into_owned();
+        let mut w = s.split('|');
+        let (sign, name, battery) = (w.next().unwrap_or(""), w.next().unwrap_or("").to_string(), w.next().and_then(|b| b.parse().ok()));
+        let Some(sign) = ["\u{E7F6}", "\u{E7F5}", "\u{E962}", "\u{E92E}", "\u{E7FC}", "\u{E8EA}"].into_iter().find(|s| *s == sign) else { return LRESULT(0) };
+        with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default() }); } a.card = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.card.is_none()) { a.present(&d); } });
+        return LRESULT(1) } }
     if m == WM_COPYDATA { if let Some(mut n) = agent::heard(l) { with(|a| { // The agent's own short-lived program writes English.
         let asks = n.title.ends_with(" needs you");
         if let Some(name) = n.title.strip_suffix(" needs you") { n.title = f("{} needs you", &[&name]); } else if let Some(name) = n.title.strip_suffix(" is done") { n.title = f("{} is done", &[&name]); }
@@ -2850,14 +2919,17 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
+            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
             TIMER_UPDATE => { SetTimer(Some(h), TIMER_UPDATE, 6 * 3_600_000, None); if !a.settings.has(update::OFF) { update::look(h, MSG_UPDATE); } }
             // A login code counts down in steps of a second.
             TIMER_NOTE if a.note.is_some() && a.note_until.is_some_and(|t| t > Instant::now()) => a.draw_all(Kind::Pill),
-            TIMER_NOTE => { let _ = KillTimer(Some(h), TIMER_NOTE); a.note = None; a.note_until = None; a.told = None; a.say(); }
+            // A device stays while the mouse is on it.
+            TIMER_NOTE if a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill && a.carded(f.0)) => a.arm_note(1_500),
+            TIMER_NOTE => a.hush(),
+            TIMER_CARD => if a.card.is_none() { let _ = KillTimer(Some(h), TIMER_CARD); } else if !a.moving { a.draw_all(Kind::Pill); },
             TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); let to = h.0 as usize; if clip::remember(&mut a.history, calendar::now(), move || { let _ = PostMessageW(Some(HWND(to as _)), MSG_SHOT, WPARAM(0), LPARAM(0)); }).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
             TIMER_SOUND => a.hear(),
             TIMER_LANGUAGE => { let _ = KillTimer(Some(h), TIMER_LANGUAGE); a.read_language(); }
@@ -3171,7 +3243,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
@@ -3186,6 +3258,9 @@ fn main() -> Result<()> {
         // The shell only tells about the window in front, but others can be minimized too.
         unsafe extern "system" fn parked(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) { with(App::refresh); }
         windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(parked), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        unsafe extern "system" fn raised(_: windows::Win32::UI::Accessibility::HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) { with(|a| a.rise()); }
+        windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(raised), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        with(|a| a.rise()); // one may have come forward since the islands were made
         let _ = AddClipboardFormatListener(hub);
         desks::watch(hub, MSG_DESKS);
         shell::watch_bin(hub, MSG_BIN);

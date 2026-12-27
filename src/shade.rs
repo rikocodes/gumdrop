@@ -158,9 +158,69 @@ pub fn bars(p: &mut Pixels, scale: f32, (x, y): (f32, f32), sound: [f32; 4], col
     }
 }
 
+/// A soft shadow under the words and icons in `s`, for a plate too clear to carry them. White ones get a dark one, and dark ones on a `pale` plate a white one. `k` is how strong it is, from 0 to 1.
+pub fn halo(p: &mut Pixels, s: Shape, scale: f32, k: f32, pale: bool) {
+    let (left, top) = (s.l.ceil().max(0.) as usize, s.t.ceil().max(0.) as usize);
+    let (w, h) = ((s.r.max(0.) as usize).min(p.w).saturating_sub(left), (s.b.max(0.) as usize).min(p.h).saturating_sub(top));
+    if w == 0 || h == 0 { return }
+    // Where a row starts and ends, `by` pixels inside the round corners.
+    let span = |y: usize, by: f32| {
+        let (at, r) = ((top + y) as f32 + 0.5, s.radius);
+        if at < s.t + by || at > s.b - by { return 0..0 }
+        let d = (s.t + r - at).max(at - s.b + r).max(0.).min(r);
+        let x = r - (r * r - d * d).sqrt() + by;
+        ((s.l + x).ceil() as usize).saturating_sub(left).min(w)..((s.r - x).max(0.) as usize).saturating_sub(left).min(w)
+    };
+    // What is much brighter, or darker, than the plate. The rim and the light under the mouse are not.
+    let mut mask = vec![0u8; w * h];
+    for y in 0..h {
+        let from = (top + y) * p.stride + left * 4;
+        for x in span(y, 2. * scale) { let c = &p.bytes[from + x * 4..][..4]; let light = ((c[0] as u16 + c[1] as u16 * 2 + c[2] as u16) / 4) as u8; mask[y * w + x] = if pale { c[3].saturating_sub(light) } else { light }.saturating_sub(64); }
+    }
+    let reach = (1.8 * scale).round().max(1.) as usize;
+    let mut other = vec![0u8; w * h];
+    for _ in 0..2 { smear(&mask, &mut other, (w, h), (1, w), reach); smear(&other, &mut mask, (h, w), (w, 1), reach); }
+    let full = (k * 0.85 * 256.) as u32;
+    for y in 0..h {
+        let from = (top + y) * p.stride + left * 4;
+        for x in span(y, 0.) {
+            let m = mask[y * w + x] as u32;
+            if m == 0 { continue }
+            let c = &mut p.bytes[from + x * 4..][..4];
+            let more = (((255 - c[3] as u32) * (m * 9).min(255) * full) / (255 * 256)) as u8;
+            c[3] += more;
+            if pale { for v in &mut c[..3] { *v = v.saturating_add(more); } }
+        }
+    }
+}
+/// Averages `2 * reach + 1` neighbours along lines of `n` bytes that are `step` apart. There are `lines` of them, `next` apart.
+fn smear(from: &[u8], to: &mut [u8], (n, lines): (usize, usize), (step, next): (usize, usize), reach: usize) {
+    let part = 65536 / (2 * reach as u32 + 1);
+    for l in 0..lines {
+        let at = |i: usize| l * next + i * step;
+        let mut sum: u32 = (0..reach.min(n)).map(|i| from[at(i)] as u32).sum();
+        for i in 0..n {
+            if i + reach < n { sum += from[at(i + reach)] as u32; }
+            to[at(i)] = ((sum * part) >> 16) as u8;
+            if i >= reach { sum -= from[at(i - reach)] as u32; }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn a_halo_lies_around_words_only() {
+        let mut v = sheet(320, 64, [0, 0, 0, 2]);
+        for x in 150..154 { for y in 24..40 { v[(y * 320 + x) * 4..][..4].copy_from_slice(&[255; 4]); } }
+        for x in 200..230 { for y in 14..50 { v[(y * 320 + x) * 4..][..4].copy_from_slice(&[30; 4]); } } // the light under the mouse
+        let was = v.clone();
+        halo(&mut Pixels { bytes: &mut v, stride: 1280, w: 320, h: 64 }, PILL, 1., 1., false);
+        let at = |x: usize, y: usize| &v[(y * 320 + x) * 4..][..4];
+        assert!(at(151, 30) == [255; 4] && at(148, 30)[3] > 100 && at(148, 30)[..3] == [0; 3], "{:?}", at(148, 30));
+        assert!(at(148, 30)[3] > at(146, 30)[3] && at(142, 30)[3] == 2, "it is soft and ends");
+        assert_eq!((at(215, 30), at(12, 12)), (&was[(30 * 320 + 215) * 4..][..4], &was[..4]));
+    }
     const PILL: Shape = Shape { l: 10., t: 10., r: 310., b: 54., radius: 22. };
     const NONE: Shape = Shape { l: 100., t: 20., r: 120., b: 40., radius: 4. };
     fn sheet(w: usize, h: usize, v: [u8; 4]) -> Vec<u8> { v.repeat(w * h) }

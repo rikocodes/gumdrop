@@ -7,12 +7,12 @@ pub enum Mode { #[default] Dark, Light, Windows }
 pub const MODES: [(Mode, &str); 3] = [(Mode::Dark, "dark"), (Mode::Light, "light"), (Mode::Windows, "windows")];
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub enum Accent { #[default] Wallpaper, Windows, Own([u8; 3]) }
-/// `clear`, `tint` and `corners` are percentages. At `tint` 0 the background is black or white, at 50 it leans to the accent, at 100 it is a colour itself.
+/// `clear`, `tint` and `corners` are percentages. `blur` frosts what shows through the bar. At `tint` 0 the background is black or white, at 50 it leans to the accent, at 100 it is a colour itself.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Look { pub mode: Mode, pub accent: Accent, pub clear: u32, pub tint: u32, pub corners: u32, pub flat: bool }
+pub struct Look { pub mode: Mode, pub accent: Accent, pub clear: u32, pub tint: u32, pub corners: u32, pub flat: bool, pub blur: bool }
 impl Default for Look { fn default() -> Self { LOOKS[0].1 } }
-pub const CLEAR: u32 = 60; // more, and words get lost over a busy window
-const fn look(mode: Mode, clear: u32, tint: u32, corners: u32, flat: bool) -> Look { Look { mode, accent: Accent::Wallpaper, clear, tint, corners, flat } }
+pub const CLEAR: u32 = 60; // the most for windows that open: more, and their words get lost over a busy one
+const fn look(mode: Mode, clear: u32, tint: u32, corners: u32, flat: bool) -> Look { Look { mode, accent: Accent::Wallpaper, clear, tint, corners, flat, blur: true } }
 pub const LOOKS: [(&str, Look); 5] = [("Gumdrop", look(Mode::Dark, 0, 50, 100, false)), ("Glass", look(Mode::Dark, 45, 50, 100, false)), ("Paper", look(Mode::Light, 0, 30, 60, true)), ("Ink", look(Mode::Dark, 0, 0, 60, true)), ("Candy", look(Mode::Dark, 0, 100, 100, false))];
 
 /// What Windows itself is set to.
@@ -29,7 +29,7 @@ impl Look {
     /// Windows has a switch that turns see-through things off everywhere.
     pub fn on(self, system: System) -> Look { if system.glass { self } else { Look { clear: 0, ..self } } }
     /// The same choices, apart from the colour, which a ready-made look leaves alone.
-    pub fn same(&self, o: &Look) -> bool { Look { accent: o.accent, ..*self } == *o }
+    pub fn same(&self, o: &Look) -> bool { Look { accent: o.accent, blur: self.blur || self.clear == 0, ..*self } == *o }
     /// Turns the colours of a picture into the ones this look draws with.
     pub fn wear(&self, p: Palette, system: System) -> Palette {
         let light = match self.mode { Mode::Dark => false, Mode::Light => true, Mode::Windows => system.light };

@@ -149,8 +149,10 @@ My own | 自定义 | Mio | Perso
 My colour | 我的颜色 | Il mio colore | Ma couleur
 How strong | 强度 | Intensità | Intensité
 Background tint | 背景色调 | Tinta dello sfondo | Teinte du fond
+Transparency | 透明度 | Trasparenza | Transparence
 Frosted glass | 磨砂玻璃 | Vetro smerigliato | Verre dépoli
 Round corners | 圆角 | Angoli tondi | Coins arrondis
+Blurs what is behind the bar. Windows that open always are | 模糊任务栏后面的内容。打开的窗口始终模糊 | Sfoca ciò che sta dietro la barra. Le finestre aperte lo sono sempre | Floute ce qui est derrière la barre. Les fenêtres ouvertes le sont toujours
 Depth and glow | 立体感与光晕 | Profondità e bagliore | Relief et lueur
 Deeper shadows, and the colours of the song in the pill | 更深的阴影，胶囊显示歌曲的颜色 | Ombre più profonde e i colori del brano nella pillola | Ombres plus fortes, et les couleurs du morceau dans la pilule
 Pattern | 图案 | Motivo | Motif
@@ -527,3 +529,19 @@ Click to see it on GitHub | 点击在 GitHub 上查看 | Clicca per vederlo su G
 Update to Gumdrop {} | 更新到 Gumdrop {} | Aggiorna a Gumdrop {} | Passer à Gumdrop {}
 Look for updates | 检查更新 | Cerca aggiornamenti | Chercher les mises à jour
 Asks GitHub a few times a day. You choose when to install | 每天向 GitHub 查询几次，由你决定何时安装 | Chiede a GitHub ogni giorno. Decidi tu quando installare | Demande à GitHub chaque jour. Vous choisissez quand installer
+# Bluetooth battery, currencies and the other small readings
+Bluetooth battery | 蓝牙电量 | Batteria Bluetooth | Batterie Bluetooth
+No connected device tells its battery | 已连接的设备未提供电量 | Nessun dispositivo connesso dice la sua batteria | Aucun appareil connecté n’indique sa batterie
+Currencies | 汇率 | Valute | Devises
+Next event | 下一个日程 | Prossimo evento | Prochain événement
+Sunrise and sunset | 日出日落 | Alba e tramonto | Lever et coucher du soleil
+Sunrise | 日出 | Alba | Lever du soleil
+Sunset | 日落 | Tramonto | Coucher du soleil
+All done | 全部完成 | Tutto fatto | Tout est fait
+Show {} in {} | 以 {1} 显示 {0} | Mostra {} in {} | Afficher {} en {}
+Asks Frankfurter.dev for the daily rate | 向 Frankfurter.dev 查询每日汇率 | Chiede il cambio del giorno a Frankfurter.dev | Demande le taux du jour à Frankfurter.dev
+Type two currencies | 输入两种货币 | Scrivi due valute | Tapez deux devises
+Such as {} | 例如 {} | Per esempio {} | Par exemple {}
+currency EUR USD | 货币 EUR USD | valuta EUR USD | devise EUR USD
+Keeps an exchange rate next to the clock | 在时钟旁显示汇率 | Tiene un cambio accanto all’orologio | Garde un taux de change à côté de l’horloge
+Search “weather Rome” to pick a place | 搜索“天气 罗马”以选择地点 | Cerca “meteo Roma” per scegliere un luogo | Cherchez « météo Rome » pour choisir un lieu

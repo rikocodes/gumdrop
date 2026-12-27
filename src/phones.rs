@@ -41,19 +41,21 @@ pub fn thing(d: &IMMDevice) -> Result<GUID> {
         g.ok_or(E_FAIL.into())
     }
 }
-/// The name of a sound device, and which physical thing it is part of.
-fn device(id: &str) -> Result<(String, GUID)> {
+/// The name of a sound device, which physical thing it is part of, and its sign.
+fn device(id: &str) -> Result<(String, GUID, &'static str)> {
     unsafe {
         let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let d = all.GetDevice(&HSTRING::from(id))?;
         if d.cast::<IMMEndpoint>()?.GetDataFlow()? != eRender { return Err(E_FAIL.into()) }
-        Ok((d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_DeviceInterface_FriendlyName)?.to_string(), thing(&d)?))
+        let s = d.OpenPropertyStore(STGM_READ)?;
+        let speaker = s.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()) == Some(Speakers.0 as u32);
+        Ok((s.GetValue(&PKEY_DeviceInterface_FriendlyName)?.to_string(), thing(&d)?, if speaker { "\u{E7F5}" } else { "\u{E7F6}" }))
     }
 }
 static LAST: Mutex<Option<(GUID, Instant)>> = Mutex::new(None);
 /// Call when a sound device became usable. Slow, so it needs a thread of its own.
 pub fn joined(id: &str) -> Option<Note> {
-    let (name, thing) = device(id).ok()?;
+    let (name, thing, sign) = device(id).ok()?;
     if !parts().iter().any(|p| p.0 == thing) { return None } // not Bluetooth
     {
         // One headset shows up as several sound devices.
@@ -64,7 +66,8 @@ pub fn joined(id: &str) -> Option<Note> {
     // The battery is reported a moment after the sound.
     let mut full = None;
     for _ in 0..4 { std::thread::sleep(Duration::from_millis(1200)); full = parts().iter().filter(|p| p.0 == thing).find_map(|p| p.1); if full.is_some() { break } }
-    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign: "\u{E7F6}", ..Default::default() })
+    let device = crate::model::Kind::of(sign, &name).map(|k| (k, full));
+    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign, device, ..Default::default() })
 }
 
 #[cfg(test)]
@@ -81,7 +84,7 @@ mod tests {
             for i in 0..c.GetCount().unwrap() {
                 let d = c.Item(i).unwrap();
                 match device(&d.GetId().unwrap().to_string().unwrap()) {
-                    Ok((name, g)) => println!("sound device, state {}, name {} letters, Bluetooth {}, battery {:?}", d.GetState().unwrap().0, name.len(), p.iter().any(|p| p.0 == g), p.iter().filter(|p| p.0 == g).find_map(|p| p.1)),
+                    Ok((name, g, _)) => println!("sound device, state {}, name {} letters, Bluetooth {}, battery {:?}", d.GetState().unwrap().0, name.len(), p.iter().any(|p| p.0 == g), p.iter().filter(|p| p.0 == g).find_map(|p| p.1)),
                     Err(e) => println!("sound device not read: {e}"),
                 }
             }

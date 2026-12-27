@@ -23,14 +23,16 @@ pub struct Card { pub title: String, pub text: String, pub note: String }
 #[derive(Clone, Default)]
 pub struct Data {
     cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, limits: Vec<crate::limits::Limit>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
+    traffic: Vec<u64>, rate: Option<(String, Option<f64>)>, sun: Vec<(i64, bool)>, // the pair of currencies and its rate, and when the sun comes (true) and goes
     weather: Card, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
 }
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 11] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}")];
+pub const BRIEF: [(&str, &str); 16] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}"),
+    ("devices", "\u{E702}"), ("currencies", "\u{E8AB}"), ("next event", "\u{E8BF}"), ("to-dos", "\u{E73A}"), ("sun", "\u{E706}")]; // the menu has room for these 16
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
-pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", _ => "Battery" } }
+pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", "devices" => "Bluetooth battery", "currencies" => "Currencies", "next event" => "Next event", "to-dos" => "To-dos", "sun" => "Sunrise and sunset", _ => "Battery" } }
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -61,15 +63,26 @@ impl Data {
             },
             "memory" => part(self.memory),
             "disk" => part(self.disk),
-            "network" => Brief { text: speed(self.net.0), widest: "99.9 MB/s", more: f("{} up", &[&speed(self.net.1)]), ..Default::default() },
+            // Next to the most of the last minute. A few kilobytes are always on their way, and stay low.
+            "network" => Brief { text: speed(self.net.0), widest: "99.9 MB/s", past: { let last = &self.traffic[self.traffic.len().saturating_sub(PAST)..]; let most = last.iter().fold(200_000, |a, v| a.max(*v)) as f32 / 0.9; (0..PAST).map(|i| (last.len() + i).checked_sub(PAST).map_or(0., |i| last[i] as f32 / most)).collect() }, more: f("{} up", &[&speed(self.net.1)]), ..Default::default() },
             "weather" => Brief { text: self.weather.text.clone(), more: self.weather.note.clone(), ..Default::default() },
+            "currencies" => match &self.rate {
+                Some((pair, Some(r))) => { let (a, b) = pair.split_once(' ')?; let r = rate(*r); Brief { more: format!("1 {a} = {r} {b}"), text: r, ..Default::default() } }
+                Some((pair, None)) => Brief { text: "\u{2014}".into(), more: format!("{pair}  \u{2022}  {}", t("No answer")), ..Default::default() },
+                None => Brief { text: "\u{2026}".into(), ..Default::default() },
+            },
+            "next event" => {
+                let now = calendar::now();
+                match self.events.iter().filter(|e| !e.all_day && e.start > now).min_by_key(|e| e.start) { Some(e) => Brief { text: crate::ask::due(e.start, false, now).0, more: e.title.chars().take(40).collect(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Nothing planned").into(), ..Default::default() } }
+            }
+            "sun" => match self.sun.iter().find(|s| s.0 > calendar::now()) { Some((at, up)) => Brief { text: hour(*at), more: t(if *up { "Sunrise" } else { "Sunset" }).into(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Sunrise and sunset").into(), ..Default::default() } },
             _ => { let o = self.own.iter().find(|o| o.title == name)?; Brief { text: text(&o.text), more: name.into(), ..Default::default() } }
         };
         Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1), ..b })
     }
 }
 /// `Look` asks for the weather once. `Seen` is false while a game covers every screen.
-pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Card), Calendars(Vec<String>, usize), Own(usize, Card) }
+pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Card, Vec<(i64, bool)>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card) }
 pub type Shared = Arc<Mutex<Data>>;
 
 // ---- Where the numbers come from ----
@@ -125,14 +138,17 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             Some(Cmd::Seen(s)) => { seen = s; (cpu, net) = (None, None); }
             Some(Cmd::Close) => open = false,
             Some(Cmd::Settings(s)) => {
-                if s.city != set.city { last.remove("weather"); out.lock().unwrap().weather = Card::default(); }
+                if s.city != set.city { last.remove("weather"); let mut d = out.lock().unwrap(); (d.weather, d.sun) = Default::default(); }
+                if s.money != set.money { last.remove("currencies"); out.lock().unwrap().rate = None; }
                 if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
                 if s.events != set.events { read_on = 0; }
                 // One that is added after its time has nothing to announce.
                 told.extend(s.todos.iter().filter(|t| !set.todos.contains(t)).filter_map(|t| Some((t.alarm().filter(|a| *a <= calendar::now())?, t.text.clone()))));
                 set = s;
             }
-            Some(Cmd::Weather(c)) => out.lock().unwrap().weather = c,
+            Some(Cmd::Weather(c, s)) => { let mut d = out.lock().unwrap(); d.weather = c; if !s.is_empty() { d.sun = s; } }
+            // Without an answer the last one stays.
+            Some(Cmd::Money(p, r)) => { let mut d = out.lock().unwrap(); if r.is_some() || d.rate.as_ref().is_none_or(|o| o.0 != p) { d.rate = Some((p, r)); } }
             Some(Cmd::Calendars(t, failed)) => {
                 // Keep the old events when nothing could be read, for example without internet.
                 if !t.is_empty() { texts = t; read_on = 0; }
@@ -163,7 +179,9 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         }
         let kept = |n: &str| open || seen && set.bar.iter().any(|b| b == n);
         if open || look || news || seen && !set.bar.is_empty() {
-            if !set.city.is_empty() && (look || kept("weather")) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or(Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }))); }
+            if !set.city.is_empty() && (look || kept("weather") || kept("sun")) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || { let (c, s) = weather(&c).unwrap_or((Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }, vec![])); Cmd::Weather(c, s) }); }
+            // The rate is new once a day. Asking more often only finds it sooner, also after a time without internet.
+            if set.bar.iter().any(|b| b == "currencies") && due("currencies", MINUTE * 60) { let (a, b) = pair(&set.money).unwrap_or_else(home_pair); aside(&tx, move || { let r = exchange(&a, &b).ok(); Cmd::Money(format!("{a} {b}"), r) }); }
             for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
             if (open || numbers) && (tick || cpu.is_none()) { measure(&mut out.lock().unwrap(), &mut cpu, &mut net, kept("network")); }
             if set.bar.iter().any(|b| b == "AI limits") && due("AI limits", MINUTE - Duration::from_secs(1)) { let l = crate::limits::all(); out.lock().unwrap().limits = l; }
@@ -215,6 +233,8 @@ fn measure(d: &mut Data, cpu: &mut Cpu, net: &mut Option<(u64, u64, Instant)>, t
                 let s = at.elapsed().as_secs_f64().max(0.1);
                 let speed = |a: u64, b: u64| (a.saturating_sub(b) as f64 / s) as u64;
                 d.net = (speed(sum.0, i), speed(sum.1, o));
+                d.traffic.push(d.net.0);
+                if d.traffic.len() > POINTS { d.traffic.remove(0); }
             }
         }
     }
@@ -252,19 +272,45 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
 }
 /// Weather by Open-Meteo.com. The city goes there only after someone types one.
 // shortcut: Celsius only; add a setting when someone asks for Fahrenheit.
-fn weather(city: &str) -> Result<Card> {
+fn weather(city: &str) -> Result<(Card, Vec<(i64, bool)>)> {
     let o = JsonObject::Parse(&get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=10&language={}&name={}", &words::locale()[..2], Uri::EscapeComponent(&city.into())?))?.into())?;
     // The first answer is the best one, but in other languages a village in Australia can stand before Rome, so there the biggest wins.
     let mut all: Vec<_> = store::list(&o, "results").iter().filter_map(|r| r.GetObject().ok()).collect();
     if words::lang() > 0 { all.sort_by(|a, b| store::number(b, "population").total_cmp(&store::number(a, "population"))); }
-    let Some(p) = all.first() else { return Ok(Card { title: city.into(), text: "\u{2014}".into(), note: t("City not found").into() }) };
-    let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+    let Some(p) = all.first() else { return Ok((Card { title: city.into(), text: "\u{2014}".into(), note: t("City not found").into() }, vec![])) };
+    let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2",
         store::number(p, "latitude"), store::number(p, "longitude")))?.into())?;
     let (now, day) = (o.GetNamedObject(h!("current"))?, o.GetNamedObject(h!("daily"))?);
     let of = |k| store::list(&day, k).first().and_then(|v| v.GetNumber().ok()).unwrap_or_default().round();
     let (icon, words) = sky(store::number(&now, "weather_code") as u32, store::number(&now, "is_day") != 0.);
-    Ok(Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round()), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) })
+    let mut sun: Vec<(i64, bool)> = [("sunrise", true), ("sunset", false)].iter().flat_map(|(k, up)| store::list(&day, k).into_iter().filter_map(|v| Some((moment(&v.GetString().ok()?.to_string())?, *up)))).collect();
+    sun.sort();
+    Ok((Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round()), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) }, sun))
 }
+/// "2026-12-27T16:42" in minutes since 1970.
+fn moment(s: &str) -> Option<i64> { let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok(); Some(days(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY + n(11, 13)? * 60 + n(14, 16)?) }
+/// The currencies the European Central Bank gives a rate for.
+const MONEY: &str = "AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR";
+/// Two of them out of what was typed: "eur usd" or "EUR to USD".
+pub fn pair(s: &str) -> Option<(String, String)> {
+    let s = s.to_uppercase();
+    let mut w = s.split(|c: char| !c.is_ascii_alphabetic()).filter(|w| w.len() == 3 && MONEY.contains(w));
+    let (a, b) = (w.next()?, w.next()?);
+    (a != b).then(|| (a.into(), b.into()))
+}
+/// The currency of this PC in dollars, or the dollar in euros.
+fn home_pair() -> (String, String) {
+    let mut b = [0u16; 9];
+    let n = unsafe { windows::Win32::Globalization::GetLocaleInfoEx(PCWSTR::null(), windows::Win32::Globalization::LOCALE_SINTLSYMBOL, Some(&mut b)) };
+    pair(&format!("{} USD", String::from_utf16_lossy(&b[..(n.max(1) - 1) as usize]))).unwrap_or(("USD".into(), "EUR".into()))
+}
+/// By Frankfurter.dev, from the European Central Bank. Only the two names go there.
+fn exchange(a: &str, b: &str) -> Result<f64> {
+    let o = JsonObject::Parse(&get(&format!("https://api.frankfurter.dev/v1/latest?base={a}&symbols={b}"))?.into())?;
+    o.GetNamedObject(h!("rates"))?.GetNamedNumber(&b.into())
+}
+/// Four digits that say something, whether it is yen or pounds.
+fn rate(r: f64) -> String { let n = (3 - r.max(1e-9).log10().floor() as i32).clamp(0, 6) as usize; format!("{r:.n$}") }
 fn sky(code: u32, day: bool) -> (&'static str, &'static str) {
     match code {
         0 => (if day { "\u{2600}\u{FE0F}" } else { "\u{1F319}" }, t("Clear")), 1 | 2 => (if day { "\u{26C5}" } else { "\u{1F319}" }, t("Some clouds")), 3 => ("\u{2601}\u{FE0F}", t("Cloudy")),
@@ -447,7 +493,11 @@ impl Board {
                 }
                 Part::Memory => { card(c, t("Memory"), &if d.memory.1 == 0 { "\u{2026}".into() } else { f("{} of {} GB", &[&format!("{:.1}", gb(d.memory.0)), &format!("{:.0}", gb(d.memory.1))]) }, "")?; bar(c, d.memory)? }
                 Part::Disk => { card(c, t("Disk C:"), &if d.disk.1 == 0 { "\u{2026}".into() } else { f("{} GB free", &[&format!("{:.0}", gb(d.disk.1 - d.disk.0))]) }, "")?; bar(c, d.disk)? }
-                Part::Net => card(c, t("Network"), &format!("\u{2193} {}", speed(d.net.0)), &format!("\u{2191} {}", speed(d.net.1)))?,
+                Part::Net => {
+                    card(c, t("Network"), &format!("\u{2193} {}", speed(d.net.0)), &format!("\u{2191} {}", speed(d.net.1)))?;
+                    let (step, most) = (w * 0.45 / POINTS as f32, d.traffic.iter().fold(200_000, |a, v| a.max(*v)) as f32);
+                    for (i, v) in d.traffic.iter().enumerate() { let t = (*v as f32 / most * 22.).max(1.5); c.fill(rect(r.right - 12. - (d.traffic.len() - i) as f32 * step, r.bottom - 10. - t, step - 0.5, t), 0.75, pal.accent, 0.9)?; }
+                }
                 Part::Own(i) => { let o = &d.own[i]; card(c, &o.title, if o.text.is_empty() { "\u{2026}" } else { &o.text }, &o.note)? }
                 Part::Timer => {
                     c.text(&self.left.map_or(t("Timer").into(), |l| format!("{}  \u{2022}  {}", self.counting, clock(l))), line(8., 22.), if self.left.is_some() { Font { bold: true, ..TEXT } } else { small }, WHITE, if self.left.is_some() { 1. } else { 0.65 })?;
@@ -545,8 +595,25 @@ mod tests {
         assert!(own("x", "{oops").is_none());
         assert!(get("http://example.com").is_err());
     }
+    #[test] fn money_and_sun() {
+        let p = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        assert_eq!((pair("usd to eur"), pair("CHF/JPY"), pair("eur eur"), pair("abc usd"), pair("usd")), (p("USD", "EUR"), p("CHF", "JPY"), None, None, None));
+        assert!(pair(&home_pair().0).is_none() && home_pair().0 != home_pair().1);
+        assert_eq!([1.0697, 156.234, 0.006412, 17650.4, 0.93512].map(rate), ["1.070", "156.2", "0.006412", "17650", "0.9351"]);
+        let at = moment("2026-12-27T16:42").unwrap();
+        assert_eq!((at.rem_euclid(DAY), civil(at.div_euclid(DAY)), moment("soon")), (16 * 60 + 42, (2026, 12, 27), None));
+        let now = calendar::now();
+        let mut d = Data { sun: vec![(now - 5, true), (now + 60, false), (now + 900, true)], rate: Some(("EUR USD".into(), Some(1.0697))), traffic: vec![4_000, 2_000_000], ..Default::default() };
+        assert_eq!((d.brief("sun").unwrap().more.as_str(), d.brief("currencies").unwrap().more.as_str()), ("Sunset", "1 EUR = 1.070 USD"));
+        let past = d.brief("network").unwrap().past;
+        assert!(past.len() == PAST && past[PAST - 1] == 0.9 && past[PAST - 2] < 0.01 && past[0] == 0.);
+        assert_eq!(d.brief("next event").unwrap().more, "Nothing planned");
+        let e = |start, title: &str| Event { start, end: start, title: title.into(), all_day: false };
+        d.events = vec![e(now + 60 * 24 * 9, "Later"), e(now + 30, "Soon"), e(now - 30, "Past")];
+        assert_eq!(d.brief("next event").unwrap().more, "Soon");
+    }
     /// Asks the real service, so it only runs when wanted: cargo test -- --ignored
-    #[test] #[ignore] fn weather_answers() { let c = weather("Rome").unwrap(); assert!(c.text.contains('\u{B0}'), "{c:?}"); assert!(get("https://expired.badssl.com/").is_err()); }
+    #[test] #[ignore] fn weather_answers() { let (c, sun) = weather("Rome").unwrap(); assert!(c.text.contains('\u{B0}') && sun.len() == 4, "{c:?} {sun:?}"); assert!(exchange("EUR", "USD").is_ok_and(|r| r > 0.3 && r < 3.)); assert!(get("https://expired.badssl.com/").is_err()); }
     #[test] fn months_and_hits() {
         let mut b = Board::new(HWND::default());
         b.day = days(2026, 1, 31);

@@ -7,7 +7,9 @@ use windows::{core::*, UI::Notifications::{Management::*, *}, Win32::{Foundation
 /// `window` is where a click goes, or 0. `sign` is drawn in front, or a bell when it is empty.
 /// `id` is Windows' number for it, or 0 when it is our own. `app` is who sent it, and `old` ones were there before the bar.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Note { pub title: String, pub body: String, pub code: Option<String>, pub window: isize, pub sign: &'static str, pub id: u32, pub app: String, pub old: bool }
+pub struct Note { pub title: String, pub body: String, pub code: Option<String>, pub window: isize, pub sign: &'static str, pub id: u32, pub app: String, pub old: bool,
+    /// A device to show, and how full its battery is.
+    pub device: Option<(crate::model::Kind, Option<u8>)> }
 pub type Inbox = Arc<Mutex<Vec<Note>>>;
 /// Numbers of those that Windows no longer has.
 pub static GONE: Mutex<Vec<u32>> = Mutex::new(vec![]);

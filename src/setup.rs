@@ -18,7 +18,7 @@ pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground,
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Everywhere, Startup, Updates, Choice(usize), Brief(usize), Tray(usize) }
+pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
 enum Row { Head(&'static str), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
@@ -45,7 +45,7 @@ fn part(set: &Settings, s: Slide) -> f32 {
     let (l, k) = (&set.look, &set.skin);
     let shade = |c: Option<[u8; 3]>, n: usize| c.map_or(0., |c| { let c = c.map(|c| c as f32 / 255.); let c = hsv(c[0], c[1], c[2]); [c.0, c.1][n] });
     let own = |n| shade(if let Accent::Own(c) = l.accent { Some(c) } else { None }, n);
-    match s { Slide::Hue => own(0), Slide::Strength => own(1), Slide::Clear => l.clear as f32 / look::CLEAR as f32, Slide::Tint => l.tint as f32 / 100., Slide::Corners => l.corners as f32 / 100.,
+    match s { Slide::Hue => own(0), Slide::Strength => own(1), Slide::Clear => l.clear as f32 / 100., Slide::Tint => l.tint as f32 / 100., Slide::Corners => l.corners as f32 / 100.,
         Slide::Much => k.much as f32 / 100., Slide::Zoom => k.size as f32 / 100., Slide::Speed => k.speed as f32 / 100., Slide::Show => k.show as f32 / 100., Slide::Blur => k.blur as f32 / 100., Slide::Big => k.big as f32 / 100., Slide::Across => k.across as f32 / 100., Slide::Down => k.down as f32 / 100., Slide::OwnHue => shade(k.accent, 0), Slide::OwnStrength => shade(k.accent, 1),
         Slide::GroundHue => k.ground.map_or(0., |g| g[0] as f32 / 359.), Slide::GroundLight => k.ground.map_or(0., |g| g[1] as f32 / 100.) }
 }
@@ -61,7 +61,7 @@ pub fn set(set: &mut Settings, s: Slide, v: f32) {
         // Never quite grey, or the colour itself would be forgotten.
         Slide::Hue => l.accent = own(rgb(v * 0.997, strong, 1.)),
         Slide::Strength => l.accent = own(rgb(hue, v.max(0.1), 1.)),
-        Slide::Clear => l.clear = whole(look::CLEAR), Slide::Tint => l.tint = whole(100), Slide::Corners => l.corners = whole(100),
+        Slide::Clear => l.clear = whole(100), Slide::Tint => l.tint = whole(100), Slide::Corners => l.corners = whole(100),
         Slide::Much => k.much = whole(100), Slide::Zoom => k.size = whole(100), Slide::Speed => k.speed = whole(100), Slide::Show => k.show = whole(100), Slide::Blur => k.blur = whole(100), Slide::Big => k.big = whole(100), Slide::Across => k.across = whole(100), Slide::Down => k.down = whole(100),
         Slide::OwnHue => k.accent = Some(bytes(rgb(v * 0.997, own_strong, 1.))), Slide::OwnStrength => k.accent = Some(bytes(rgb(own_hue, v.max(0.1), 1.))),
         Slide::GroundHue => k.ground = Some([whole(359), k.ground.map_or(0, |g| g[1])]), Slide::GroundLight => k.ground = Some([k.ground.map_or(0, |g| g[0]), whole(100)]),
@@ -81,7 +81,9 @@ impl Setup {
                 let mut v = vec![Row::Looks, Row::Pick(Pick::Mode, t("Brightness"), words(&[t("Dark"), t("Light"), t("Like Windows")]), l.mode as usize),
                     Row::Pick(Pick::Accent, t("Colour"), words(&[t("Wallpaper"), "Windows", t("My own")]), match l.accent { Accent::Wallpaper => 0, Accent::Windows => 1, Accent::Own(_) => 2 })];
                 if matches!(l.accent, Accent::Own(_)) { v.extend([Row::Slide(Slide::Hue, t("My colour")), Row::Slide(Slide::Strength, t("How strong"))]); }
-                v.extend([Row::Slide(Slide::Tint, t("Background tint")), Row::Slide(Slide::Clear, t("Frosted glass")), Row::Slide(Slide::Corners, t("Round corners")), Row::Flip(Flip::Depth, t("Depth and glow").into(), t("Deeper shadows, and the colours of the song in the pill"), !l.flat)]);
+                v.extend([Row::Slide(Slide::Tint, t("Background tint")), Row::Slide(Slide::Clear, t("Transparency"))]);
+                if l.clear > 0 { v.push(Row::Flip(Flip::Blur, t("Frosted glass").into(), t("Blurs what is behind the bar. Windows that open always are"), l.blur)); }
+                v.extend([Row::Slide(Slide::Corners, t("Round corners")), Row::Flip(Flip::Depth, t("Depth and glow").into(), t("Deeper shadows, and the colours of the song in the pill"), !l.flat)]);
                 v
             }
             1 => {
@@ -137,7 +139,7 @@ impl Setup {
                 Row::Looks => v.extend(LOOKS.iter().enumerate().map(|(i, (n, l))| (Hit::Look(i), format!("{}{}", f("{}, look", &[&t(n)]), if l.same(&s.look) { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
                 Row::Skins => v.extend(skins(s).iter().enumerate().map(|(i, (n, _, on))| (Hit::Skin(i), format!("{}{}", f("{}, pill style", &[n]), if *on { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
                 Row::Pick(p, name, all, on) => v.extend(all.iter().enumerate().map(|(i, one)| (Hit::Pick(*p, i), format!("{name}, {one}{}", if i == *on { t(", chosen") } else { "" }), share(controls(y), all.len(), i)))),
-                Row::Slide(p, name) => { let k = part(s, *p); v.push((Hit::Slide(*p, k), format!("{name}, {}", says(*p, k)), rect(TRACK.0 - 10., y, TRACK.1 - TRACK.0 + 20., row.tall()))) }
+                Row::Slide(p, name) => { let k = part(s, *p); v.push((Hit::Slide(*p, k), format!("{name}, {}", says(k)), rect(TRACK.0 - 10., y, TRACK.1 - TRACK.0 + 20., row.tall()))) }
                 Row::Flip(p, name, _, on) => v.push((Hit::Flip(*p), format!("{name}{}", said(*on)), rect(PAD - 8., y, WIDTH - PAD * 2. + 16., row.tall()))),
             }
         }
@@ -249,10 +251,10 @@ impl Setup {
                     return Ok(())
                 }
                 line(c, pal, TRACK, mid, v, near)?;
-                c.text(&says(*p, part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
+                c.text(&says(part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);
@@ -264,7 +266,7 @@ impl Setup {
         }
     }
 }
-fn says(p: Slide, v: f32) -> String { format!("{:.0}%", if p == Slide::Clear { v * look::CLEAR as f32 } else { v * 100. }) }
+fn says(v: f32) -> String { format!("{:.0}%", v * 100.) }
 /// The styles to choose from, and whether each is the one that is on. Your own is there once you changed something.
 fn skins(s: &Settings) -> Vec<(&'static str, Skin, bool)> {
     let mut v: Vec<_> = skin::ready().into_iter().map(|(n, k)| { let on = k == s.skin; (n, k, on) }).collect();

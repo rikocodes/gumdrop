@@ -52,6 +52,7 @@ Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
+- In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset
 - [Your own widgets](examples/widgets/README.md)
 
 </td>
@@ -96,6 +97,7 @@ Open the quick controls and click the arrow beside the volume.
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
+| **Bluetooth devices** | When headphones, earbuds, a speaker, a gamepad or a phone connects, the pill shows a 3D model of it that turns, with its battery. Mice and keyboards show when you click the Bluetooth battery next to the clock. Move the mouse over it to turn it yourself. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |
@@ -112,7 +114,7 @@ Right-click the bar and choose **Settings**, or type "Gumdrop settings" in searc
 - Start from a ready-made look: Gumdrop, Glass, Paper, Ink or Candy
 - Go dark, light, or the same as Windows
 - Take the colour from your wallpaper, from Windows, or pick your own
-- Choose how much frosted glass and how round the corners are
+- Choose how see-through the bar is, up to nothing but its icons and words, with or without frosted glass, and how round the corners are
 
 <p align="center">
   <img src="docs/styles.png" alt="The Pill page of the settings, beside three pills playing a song: one with dots, one with threads and one with stripes">
@@ -197,6 +199,7 @@ The bar goes online only for these:
 
 - The artist, title and length of the playing song go to [LRCLIB](https://lrclib.net) to find its lyrics.
 - The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather.
+- If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
 - GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.
 

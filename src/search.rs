@@ -19,7 +19,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
-    Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
+    Todo(store::Todo), Weather(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -196,6 +196,11 @@ impl Search {
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
             if c.eq_ignore_ascii_case("off") { v.push(row(t("Turn the weather off").into(), "", Action::Weather(String::new()), "\u{E753}")); }
             else { v.push(row(f("Show the weather for {}", &[&c]), t("Sends the city to Open-Meteo.com"), Action::Weather(c.into()), "\u{E753}")); }
+        } else if let Some(m) = after(&q, "currency").or(after(&q, "currencies")) {
+            v.push(match board::pair(m) {
+                Some((a, b)) => row(f("Show {} in {}", &[&a, &b]), t("Asks Frankfurter.dev for the daily rate"), Action::Money(format!("{a} {b}")), "\u{E8AB}"),
+                None => row(t("Type two currencies").into(), &f("Such as {}", &[&"EUR USD"]), Action::Nothing, "\u{E8AB}"),
+            });
         } else if let Some(l) = after(&q, "calendar").filter(|t| !t.is_empty()) {
             if l.eq_ignore_ascii_case("off") { v.push(row(t("Remove all calendars").into(), "", Action::Calendar(String::new()), "\u{E787}")); }
             else if l.starts_with("https://") || l.starts_with("webcal://") || l.to_lowercase().ends_with(".ics") { v.push(row(t("Add this calendar").into(), l, Action::Calendar(l.into()), "\u{E787}")); }
@@ -311,7 +316,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
-    ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
+    ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("currency EUR USD", "Keeps an exchange rate next to the clock", "currency ", "\u{E8AB}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
 ];
 /// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.
 fn web(q: &str) -> String { format!("https://www.google.com/search?q={}", q.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>()) }

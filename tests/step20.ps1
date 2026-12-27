@@ -16,7 +16,7 @@ function Drag($like, $from, $to) { $r = (Named $set $like).Current.BoundingRecta
   $p = At $set (& $x $from) $y; [N]::Send($set, 0x201, 1, $p[0], $p[1]); Pump 100; $p = $script:p = At $set (& $x $to) $y; [N]::Send($set, 0x200, 1, $p[0], $p[1]); Pump 150 }
 function Drop { [N]::Send($set, 0x202, 0, $p[0], $p[1]); Pump 1200 }
 function Say($what, $ok) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" }
-# Now and then the pill was missing from a picture, and nobody knows why yet.
+# Without App::rise the backdrop could come forward over the bar, and the pill was missing from the picture. step29.ps1 checks that.
 function Now($name) { $h = Island 'Now' $b; Shot "$name-pill" $h 10; $i = [System.Drawing.Bitmap]::FromFile("$Out\$name-pill.png"); $c = $i.GetPixel($i.Width / 2, 20).ToArgb(); $i.Dispose(); if ($c -eq $back.BackColor.ToArgb()) { "FAIL no pill in $name, visible: $([N]::IsWindowVisible($h))" } }
 $back = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; BackColor = [System.Drawing.Color]::FromArgb(110, 90, 130); Bounds = (New-Object System.Drawing.Rectangle $b.X, $b.Y, $b.Width, ($b.Height - 60)) } # not the whole screen, or the bar hides behind it
 # A picture of its own: a sun on a slope.
