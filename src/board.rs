@@ -322,10 +322,10 @@ const TIME: u32 = 1; const ROW: u32 = 2; const TICK: u32 = 3; const STRIKE: u32 
 pub enum Hit { Month(i64), Day(i64), Timer(u32), StopTimer, Todo(usize), Clock(usize), Alerts, Event(usize), Keep(Part), None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Part { Month, Agenda, Weather, Timer, Cpu, Memory, Disk, Net, Clocks, Own(usize), Todos }
-pub struct Board { pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub day: i64, pub data: Data, pub left: Option<Duration>, pub at: RECT, pub shot: Option<ID2D1Bitmap>, pub moving: Vec<Part> }
+pub struct Board { pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub day: i64, pub data: Data, pub left: Option<Duration>, pub counting: &'static str, pub at: RECT, pub shot: Option<ID2D1Bitmap>, pub moving: Vec<Part> }
 
 impl Board {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, day: 0, data: Data::default(), left: None, at: RECT::default(), shot: None, moving: vec![] } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, day: 0, data: Data::default(), left: None, counting: "", at: RECT::default(), shot: None, moving: vec![] } }
     pub fn today(&mut self) { self.day = calendar::now().div_euclid(DAY); }
     pub fn go(&mut self, by: i64) { self.day += by; }
     /// Same day in another month, or its last day.
@@ -436,7 +436,7 @@ impl Board {
                 Part::Net => card(c, t("Network"), &format!("\u{2193} {}", speed(d.net.0)), &format!("\u{2191} {}", speed(d.net.1)))?,
                 Part::Own(i) => { let o = &d.own[i]; card(c, &o.title, if o.text.is_empty() { "\u{2026}" } else { &o.text }, &o.note)? }
                 Part::Timer => {
-                    c.text(&self.left.map_or(t("Timer").into(), |l| f("Timer  \u{2022}  {}", &[&clock(l)])), line(8., 22.), if self.left.is_some() { Font { bold: true, ..TEXT } } else { small }, WHITE, if self.left.is_some() { 1. } else { 0.65 })?;
+                    c.text(&self.left.map_or(t("Timer").into(), |l| format!("{}  \u{2022}  {}", self.counting, clock(l))), line(8., 22.), if self.left.is_some() { Font { bold: true, ..TEXT } } else { small }, WHITE, if self.left.is_some() { 1. } else { 0.65 })?;
                     for (b, _, _) in self.timers(&r) { c.fill(b, 8., WHITE, 0.09)?; }
                     c.glow(TIME, self.timers(&r).iter().find(|t| t.1 == self.hover).map(|t| t.0), 8., pal.accent, 0.35)?;
                     for (b, _, t) in self.timers(&r) { c.text(&t, b, Font { centre: true, ..small }, WHITE, 1.)?; }

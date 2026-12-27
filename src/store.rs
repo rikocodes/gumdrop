@@ -104,7 +104,7 @@ pub fn keep_picture(from: &Path) -> std::io::Result<String> {
     unreachable!()
 }
 /// What a copy of the settings holds: the file, your pictures and your widgets.
-const KEPT: [&str; 3] = ["settings.json", "images", "widgets"];
+const KEPT: [&str; 4] = ["settings.json", "images", "widgets", "notes.txt"];
 /// Windows' own tar, which also reads and writes zip files.
 fn tar(args: &[&std::ffi::OsStr]) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
@@ -130,9 +130,10 @@ fn unpack(from: &Path, home: &Path) -> std::io::Result<Settings> {
         tar(&["-x".as_ref(), "-f".as_ref(), from.as_os_str(), "-C".as_ref(), dir.as_os_str()])?;
         let new = parse(&std::fs::read_to_string(dir.join(KEPT[0]))?).map_err(|_| std::io::Error::other("not a settings file"))?;
         if home.join(KEPT[0]).exists() { pack(home, &home.join("before restore.zip"))?; }
-        for part in &KEPT[1..] {
+        for part in &KEPT[1..3] {
             for f in std::fs::read_dir(dir.join(part)).into_iter().flatten().flatten().filter(|f| f.file_type().is_ok_and(|t| t.is_file())) { std::fs::create_dir_all(home.join(part))?; std::fs::copy(f.path(), home.join(part).join(f.file_name()))?; }
         }
+        if dir.join(KEPT[3]).exists() { std::fs::copy(dir.join(KEPT[3]), home.join(KEPT[3]))?; }
         Ok(new)
     };
     let new = read();

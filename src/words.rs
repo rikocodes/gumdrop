@@ -6,7 +6,9 @@ use windows::{core::HSTRING, Win32::Globalization::GetUserDefaultUILanguage};
 pub const LANGUAGES: [(&str, &str); 5] = [("", "Windows"), ("en", "English"), ("zh", "\u{4E2D}\u{6587}"), ("it", "Italiano"), ("fr", "Fran\u{E7}ais")];
 const TABLE: &str = include_str!("words.txt");
 /// What starts a command in the search, in English and then in each other language.
-const COMMANDS: [(&str, [&str; 3]); 17] = [
+const COMMANDS: [(&str, [&str; 3]); 20] = [
+    ("screenshot", ["\u{622A}\u{56FE}", "schermata", "capture"]),
+    ("stopwatch", ["\u{79D2}\u{8868}", "cronometro", "chronom\u{E8}tre"]), ("note", ["\u{7B14}\u{8BB0}", "nota", "note"]),
     ("clip", ["\u{526A}\u{8D34}\u{677F}", "appunti", "presse-papiers"]), ("todo", ["\u{5F85}\u{529E}", "da fare", "\u{E0} faire"]), ("weather", ["\u{5929}\u{6C14}", "meteo", "m\u{E9}t\u{E9}o"]),
     ("calendar", ["\u{65E5}\u{5386}", "calendario", "calendrier"]), ("clock", ["\u{65F6}\u{949F}", "orologio", "horloge"]), ("apps", ["\u{5E94}\u{7528}", "app", "applis"]),
     ("recent", ["\u{6700}\u{8FD1}", "recenti", "r\u{E9}cents"]), ("bar", ["\u{4EFB}\u{52A1}\u{680F}", "barra", "barre"]), ("name folder", ["\u{547D}\u{540D}\u{6587}\u{4EF6}\u{5939}", "nomina cartella", "nommer dossier"]),

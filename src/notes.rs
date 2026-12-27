@@ -59,11 +59,18 @@ fn read(n: &UserNotification) -> Result<Note> {
     Ok(Note { title, body, code, app, id: n.Id()?, ..Default::default() })
 }
 
+/// Whether do not disturb is on in Windows itself. Windows has no official way to ask, so any trouble counts as off.
+pub fn windows_is_quiet() -> bool {
+    #[link(name = "ntdll")]
+    unsafe extern "system" { fn NtQueryWnfStateData(name: *const u64, kind: *const GUID, scope: *const std::ffi::c_void, stamp: *mut u32, out: *mut u32, size: *mut u32) -> i32; }
+    let (name, mut stamp, mut state, mut size) = (0x0D83_063E_A3BF_1C75_u64, 0, 0, 4);
+    unsafe { NtQueryWnfStateData(&name, std::ptr::null(), std::ptr::null(), &mut stamp, &mut state, &mut size) >= 0 && size == 4 && state > 0 }
+}
 /// Finds a 4 to 8 digit code in text that talks about one. "123 456" and "123-456" count as one code.
 pub fn code(text: &str) -> Option<String> {
     let low = text.to_lowercase();
-    // shortcut: English, French, Spanish, German, Italian and Portuguese words; add more as people ask.
-    let word = ["code", "otp", "passcode", "verification", "vérification", "código", "codice", "one-time", "2fa"].iter().filter_map(|w| low.find(w)).min()?;
+    // shortcut: English, French, Spanish, German, Italian, Portuguese and Chinese words; add more as people ask.
+    let word = ["\u{9A8C}\u{8BC1}\u{7801}", "\u{6821}\u{9A8C}\u{7801}", "\u{52A8}\u{6001}\u{7801}", "code", "otp", "passcode", "verification", "vérification", "código", "codice", "one-time", "2fa"].iter().filter_map(|w| low.find(w)).min()?;
     let c: Vec<char> = low.chars().collect();
     let word = low[..word].chars().count();
     let (mut i, mut best) = (0, None::<(usize, String)>);
@@ -107,7 +114,7 @@ mod tests {
     }
     #[test] fn codes() {
         for (t, c) in [("Your login code is 482913.", "482913"), ("G-482913 is your Google verification code.", "482913"), ("482 913 est votre code de vérification", "482913"),
-            ("Use 123-456 as your one-time password", "123456"), ("Order 20261225 confirmed? Your code: 7741", "7741"), ("Su código es 5521", "5521")] {
+            ("Use 123-456 as your one-time password", "123456"), ("Order 20261225 confirmed? Your code: 7741", "7741"), ("Su código es 5521", "5521"), ("您的验证码是 482913，请勿告诉他人", "482913")] {
             assert_eq!(code(t).as_deref(), Some(c), "{t}");
         }
         for t in ["Lunch at 1230?", "Use code SAVE20 for $4000 off", "Code review at 14:30", "The code costs 1299 €", "Your code expires in 10 minutes", "Zip code changed", "Version 10.2045 of Code"] { assert_eq!(code(t), None, "{t}"); }

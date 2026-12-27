@@ -33,7 +33,6 @@ Search “weather Rome” | 搜索“天气 罗马” | Cerca “meteo Roma” |
 Disk C: | 磁盘 C: | Disco C: | Disque C:
 {} GB free | 可用 {} GB | {} GB liberi | {} Go libres
 Timer | 计时器 | Timer | Minuteur
-Timer  •  {} | 计时器  •  {} | Timer  •  {} | Minuteur  •  {}
 To-dos | 待办事项 | Da fare | À faire
 Search “todo buy milk” to add one | 搜索“待办 买牛奶”即可添加 | Cerca “da fare comprare il latte” per aggiungerne una | Cherchez « à faire acheter du lait » pour en ajouter
 {} more | 还有 {} 项 | altri {} | {} de plus
@@ -478,3 +477,25 @@ The copy could not be saved | 无法保存副本 | La copia non è stata salvata
 That is not a copy of the settings | 这不是设置副本 | Quella non è una copia delle opzioni | Ce n’est pas une copie des réglages
 Saved {} | 已保存 {} | {} salvato | {} enregistré
 Settings restored | 设置已恢复 | Opzioni ripristinate | Réglages restaurés
+# Do not disturb
+Do not disturb | 勿扰模式 | Non disturbare | Ne pas déranger
+Turn do not disturb on | 打开勿扰模式 | Attiva Non disturbare | Activer Ne pas déranger
+Turn do not disturb off | 关闭勿扰模式 | Disattiva Non disturbare | Désactiver Ne pas déranger
+Messages go to the list without a word | 消息直接进入列表，不弹出提示 | I messaggi vanno nell’elenco in silenzio | Les messages vont dans la liste en silence
+# Notes and the stopwatch
+Stopwatch | 秒表 | Cronometro | Chronomètre
+Stopwatch  •  {} | 秒表  •  {} | Cronometro  •  {} | Chronomètre  •  {}
+Start the stopwatch | 启动秒表 | Avvia il cronometro | Lancer le chronomètre
+stopwatch | 秒表 | cronometro | chronomètre
+Counts up in the pill | 在胶囊中正向计时 | Conta i secondi nella pillola | Compte les secondes dans la pilule
+Notes | 笔记 | Note | Notes
+Added to your notes | 已添加到笔记 | Aggiunto alle note | Ajouté à vos notes
+Open your notes | 打开笔记 | Apri le note | Ouvrir vos notes
+Add to your notes: {} | 添加到笔记：{} | Aggiungi alle note: {} | Ajouter à vos notes : {}
+Kept in notes.txt on this PC | 保存在此电脑的 notes.txt 中 | Sono in notes.txt su questo PC | Gardées dans notes.txt sur ce PC
+note wifi code 1234 | 笔记 wifi 密码 1234 | nota codice wifi 1234 | note code wifi 1234
+Writes a line in your notes. Without a line it opens them | 在笔记中写一行，不带内容则打开笔记 | Scrive una riga nelle note. Da solo le apre | Écrit une ligne dans vos notes. Seul, il les ouvre
+Take a screenshot | 截图 | Cattura schermata | Prendre une capture
+Copied, and saved with your pictures | 复制并保存到图片中 | Copiata e salvata tra le immagini | Copiée, et gardée avec vos images
+screenshot | 截图 | schermata | capture
+An area, a window or the whole screen | 区域、窗口或整个屏幕 | Un’area, una finestra o tutto lo schermo | Une zone, une fenêtre ou tout l’écran

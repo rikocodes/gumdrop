@@ -35,7 +35,7 @@ pub struct Day {
 #[derive(Clone, Copy, Default)]
 pub struct Shape { pub files: usize, pub song: f32, pub notes: usize, pub counting: bool, pub focus: bool, pub tight: bool }
 /// Everything drawing needs. `left` is the countdown and how much of it is left, from 1 to 0.
-pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool, pub used: &'a str }
+pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool, pub counting: &'static str, pub used: &'a str }
 impl Day {
     pub fn new(events: &[Event], s: &Settings, now: i64) -> Self {
         let today = now.div_euclid(DAY);
@@ -158,7 +158,7 @@ impl Day {
             }
             Row::Stop => {
                 let Some((left, k)) = &v.left else { return Ok(()) };
-                Self::tile(c, r, if v.focus { "\u{E708}" } else { "\u{E916}" }, if v.focus { t("Focus") } else { t("Timer") }, if v.hover == Some(row) { t("Stop") } else { "" }, None, pal.accent)?;
+                Self::tile(c, r, if v.focus { "\u{E708}" } else { "\u{E916}" }, v.counting, if v.hover == Some(row) { t("Stop") } else { "" }, None, pal.accent)?;
                 c.ring(r.left + 20., r.top + 36., 7., *k, pal.accent)?;
                 c.text(left, rect(r.left + 36., r.top + 25., w - 44., 22.), Font { bold: true, ..TEXT }, WHITE, 1.)
             }
@@ -281,7 +281,7 @@ mod tests {
                 let t = std::time::Instant::now();
                 for i in from..to {
                     let open = (i as f32 / 60.).min(1.);
-                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false, used: "" };
+                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false, counting: "", used: "" };
                     c.motion.step(1. / 179.);
                     c.paint(windows::Win32::Foundation::HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: 380, bottom: 44 + ((h - 44.) * open) as i32 }, 6., 1., |c| if open > 0.2 { d.draw(c, &v, &rows) } else { Ok(()) }).unwrap();
                 }
@@ -303,7 +303,7 @@ mod tests {
             let mut d = Day::new(&all, &set, now);
             d.list = list;
             let (rows, h) = d.rows(Shape { files: 2, ..Default::default() }, 380.);
-            save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, used: "" }, &rows));
+            save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, counting: "", used: "" }, &rows));
         }
         let mut b = crate::board::Board::new(HWND::default());
         b.day = now / DAY;

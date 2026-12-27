@@ -110,7 +110,7 @@ impl Setup {
                 v
             }
             _ => {
-                let mut v = vec![choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
+                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
                 v.extend(board::briefs().map(|(i, b)| Row::Flip(Flip::Brief(i), t(board::label(b.0)).into(), "", s.bar.iter().any(|n| n == b.0))));
                 if !self.programs.is_empty() { v.push(Row::Head(t("Tray icons that stay in the bar"))); }
                 v.extend(self.programs.iter().enumerate().map(|(i, p)| Row::Flip(Flip::Tray(i), if p.1.is_empty() { p.0.clone() } else { p.1.clone() }, "", s.tray.contains(&p.0))));
