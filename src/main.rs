@@ -24,6 +24,7 @@ mod mixer;
 mod motion;
 mod notes;
 mod graphics;
+mod limits;
 mod pad;
 mod panel;
 mod profiles;

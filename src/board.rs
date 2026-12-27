@@ -22,17 +22,17 @@ const TIMERS: [u32; 3] = [5, 15, 25];
 pub struct Card { pub title: String, pub text: String, pub note: String }
 #[derive(Clone, Default)]
 pub struct Data {
-    cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
+    cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, limits: Vec<crate::limits::Limit>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
     weather: Card, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
 }
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 10] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}")];
+pub const BRIEF: [(&str, &str); 11] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}")];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
-pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", _ => "Battery" } }
+pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", _ => "Battery" } }
 /// Whether `typed` is the start of its name, in English or as shown.
-pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
+pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Brief { pub sign: &'static str, pub text: String, pub widest: &'static str, pub more: String, pub part: Option<f32>, pub past: Vec<f32> }
@@ -54,6 +54,11 @@ impl Data {
                 let load = format!("{:.0}%", k * 100.);
                 Brief { text: warm.map_or(load.clone(), |w| format!("{load}  {w:.0}\u{B0}")), widest: if warm.is_some() { "99%  99\u{B0}" } else { "99%" }, more: t("Graphics card").into(), part: Some(k), ..Default::default() }
             }
+            // The one closest to its end, and all of them under the mouse.
+            "AI limits" => match self.limits.iter().max_by(|a, b| a.used.total_cmp(&b.used)) {
+                None => Brief { text: "\u{2014}".into(), more: t("No limits seen yet").into(), ..Default::default() },
+                Some(l) => Brief { text: format!("{:.0}%", l.used), widest: "99%", part: Some((l.used / 100.).min(1.) as f32), more: self.limits.iter().enumerate().map(|(i, l)| format!("{}{} {:.0}%", if i == 0 || self.limits[i - 1].who != l.who { format!("{} ", l.who) } else { String::new() }, crate::limits::span(l.minutes), l.used)).collect::<Vec<_>>().join("  "), ..Default::default() },
+            },
             "memory" => part(self.memory),
             "disk" => part(self.disk),
             "network" => Brief { text: speed(self.net.0), widest: "99.9 MB/s", more: f("{} up", &[&speed(self.net.1)]), ..Default::default() },
@@ -161,6 +166,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             if !set.city.is_empty() && (look || kept("weather")) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or(Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }))); }
             for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
             if (open || numbers) && (tick || cpu.is_none()) { measure(&mut out.lock().unwrap(), &mut cpu, &mut net, kept("network")); }
+            if set.bar.iter().any(|b| b == "AI limits") && due("AI limits", MINUTE - Duration::from_secs(1)) { let l = crate::limits::all(); out.lock().unwrap().limits = l; }
             // Held only while it is shown.
             if numbers && kept("graphics card") { if tick { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }
             changed();

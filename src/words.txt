@@ -514,3 +514,5 @@ How long you used each app today | 今天每个应用的使用时长 | Quanto ha
 Today  •  {} | 今天  •  {} | Oggi  •  {} | Aujourd’hui  •  {}
 {} a day before that | 之前平均每天 {} | {} al giorno prima | {} par jour avant
 {}h {}m | {} 小时 {} 分 | {}h {}m | {} h {}
+AI limits | AI 用量 | Limiti IA | Limites IA
+No limits seen yet | 尚无用量数据 | Nessun limite ancora | Aucune limite connue
