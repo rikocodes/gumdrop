@@ -22,6 +22,8 @@ public class N {
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowTextW(h, s, 200); return s.ToString(); }
   /// Windows of a program with this class, and this title unless it is empty.
   public static IntPtr[] Of(uint pid, string cls, string title) { var v = new List<IntPtr>(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if ((pid == 0 || p == pid) && Class(h) == cls && (title == "" || Title(h) == title)) v.Add(h); return true; }, IntPtr.Zero); return v.ToArray(); }
+  /// Every window of a program that shows, and where it is.
+  public static string Look(int pid) { var s = new StringBuilder(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); RECT r; if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r)) s.Append(h).Append(' ').Append(r.L).Append(' ').Append(r.T).Append(' ').Append(r.R).Append(' ').Append(r.B).Append(';'); return true; }, IntPtr.Zero); return s.ToString(); }
   /// Without the shadow around it.
   public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); string n = Class(h); int e = (int)Math.Round((n == "BarIsland" ? 6 : n == "BarPanel" || n == "BarBoard" || n == "BarSearch" || n == "BarList" || n == "BarSettings" ? 22 : 0) * GetDpiForWindow(h) / 96.0); r.L += e; r.T += e; r.R -= e; r.B -= e; return r; }
   public static int Edge(IntPtr h) { RECT r; GetWindowRect(h, out r); return Rect(h).L - r.L; }
