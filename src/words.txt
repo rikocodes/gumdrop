@@ -565,3 +565,21 @@ Such as {} | 例如 {} | Per esempio {} | Par exemple {}
 currency EUR USD | 货币 EUR USD | valuta EUR USD | devise EUR USD
 Keeps an exchange rate next to the clock | 在时钟旁显示汇率 | Tiene un cambio accanto all’orologio | Garde un taux de change à côté de l’horloge
 Search “weather Rome” to pick a place | 搜索“天气 罗马”以选择地点 | Cerca “meteo Roma” per scegliere un luogo | Cherchez « météo Rome » pour choisir un lieu
+# Opening a closed app again, the microphone, and keeping the PC awake
+{} closed  •  Click to reopen | {} 已关闭  •  点击重新打开 | {} si è chiusa  •  Clicca per riaprirla | {} s’est fermé  •  Cliquez pour rouvrir
+Microphone | 麦克风 | Microfono | Micro
+Mute it in every app | 在所有应用中静音 | Silenzialo in ogni app | Le couper dans toutes les applis
+Unmute | 取消静音 | Riattiva | Réactiver
+Microphone muted | 麦克风已静音 | Microfono disattivato | Micro coupé
+Mute the microphone | 将麦克风静音 | Disattiva il microfono | Couper le micro
+Unmute the microphone | 取消麦克风静音 | Riattiva il microfono | Réactiver le micro
+In every app | 对所有应用生效 | In ogni app | Dans toutes les applis
+Keep awake | 保持唤醒 | Tieni attivo | Garder éveillé
+1 hour | 1 小时 | 1 ora | 1 heure
+No limit | 不限时 | Senza limite | Sans limite
+Until {} | 直到 {} | Fino alle {} | Jusqu’à {}
+The PC stays awake | 电脑保持唤醒 | Il PC resta attivo | Le PC reste éveillé
+Keep the PC awake | 让电脑保持唤醒 | Tieni attivo il PC | Garder le PC éveillé
+Keep the PC awake for an hour | 让电脑保持唤醒一小时 | Tieni attivo il PC per un’ora | Garder le PC éveillé pendant une heure
+Let the PC sleep again | 允许电脑重新进入睡眠 | Lascia dormire di nuovo il PC | Laisser le PC se remettre en veille
+Stops the PC from sleeping. The screen may turn off | 阻止电脑睡眠，屏幕仍可关闭 | Il PC non va in sospensione. Lo schermo può spegnersi | Empêche la mise en veille. L’écran peut s’éteindre

@@ -1,6 +1,6 @@
 //! The search box: apps, files, settings, sums and timers. Before you type it is the start panel: pinned apps, every app, and turning the PC off.
 use crate::words::{self, f, t};
-use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::{self, Pin}};
+use crate::{ask, board, calendar, clip, day::MUTED, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, panel::CUP, shell, store::{self, Pin}};
 use std::{collections::HashMap, sync::{mpsc::*, Arc, Mutex}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspendState, Shutdown::LockWorkStation, Variant::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
@@ -20,7 +20,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
     Todo(store::Todo), Weather(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -38,7 +38,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub awake: bool, pub mic: Option<bool>, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -48,7 +48,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, time: None, sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, awake: false, mic: None, time: None, sure: false };
         s.load_apps();
         s
     }
@@ -149,6 +149,13 @@ impl Search {
         // It wins from the pages of Windows with the same words, because it is about this bar.
         hits.extend(rank(t("Gumdrop settings"), &q).or_else(|| (q.len() >= 3).then(|| rank(t("look theme colours dark light transparent"), &q)).flatten()).map(|r| (r * 2, glyph(t("Gumdrop settings").into(), t("How the bar looks and what it shows"), Action::Setup, "\u{E771}"))));
         hits.extend(rank(t("Do not disturb"), &q).or_else(|| rank("Do not disturb", &q)).map(|r| (r * 2, glyph(if self.quiet { t("Turn do not disturb off") } else { t("Turn do not disturb on") }.into(), t("Messages go to the list without a word"), Action::Choose(8), "\u{E7ED}"))));
+        if let Some(r) = rank(t("Keep awake"), &q).or_else(|| rank("Keep awake", &q)) {
+            let one = |title: &'static str, m| (r * 2, glyph(title.into(), t("Stops the PC from sleeping. The screen may turn off"), Action::Awake(m), CUP));
+            if self.awake { hits.push(one(t("Let the PC sleep again"), None)); } else { hits.extend([one(t("Keep the PC awake"), Some(0)), one(t("Keep the PC awake for an hour"), Some(60))]); }
+        }
+        if let (Some(muted), Some(r)) = (self.mic, rank(t("Mute the microphone"), &q).or_else(|| rank("Mute the microphone", &q)).or_else(|| rank(t("Unmute the microphone"), &q))) {
+            hits.push((r * 2, glyph(if muted { t("Unmute the microphone") } else { t("Mute the microphone") }.into(), t("In every app"), Action::Microphone, if muted { "\u{E720}" } else { MUTED })));
+        }
         hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(f("Open {}", &[&n]), t("Workspace"), Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
         // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.

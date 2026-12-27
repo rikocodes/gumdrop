@@ -36,7 +36,8 @@ It shows what is happening now. Rest on it and it opens.
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
 - Timers, a stopwatch, notifications and login codes
 - Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
-- Which app is using the microphone or the camera
+- Which app is using the microphone or the camera, and a button that mutes the microphone in every app
+- The app you just closed. Click to open it again, without the work you did not save
 - The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go. The volume keys show it here instead of in Windows' own box
 - Your week, your next event half an hour before it starts, and your to-dos when they are due
 - Files you drop on it, kept until you need them
@@ -70,6 +71,7 @@ Press the Win key and type.
 - Sums, timers and the web
 - To-dos with a time, such as `todo pay rent friday 9am`
 - Text and pictures you copied before, with `clip`
+- `keep awake` and `mute the microphone`
 - Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
 - Type `?` to see every command
 
@@ -96,7 +98,7 @@ Open the quick controls and click the arrow beside the volume.
 | Part | What you get |
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
-| **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
+| **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. **Keep awake** stops the PC from sleeping, for an hour or until you turn it off. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Bluetooth devices** | When earbuds connect, the pill shows a 3D pair that turns, with the battery. Move the mouse over it to turn it yourself. Other devices show their name and battery. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
@@ -195,7 +197,7 @@ To remove it, turn off **Start with Windows**, quit it, run the same line with `
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself, also not when it mutes the microphone. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 

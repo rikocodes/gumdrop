@@ -16,11 +16,12 @@ const WEEK: f32 = 50.;
 pub const HEAD: f32 = 50.; // the greeting and the clock
 const QUICK: [u32; 3] = [5, 15, 30]; // minutes
 const WHITE: [f32; 3] = [1.; 3];
+pub const MUTED: &str = "\u{F781}"; // a microphone with a line through it
 // Names for the things that move. The pill's own end at 24.
 const HOVER: u32 = 30; const TICK: u32 = 31; const STRIKE: u32 = 32; const RISE: u32 = 33; const TIP: u32 = 34; const CLOCK: u32 = 35; const CHIP: u32 = 36; const CHOSEN: u32 = 37; const TYPE: u32 = 38; const SAYS: u32 = 40; const CROSS: u32 = 44;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Row { Head, Timer(u32), Stop, Focus, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Dismiss(usize), Note(usize), Clear, Todo(usize), File(usize), Tip, Back(u8) }
+pub enum Row { Head, Timer(u32), Stop, Focus, Mic, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Dismiss(usize), Note(usize), Clear, Todo(usize), File(usize), Tip, Back(u8) }
 impl Row { pub fn clicks(self) -> bool { !matches!(self, Row::Head | Row::Event(_) | Row::More | Row::Empty | Row::Tip | Row::Back(_)) } }
 /// Read once when the pill opens, so a to-do that is ticked does not jump away from under the mouse.
 #[derive(Default)]
@@ -33,9 +34,9 @@ pub struct Day {
 }
 /// What the rows depend on besides the day itself. `song` is where the music ends, or 0.
 #[derive(Clone, Copy, Default)]
-pub struct Shape { pub files: usize, pub song: f32, pub notes: usize, pub counting: bool, pub focus: bool, pub tight: bool }
+pub struct Shape { pub files: usize, pub song: f32, pub notes: usize, pub counting: bool, pub focus: bool, pub mic: bool, pub tight: bool }
 /// Everything drawing needs. `left` is the countdown and how much of it is left, from 1 to 0.
-pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool, pub counting: &'static str, pub used: &'a str }
+pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool, pub counting: &'static str, pub used: &'a str, pub muted: bool }
 impl Day {
     pub fn new(events: &[Event], s: &Settings, now: i64) -> Self {
         let today = now.div_euclid(DAY);
@@ -67,6 +68,7 @@ impl Day {
         let wide = w - PAD * 2.;
         let (half, mut v, mut y) = ((wide - GAP) / 2., vec![(Row::Head, rect(PAD, 8., wide, HEAD - 8.))], if s.song > 0. { s.song } else { HEAD + 4. });
         let right = PAD + half + GAP;
+        if s.mic { v.push((Row::Mic, rect(PAD, y, wide, TILE))); y += TILE + GAP; }
         let (counting, focus) = (s.counting && !s.focus, s.counting && s.focus);
         if !counting { v.extend(QUICK.iter().enumerate().map(|(i, m)| (Row::Timer(*m), rect(PAD + 10. + i as f32 * 52., y + 26., 48., 22.)))); }
         v.push((if counting { Row::Stop } else { Row::Back(0) }, rect(PAD, y, half, TILE)));
@@ -108,7 +110,7 @@ impl Day {
         (v, y + if s.files > 0 { 8. } else { PAD })
     }
     pub fn draw(&self, c: &mut Canvas, v: &View, rows: &[(Row, Rect)]) -> Result<()> {
-        let shown = |r: &Row| matches!(r, Row::Back(_) | Row::Stop | Row::Focus | Row::Notes | Row::Layouts);
+        let shown = |r: &Row| matches!(r, Row::Back(_) | Row::Stop | Row::Focus | Row::Mic | Row::Notes | Row::Layouts);
         // Each line follows the one before it, but a long list does not keep you waiting.
         let come = |r: &Rect| { let n = (r.top / 60.).min(7.); let a = ease_out((v.open - 0.22 - n * 0.055) / 0.38); (a, 10. * (1. - a)) };
         for (row, r) in rows.iter().filter(|r| shown(&r.0)) {
@@ -163,6 +165,7 @@ impl Day {
                 c.text(left, rect(r.left + 36., r.top + 25., w - 44., 22.), Font { bold: true, ..TEXT }, WHITE, 1.)
             }
             Row::Focus => Self::tile(c, r, "\u{E708}", t("Focus"), "", Some((SAYS, t("Start 25 minutes"), 0.95)), pal.accent),
+            Row::Mic => Self::tile(c, r, if v.muted { MUTED } else { "\u{E720}" }, t("Microphone"), if v.muted { t("Muted") } else { "" }, Some((SAYS + 3, if v.muted { t("Unmute") } else { t("Mute it in every app") }, 0.95)), pal.accent),
             Row::Notes => {
                 let n = v.notes.len();
                 Self::tile(c, r, if self.list { "\u{E787}" } else { "\u{EA8F}" }, if self.list { t("Calendar") } else { t("Notifications") }, &if n > 0 && !self.list { n.to_string() } else { String::new() },
@@ -281,7 +284,7 @@ mod tests {
                 let t = std::time::Instant::now();
                 for i in from..to {
                     let open = (i as f32 / 60.).min(1.);
-                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false, counting: "", used: "" };
+                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false, counting: "", used: "", muted: false };
                     c.motion.step(1. / 179.);
                     c.paint(windows::Win32::Foundation::HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: 380, bottom: 44 + ((h - 44.) * open) as i32 }, 6., 1., |c| if open > 0.2 { d.draw(c, &v, &rows) } else { Ok(()) }).unwrap();
                 }
@@ -302,8 +305,8 @@ mod tests {
         for list in [false, true] {
             let mut d = Day::new(&all, &set, now);
             d.list = list;
-            let (rows, h) = d.rows(Shape { files: 2, ..Default::default() }, 380.);
-            save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, counting: "", used: "" }, &rows));
+            let (rows, h) = d.rows(Shape { files: 2, mic: true, ..Default::default() }, 380.);
+            save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, counting: "", used: "", muted: list }, &rows));
         }
         let mut b = crate::board::Board::new(HWND::default());
         b.day = now / DAY;
@@ -321,7 +324,7 @@ mod tests {
         for (files, song, list, counting) in [(0, 0., false, false), (9, 0., true, false), (16, 172., false, true), (1, 172., true, true)] {
             d.list = list;
             for tight in [false, true] {
-                let (v, h) = d.rows(Shape { files, song, notes: 3, counting, focus: false, tight }, 380.);
+                let (v, h) = d.rows(Shape { files, song, notes: 3, counting, focus: false, mic: counting, tight }, 380.);
                 let v: Vec<_> = v.into_iter().filter(|r| !matches!(r.0, Row::Back(_))).collect();
                 for (i, a) in v.iter().enumerate() { if let Row::Dismiss(n) = a.0 { assert_eq!((v[i + 1].0, v[i + 1].1.top), (Row::Note(n), a.1.top)); continue } assert!(a.1.bottom <= h && a.1.right <= 380. && (a.0 == Row::Head || a.1.top >= song)); for b in &v[i + 1..] { assert!(!(a.1.left < b.1.right - 0.01 && b.1.left < a.1.right - 0.01 && a.1.top < b.1.bottom && b.1.top < a.1.bottom), "{a:?} {b:?}"); } }
             }

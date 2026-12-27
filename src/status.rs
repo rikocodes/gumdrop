@@ -10,6 +10,8 @@ pub enum Net { #[default] Off, Wired, Wifi }
 pub struct Status {
     /// 0 to 1, or None without a sound device.
     pub volume: Option<f32>, pub muted: bool,
+    /// Whether every microphone is silent, or None without one, and whether the bar did that.
+    pub mic: Option<bool>, pub hushed: bool,
     /// None when the PC has no such radio.
     pub wifi: Option<bool>, pub bluetooth: Option<bool>,
     pub net: Net, pub net_name: String,
@@ -23,7 +25,7 @@ pub struct Status {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Output { pub id: String, pub name: String, pub note: String, pub sign: &'static str, pub on: bool }
 #[derive(Clone, PartialEq)] // no Debug: it can hold a password
-pub enum Cmd { Sound, SoundDevice, Network, Radios, Volume(f32), Mute, Wifi, Bluetooth, ReadBrightness(isize), Brightness(isize, f32), Saver(u32),
+pub enum Cmd { Sound, SoundDevice, Network, Radios, Volume(f32), Mute, Microphone(bool), Wifi, Bluetooth, ReadBrightness(isize), Brightness(isize, f32), Saver(u32),
     Output(String), Look(bool), Wlan(News), Join(Network, String), LookBlue(bool), Blue(blue::News), Connect(blue::Device, bool),
     /// The apps in the mixer: whether to look for them, and the level or silence of the one with this key.
     Voices(bool), Level(isize, f32), Quiet(isize, bool) }
@@ -53,6 +55,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
     if let Some(d) = &devices { unsafe { let _ = d.RegisterEndpointNotificationCallback(&listener); } }
     let heard: IAudioEndpointVolumeCallback = Heard(tx.clone()).into();
     let mut sound: Option<IAudioEndpointVolume> = None;
+    let (mut mics, mut ours): (Vec<Mic>, Vec<String>) = (vec![], vec![]); // `ours` are the ones that the bar muted
     let (mut wlan, mut looking): (Option<Wlan>, bool) = (None, false);
     let (mut blue, mut looking_blue) = (Blue::new(tx.clone()), false);
     let mut mixer: Option<Mixer> = None; // only while its page is open
@@ -83,6 +86,11 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
                     sound = devices.as_ref().and_then(|d| d.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()).and_then(|d| d.Activate(CLSCTX_ALL, None).ok());
                     if let Some(v) = &sound { let _ = v.RegisterControlChangeNotify(&heard); }
                     s.outputs = devices.as_ref().and_then(|d| outputs(d).ok()).unwrap_or_default();
+                    for (_, m) in mics.drain(..) { let _ = m.UnregisterControlChangeNotify(&heard); }
+                    mics = devices.as_ref().and_then(|d| microphones(d).ok()).unwrap_or_default();
+                    for (_, m) in &mics { let _ = m.RegisterControlChangeNotify(&heard); }
+                    // One that is plugged in while you are muted must not let you be heard.
+                    if !ours.is_empty() { hush(&mics, &mut ours); }
                 },
                 Cmd::Output(id) => if let Some(d) = &devices { let _ = send_to(d, &id); },
                 Cmd::Look(on) => {
@@ -96,6 +104,13 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
                 Cmd::Connect(d, to) => blue.connect(d, to),
                 Cmd::Volume(v) => if let Some(e) = &sound { unsafe { let _ = e.SetMasterVolumeLevelScalar(v.clamp(0., 1.), std::ptr::null()); let _ = e.SetMute(v <= 0., std::ptr::null()); } },
                 Cmd::Mute => if let Some(e) = &sound { unsafe { let _ = e.SetMute(!e.GetMute().is_ok_and(|m| m.as_bool()), std::ptr::null()); } },
+                Cmd::Microphone(true) => hush(&mics, &mut ours),
+                Cmd::Microphone(false) => {
+                    // One that you had muted elsewhere stays so, unless that is all there is.
+                    let mine: Vec<_> = mics.iter().filter(|m| ours.contains(&m.0)).collect();
+                    for (_, m) in if mine.is_empty() { mics.iter().collect() } else { mine } { unsafe { let _ = m.SetMute(false, std::ptr::null()); } }
+                    ours.clear();
+                }
                 Cmd::Wifi | Cmd::Bluetooth => if let Some(r) = radio(if *c == Cmd::Wifi { RadioKind::WiFi } else { RadioKind::Bluetooth }) {
                     let to = if r.State().is_ok_and(|s| s == RadioState::On) { RadioState::Off } else { RadioState::On };
                     let _ = r.SetStateAsync(to).and_then(|a| a.join());
@@ -123,16 +138,32 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
         }
         s.volume = sound.as_ref().and_then(|e| unsafe { e.GetMasterVolumeLevelScalar().ok() });
         s.muted = sound.as_ref().is_some_and(|e| unsafe { e.GetMute().is_ok_and(|m| m.as_bool()) });
+        s.mic = (!mics.is_empty()).then(|| mics.iter().all(|m| silent(&m.1)));
+        if s.mic == Some(false) { ours.clear(); } // turned on again, here or elsewhere
+        s.hushed = s.mic == Some(true) && !ours.is_empty();
         (s.wifi, s.bluetooth) = (is_on(RadioKind::WiFi), is_on(RadioKind::Bluetooth));
         s.saver = battery().and_then(|_| saver(None));
         if *out.lock().unwrap() != s { *out.lock().unwrap() = s.clone(); changed(); }
     }
 }
 
+type Mic = (String, IAudioEndpointVolume);
+fn silent(m: &IAudioEndpointVolume) -> bool { unsafe { m.GetMute().is_ok_and(|m| m.as_bool()) } }
+/// Every microphone, because an app can listen to another one than Windows does. Asking for their level does not open them.
+fn microphones(all: &IMMDeviceEnumerator) -> Result<Vec<Mic>> {
+    unsafe {
+        let list = all.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        Ok((0..list.GetCount()?).filter_map(|i| { let d = list.Item(i).ok()?; Some((id(&d).ok()?, d.Activate(CLSCTX_ALL, None).ok()?)) }).collect())
+    }
+}
+fn hush(mics: &[Mic], ours: &mut Vec<String>) {
+    for (id, m) in mics.iter().filter(|m| !silent(&m.1)) { if unsafe { m.SetMute(true, std::ptr::null()) }.is_ok() { ours.push(id.clone()); } }
+}
+fn id(d: &IMMDevice) -> Result<String> { unsafe { let p = d.GetId()?; let s = p.to_string(); CoTaskMemFree(Some(p.0 as _)); Ok(s?) } }
+
 /// The speakers, headphones and screens that can play now.
 fn outputs(all: &IMMDeviceEnumerator) -> Result<Vec<Output>> {
     unsafe {
-        let id = |d: &IMMDevice| -> Result<String> { let p = d.GetId()?; let s = p.to_string(); CoTaskMemFree(Some(p.0 as _)); Ok(s?) };
         let now = all.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| id(&d)).unwrap_or_default();
         let list = all.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         Ok((0..list.GetCount()?).filter_map(|i| (|| -> Result<Output> {
