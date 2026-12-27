@@ -42,4 +42,4 @@ try {
   }
   $back.Close()
   Stop-Bar; Pump 800; [K]::Tap(0xAF); Pump 700; Area 'volume-windows' 0 ($b.Height - 260) $b.Width 260
-} finally { End-Test }
+} finally { if ($env:USERNAME -eq 'WDAGUtilityAccount') { Clear-RecycleBin -Force -EA 0 }; End-Test } # the next test expects an empty bin; never empties the one of a real PC
