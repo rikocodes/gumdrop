@@ -531,7 +531,7 @@ Look for updates | 检查更新 | Cerca aggiornamenti | Chercher les mises à jo
 Asks GitHub a few times a day | 每天向 GitHub 查询几次 | Chiede a GitHub alcune volte al giorno | Demande à GitHub plusieurs fois par jour
 Install updates by itself | 自动安装更新 | Installa gli aggiornamenti da solo | Installer les mises à jour tout seul
 A day after they come out, while nobody uses the PC | 发布一天后，在电脑无人使用时安装 | Un giorno dopo l’uscita, quando nessuno usa il PC | Un jour après leur sortie, quand personne n’utilise le PC
-Installs by itself later. Click to do it now | 稍后会自动安装，点击可立即安装 | Si installa da solo più tardi. Clicca per farlo ora | S’installe tout seul plus tard. Cliquez pour le faire maintenant
+Installs by itself later, or click | 稍后自动安装，或点击安装 | Si installa da solo, o con un clic | S’installe tout seul, ou d’un clic
 Gumdrop {} is installed | 已安装 Gumdrop {} | Gumdrop {} è installato | Gumdrop {} est installé
 Click to see what’s new | 点击查看新功能 | Clicca per vedere le novità | Cliquez pour voir les nouveautés
 # The page about Gumdrop

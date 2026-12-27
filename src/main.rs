@@ -2983,7 +2983,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_UPDATE if w.0 == update::FAILED => a.tell(t("The update did not arrive").into()),
         MSG_UPDATE => {
             let Some(o) = update::NEW.lock().unwrap().clone() else { return };
-            let body = if !update::installed() { t("Click to see it on GitHub") } else if a.settings.has(update::ALONE) && o.alone(&a.settings.tried) { t("Installs by itself later. Click to do it now") } else { t("Click to install it") };
+            let body = if !update::installed() { t("Click to see it on GitHub") } else if a.settings.has(update::ALONE) && o.alone(&a.settings.tried) { t("Installs by itself later, or click") } else { t("Click to install it") };
             a.inbox.lock().unwrap().push(Note { title: f("Gumdrop {} is out", &[&o.version]), body: body.into(), sign: "\u{E896}", app: update::SENDER.into(), ..Default::default() });
             a.receive();
         }

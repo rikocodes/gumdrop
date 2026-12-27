@@ -15,6 +15,9 @@ pub const NEWS: &str = "Gumdrop news";
 pub const OFF: &str = "no updates"; // the names of the choices in the settings
 pub const ALONE: &str = "auto updates"; // only new users start with it, because the others were told that they choose when to install
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The public half of the project's own key, which is not on GitHub. Without a signature by it nothing installs by itself, so taking over the GitHub account is not enough. See package/sign-update.ps1.
+const KEY: &str = include_str!("../package/update.key");
+const SIGNED: &str = "https://raw.githubusercontent.com/rikocodes/gumdrop/main/package/signatures/";
 /// Minutes that a release has to be out before it installs by itself, so a broken one can be taken back first.
 const WAIT: i64 = 24 * 60;
 // What MSG_UPDATE says. 0 is a new version.
@@ -30,7 +33,9 @@ pub const HOME: &str = "https://github.com/rikocodes/gumdrop";
 pub struct Offer { pub version: String, url: String, sum: String, since: Option<i64> }
 impl Offer {
     /// Whether it may install without a click, now or later. One that was tried before did not work out.
-    pub fn alone(&self, tried: &str) -> bool { self.since.is_some() && self.version != tried }
+    pub fn alone(&self, tried: &str) -> bool { !KEY.trim().is_empty() && self.since.is_some() && self.version != tried }
+    /// What is signed. The version is in it, so an old release cannot come back as a new one.
+    fn signed(&self) -> String { format!("gumdrop {} {}", self.version, self.sum) }
     fn due(&self, tried: &str, now: i64) -> bool { self.alone(tried) && self.since.is_some_and(|s| now - s >= WAIT) }
 }
 pub static NEW: Mutex<Option<Offer>> = Mutex::new(None);
@@ -54,6 +59,18 @@ fn sum(data: &[u8]) -> Result<String> {
     let mut out = [0u8; 32];
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out).ok()?; }
     Ok(out.iter().map(|b| format!("{b:02x}")).collect())
+}
+fn bytes(hex: &str) -> Option<Vec<u8>> { let h = hex.trim(); (h.len() % 2 == 0 && h.is_ascii()).then(|| (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).ok()).collect())? }
+/// Whether `sign` is the signature of `text` by `key`: ECDSA on the curve P-256, in the forms Windows uses.
+fn genuine(key: &str, text: &str, sign: &str) -> bool {
+    let (Some(key), Some(sign), mut hash) = (bytes(key), bytes(sign), [0u8; 32]) else { return false };
+    unsafe {
+        let mut k = BCRYPT_KEY_HANDLE::default();
+        if BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, text.as_bytes(), &mut hash).is_err() || BCryptImportKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, None, BCRYPT_ECCPUBLIC_BLOB, &mut k, &key, 0).is_err() { return false }
+        let ok = BCryptVerifySignature(k, None, &hash, &sign, BCRYPT_FLAGS(0)).is_ok();
+        let _ = BCryptDestroyKey(k);
+        ok
+    }
 }
 fn aside(f: impl FnOnce() + Send + 'static) { std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } f() }); }
 fn post(hub: usize, msg: u32, what: usize) { unsafe { let _ = PostMessageW(Some(HWND(hub as _)), msg, WPARAM(what), LPARAM(0)); } }
@@ -87,8 +104,13 @@ pub fn install_due(tried: &str, hub: HWND, msg: u32) {
     if next.is_some_and(|n| n > Instant::now()) { return }
     *next = Some(Instant::now() + Duration::from_secs(3600));
     let hub = hub.0 as usize;
-    // GitHub is asked again, because the release may have been taken back since.
-    aside(move || if newest().is_ok_and(|n| n.as_ref() == Some(&o)) { match get(&o) { Ok(_) => post(hub, msg, READY), Err(e) => eprintln!("update: {e}") } });
+    aside(move || {
+        // GitHub is asked again, because the release may have been taken back since.
+        if !newest().is_ok_and(|n| n.as_ref() == Some(&o)) { return }
+        let sign = crate::board::fetch(&format!("{SIGNED}v{}.txt", o.version)).unwrap_or_default();
+        if !genuine(KEY, &o.signed(), &String::from_utf8_lossy(&sign)) { return eprintln!("update: not signed") }
+        match get(&o) { Ok(_) => post(hub, msg, READY), Err(e) => eprintln!("update: {e}") }
+    });
 }
 fn get(o: &Offer) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let data = crate::board::fetch(&o.url)?;
@@ -116,11 +138,18 @@ mod tests {
         }
         assert_eq!(offer("<html>", "0.1.0"), None);
     }
+    /// Made with ECDsaCng in PowerShell, like in sign-update.ps1, by a key that is gone.
+    #[test] fn only_our_signature() {
+        let (key, sign) = ("4543533120000000c4228bf2d725bad2fdf0dd807fe89e17f8ec462dbde2c457c2da7cad74575807b0ffe472b35d84f63255723e38f94a1f487715652436048abb699bfb2b05e219", "c123121f53abf87026adcb8839ee3e9c349b9569b6b6dc39477ae7b3bdae69dda24f3104562813fa16218af8ccf6630191a4bfa274927bd9290cfa1693b254b5");
+        assert!(genuine(key, "gumdrop 1.2.3 abc", sign) && genuine(&format!("{key}\r\n"), "gumdrop 1.2.3 abc", &format!("{sign}\r\n")));
+        assert!(!genuine(key, "gumdrop 1.2.4 abc", sign) && !genuine(key, "gumdrop 1.2.3 abc", &sign.replace('a', "b")));
+        for (k, s) in [("", sign), (key, ""), (key, "404: Not Found"), (key, "\u{E9}\u{E9}"), (&key[2..], sign), (key, &sign[2..])] { assert!(!genuine(k, "gumdrop 1.2.3 abc", s)); }
+    }
     #[test] fn waits_a_day() {
         let json = |out: &str, file: &str| format!(r#"{{"tag_name":"v2.0.0","published_at":"{out}","assets":[{{"name":"{SETUP}","digest":"sha256:{}","created_at":"{file}","browser_download_url":"{FILES}v2.0.0/{SETUP}"}}]}}"#, "a".repeat(64));
         let at = |s: &str| crate::store::Typed::read(String::new(), s).unwrap().at;
         let o = offer(&json("2026-12-27T17:34:43Z", "2026-12-27T17:30:00Z"), "1.0.0").unwrap();
-        assert!(!o.due("", at("2026-12-28T17:33:00Z")) && o.due("", at("2026-12-28T17:34:00Z")));
+        assert!(!o.due("", at("2026-12-28T17:33:00Z")) && o.due("", at("2026-12-28T17:34:00Z")) == !KEY.trim().is_empty());
         assert!(!o.due("2.0.0", at("2027-01-28T17:34:00Z"))); // tried before
         // A file that was replaced later starts the day again, and without a time it never installs by itself.
         assert!(!offer(&json("2026-12-27T17:34:43Z", "2026-12-28T12:00:00Z"), "1.0.0").unwrap().due("", at("2026-12-28T17:34:00Z")));

@@ -167,7 +167,7 @@ Gumdrop then starts with Windows by itself. To change that, right-click the bar,
 
 The Windows taskbar is hidden while Gumdrop runs. To get it back, right-click the bar and choose **Quit and bring back the Windows taskbar**. It also comes back if the bar stops unexpectedly.
 
-When a new version is out, the pill tells you. Click it, or right-click the bar and choose **Update to Gumdrop**. With **Install updates by itself** in **Settings**, **Bar**, it installs without a click a day after it came out: once nobody has used the PC for three minutes or it is locked, and while nothing is fullscreen, playing or counting down. New users start with this on. If you had Gumdrop before 0.8.0, turn it on yourself. **Look for updates** turns all of it off.
+When a new version is out, the pill tells you. Click it, or right-click the bar and choose **Update to Gumdrop**. With **Install updates by itself** in **Settings**, **Bar**, it installs without a click a day after it came out: once nobody has used the PC for three minutes or it is locked, and while nothing is fullscreen, playing or counting down. It installs only what is signed with the project's own key, which is not kept on GitHub. New users start with this on. If you had Gumdrop before 0.8.0, turn it on yourself. **Look for updates** turns all of it off.
 
 **Settings**, **About** shows your version and what's new, and looks for a newer one when you ask.
 
