@@ -1,6 +1,7 @@
 //! Files dropped on the pill, kept at hand. Only their addresses are remembered: the files themselves stay where they are.
-use crate::with;
-use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::Shell::*}};
+use crate::{with, Hit};
+use std::cell::RefCell;
+use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::ScreenToClient, System::{Com::*, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::Shell::*}};
 
 pub const MOST: usize = 16;
 
@@ -25,6 +26,48 @@ impl IDropTarget_Impl for Pill_Impl {
         Ok(())
     }
 }
+/// The icons, where only the Recycle Bin takes files. Windows' own bin does the rest: it asks when it should, and can put them back.
+#[implement(IDropTarget)]
+struct Bin(HWND, RefCell<Option<IDropTarget>>);
+impl Bin_Impl {
+    fn over(&self, p: &POINTL) -> bool {
+        let mut p = POINT { x: p.x, y: p.y };
+        unsafe { let _ = ScreenToClient(self.0, &mut p); }
+        with(|a| a.hit(self.0, LPARAM(((p.y as u16 as isize) << 16) | p.x as u16 as isize)) == Hit::Bin).unwrap_or(false)
+    }
+    /// What the bin says to files at this place.
+    fn ask(&self, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) {
+        let bin = self.1.borrow().clone().filter(|_| self.over(p));
+        unsafe {
+            if !bin.is_some_and(|b| b.DragOver(k, *p, e).is_ok()) { *e = DROPEFFECT_NONE; }
+            with(|a| a.binning(self.0, *e != DROPEFFECT_NONE));
+        }
+    }
+}
+impl IDropTarget_Impl for Bin_Impl {
+    fn DragEnter(&self, d: Ref<IDataObject>, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        unsafe {
+            let bin: Option<IDropTarget> = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:RecycleBinFolder"), None).and_then(|i| i.BindToHandler(None, &BHID_SFUIObject)).ok();
+            let mut allowed = *e;
+            *self.1.borrow_mut() = bin.filter(|b| b.DragEnter(d.as_ref(), k, *p, &mut allowed).is_ok());
+        }
+        self.ask(k, p, e);
+        Ok(())
+    }
+    fn DragOver(&self, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> { self.ask(k, p, e); Ok(()) }
+    fn DragLeave(&self) -> Result<()> {
+        with(|a| a.binning(self.0, false));
+        if let Some(b) = self.1.take() { unsafe { let _ = b.DragLeave(); } }
+        Ok(())
+    }
+    fn Drop(&self, d: Ref<IDataObject>, k: MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        let over = self.over(p);
+        with(|a| a.binning(self.0, false));
+        let Some(b) = self.1.take() else { unsafe { *e = DROPEFFECT_NONE; } return Ok(()) };
+        unsafe { if over { b.Drop(d.as_ref(), k, *p, e) } else { *e = DROPEFFECT_NONE; b.DragLeave() } }
+    }
+}
+pub fn accept_bin(apps: HWND) { unsafe { if let Err(e) = RegisterDragDrop(apps, &IDropTarget::from(Bin(apps, Default::default()))) { eprintln!("bin: {e}"); } } }
 pub fn accept(pill: HWND) { unsafe { if let Err(e) = RegisterDragDrop(pill, &IDropTarget::from(Pill)) { eprintln!("drop: {e}"); } } }
 fn files(d: &IDataObject) -> Vec<String> {
     let want = FORMATETC { cfFormat: CF_HDROP.0, dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };

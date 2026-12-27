@@ -37,7 +37,7 @@ It shows what is happening now. Rest on it and it opens.
 - Timers, a stopwatch, notifications and login codes
 - Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
 - Which app is using the microphone or the camera
-- The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go
+- The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go. The volume keys show it here instead of in Windows' own box
 - Your week, your next event half an hour before it starts, and your to-dos when they are due
 - Files you drop on it, kept until you need them
 
@@ -94,7 +94,7 @@ Open the quick controls and click the arrow beside the volume.
 
 | Part | What you get |
 | :-- | :-- |
-| **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end. The far corner shows the desktop. |
+| **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |

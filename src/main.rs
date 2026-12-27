@@ -164,7 +164,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -366,6 +366,7 @@ impl App {
             if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Folder(f) => self.named(f).map_or(String::new(), |n| format!("{n}  \u{2022}  ")) + &self.inside(&i.apps), Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => f("{}  \u{2022}  {} windows", &[&self.app_name(&i.app), &i.windows.len()]), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (f("{}  \u{2022}  {} of {}", &[&(self.desks.names[self.desks.at]), &(self.desks.at + 1), &self.desks.names.len()]), Lead::Name) }
+        if self.binning && self.find(self.hover.0) == Some((bar, Kind::Apps)) { return (t("Drop to delete").into(), Lead::Sign("\u{E74D}")) }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Bin { return (self.binned(), Lead::Name) }
         if let (Some((b, Kind::Clock)), Hit::Tray(i)) = (self.find(self.hover.0), self.hover.1) { if let (true, Some(t)) = (b == bar, self.kept.get(i).and_then(|k| k.0.tip.lines().next()).filter(|t| !t.is_empty())) { return (t.into(), Lead::Name) } }
         // A reading without room to grow says the rest of it here.
@@ -451,6 +452,7 @@ impl App {
                 let wall = shell::palette(area);
                 let b = Bar { monitor: m, area, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2] };
                 stash::accept(b.islands[1]);
+                stash::accept_bin(b.islands[0]);
                 if self.beside { self.bars.push(b); continue }
                 // Reserves the strip, so maximised windows stop at the islands.
                 let mut a = appbar(b.islands[0]);
@@ -493,7 +495,8 @@ impl App {
     }
     /// Someone looks at this bar, points at it, or it has something to say.
     fn needed(&self, b: usize) -> bool {
-        self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
+        // The mouse is on the menu then and not on the bar, and a bar that hides takes its menu along.
+        self.busy || self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
             || self.peek.open || self.drag.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
     }
     fn leave_edge(&mut self) {
@@ -541,6 +544,7 @@ impl App {
                 .map(|w| (fills(w.hwnd, &self.bars[i].area), on_top(w.hwnd))).find(|(full, top)| *full || !top).is_some_and(|w| w.0);
             if covered != self.bars[i].covered { self.bars[i].covered = covered; let _ = self.feed.send(board::Cmd::Seen(self.bars.iter().any(|b| !b.covered))); self.arm_tick(); self.arm_sound(); self.show(i); self.draw(i, Kind::Pill); self.draw(i, Kind::Clock); }
         }
+        self.take_volume();
         // Keep the order icons first appeared in, instead of front to back.
         let mut next: Vec<_> = self.windows.iter().filter_map(|w| now.iter().find(|n| n.hwnd == w.hwnd).cloned()).collect();
         next.extend(now.into_iter().rev().filter(|n| !self.windows.iter().any(|w| w.hwnd == n.hwnd)));
@@ -1651,6 +1655,8 @@ impl App {
         self.refresh();
     }
     fn dropping(&mut self, on: bool) { if self.drop_here != on { self.drop_here = on; self.set_open(None); self.say(); } }
+    /// Files are held over the Recycle Bin, or not any more.
+    fn binning(&mut self, apps: HWND, on: bool) { if self.binning != on { self.binning = on; if on { self.hovered(apps, Hit::Bin) } else { self.hovered(HWND::default(), Hit::None) } } }
     fn keep(&mut self, files: Vec<String>) {
         let Some(first) = files.first() else { return };
         let said = if files.len() == 1 { f("Kept {}", &[&day::name(first)]) } else { f("Kept {} files", &[&files.len()]) };
@@ -1762,6 +1768,8 @@ impl App {
         self.draw_all(Kind::Clock);
         self.tell_with(f("Volume {}%", &[&((v * 100.).round())]), panel::speaker(&self.panel.status));
     }
+    /// The volume keys come here while the pill can show what they do. Windows never sees them then, so it does not show a box of its own.
+    fn take_volume(&self) { keys::VOLUME.store(self.panel.status.volume.is_some() && self.bars.iter().any(|b| !b.covered), SeqCst); }
     fn glyphs(&self) -> Vec<&'static str> {
         let s = &self.panel.status;
         let mut v = vec![panel::net_glyph(s.net), panel::speaker(s)];
@@ -1984,6 +1992,7 @@ impl App {
         let changed = matches!((&self.heard, &heard), (Some(a), Some(b)) if a.0 == b.0 && a != b) && self.panel.open.is_none();
         self.heard = heard;
         if let (true, Some((_, v, muted))) = (changed, &self.heard) { self.mention(if *muted { t("Muted").into() } else { f("Volume {}%", &[&v]) }, panel::speaker(&self.panel.status)); }
+        self.take_volume();
         self.meter = None; // the speakers may be others now
         self.arm_sound();
         self.draw_all(Kind::Clock);
@@ -2628,9 +2637,10 @@ const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
 fn meanwhile<R>(f: impl FnOnce() -> R) -> R {
-    let control = with(|a| a.control);
+    let control = with(|a| { a.busy = true; a.control });
     unsafe { if control.is_some() { SetTimer(control, TIMER_FRAME, USER_TIMER_MINIMUM, None); } }
     let r = f();
+    with(|a| a.busy = false);
     unsafe { if control.is_some() { let _ = KillTimer(control, TIMER_FRAME); } }
     r
 }
@@ -2894,6 +2904,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
         // Now, and not in the hook, because there the key has not changed anything yet.
         MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { t("Caps Lock is on") } else { t("Caps Lock is off") }.into(), "\u{E752}"),
+        MSG_KEY if w.0 == keys::SOUND => match VIRTUAL_KEY(l.0 as u16) { VK_VOLUME_MUTE => a.use_panel(panel::Hit::Mute), k => a.louder(k == VK_VOLUME_UP) },
         MSG_KEY if w.0 >= keys::PICK => a.shortcut(w.0, l.0 as usize),
         MSG_KEY if w.0 == keys::LANGUAGE => a.arm_language(),
         MSG_KEY => a.switch(w.0, l.0 as u16),
@@ -3160,7 +3171,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);

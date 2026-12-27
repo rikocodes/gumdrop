@@ -226,6 +226,7 @@ Drop to put it in the folder | 松开以放入文件夹 | Rilascia per metterla 
 Drop to make a folder | 松开以创建文件夹 | Rilascia per creare una cartella | Lâchez pour créer un dossier
 {}  •  {} windows | {}  •  {} 个窗口 | {}  •  {} finestre | {}  •  {} fenêtres
 {}  •  {} of {} | {}  •  {}/{} | {}  •  {} di {} | {}  •  {} sur {}
+Drop to delete | 松开以删除 | Rilascia per eliminare | Lâchez pour supprimer
 Drop to keep it here | 松开以保留在此处 | Rilascia per tenerlo qui | Lâchez pour le garder ici
 Time’s up | 时间到 | Tempo scaduto | C’est l’heure
 Focus done | 专注结束 | Focus finito | Focus terminé
