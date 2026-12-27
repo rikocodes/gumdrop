@@ -10,7 +10,7 @@ pub struct Canvas {
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, ground: Option<Ground>, stood: Vec<(HWND, Key)>, up: Option<(Rc<Image>, ID2D1Bitmap)>, rims: Vec<(Rect, f32, [[f32; 3]; 2])>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
     pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
-    pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, blur: bool, bare: f32, // what white stands for on the plate that is being drawn, how round and see-through the look is, from 0 to 1, whether that is frosted, and how much words need a shadow because of it
+    pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, blur: f32, bare: f32, pub open: f32, // what white stands for on the plate that is being drawn, how round and see-through the look is, from 0 to 1, how frosted that is, how much words need a shadow because of it, and how far the pill is open
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
 /// What the shaders add to a finished picture: a pattern, clouds of colour with their strength, how far an arrival has come and what it looks like, and sound bars at a place. In units.
@@ -21,7 +21,7 @@ struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32,
 struct Layers { window: HWND, at: RECT, key: Key, under: Vec<u8>, moving: Option<(skin::Weave, Vec<u8>)> }
 /// What a plate looks like. Another one has to be drawn.
 #[derive(Clone, PartialEq)]
-struct Key { size: (i32, i32), scale: f32, place: [f32; 4], radius: f32, look: (f32, f32, bool, bool), pal: Palette, skin: skin::Skin, picture: usize, of: (u32, u32) }
+struct Key { size: (i32, i32), scale: f32, place: [f32; 4], radius: f32, look: (f32, f32, bool, f32), pal: Palette, skin: skin::Skin, picture: usize, of: (u32, u32) }
 /// What the words that are being drawn will lie on: something kept, or something new that is kept from now on.
 enum Ground { Kept(Option<Rc<Image>>), New { key: Key, under: Vec<u8>, moving: Option<(Rc<Image>, bool)> } }
 #[derive(Clone, Copy, PartialEq)]
@@ -45,7 +45,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., blur: true, bare: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., blur: 1., bare: 0., open: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -67,11 +67,11 @@ impl Canvas {
         self.motion.window = h.0 as isize;
         self.last = (r, scale);
         self.round = self.motion.to(ROUND, 0, self.look.corners as f32 / 100., GLIDE).clamp(0., 1.);
-        // Only the bar itself can be all clear. Windows that open hold more words, so they stay frosted and never lose their ground.
-        let bar = edge == crate::LIP;
-        self.clear = self.motion.to(CLEAR, 0, self.look.clear.min(if bar { 100 } else { look::CLEAR }) as f32 / 100., GLIDE).clamp(0., 1.);
-        self.blur = self.look.blur || !bar;
-        self.bare = if self.blur { self.thin() } else { (self.clear / 0.4).min(1.) };
+        // Only the bar itself can be all clear. Windows that open, and the open pill, hold more words, so they stay frosted and never lose their ground.
+        let open = if edge == crate::LIP { self.open.clamp(0., 1.) } else { 1. };
+        self.clear = self.motion.to(CLEAR, 0, self.look.clear as f32 / 100., GLIDE).clamp(0., mix(1., look::CLEAR as f32 / 100., open));
+        self.blur = if self.look.blur { 1. } else { open };
+        self.bare = mix((self.clear / 0.4).min(1.), self.thin(), self.blur);
         let size = SIZE { cx: r.right - r.left, cy: r.bottom - r.top };
         self.resize(self.size.cx.max(size.cx), self.size.cy.max(size.cy))?;
         unsafe {
@@ -122,7 +122,7 @@ impl Canvas {
             }
             self.show(h, r)?;
             let fade = self.fade;
-            self.frost.set(h, &self.panes.iter().filter(|_| self.blur).map(|p| Pane { a: p.a * fade, ..*p }).collect::<Vec<_>>());
+            self.frost.set(h, &self.panes.iter().filter(|_| self.blur > 0.01).map(|p| Pane { a: p.a * fade * self.blur, ..*p }).collect::<Vec<_>>());
             Ok(())
         }
     }
@@ -436,7 +436,7 @@ impl Canvas {
         self.on(pal);
         let (radius, light, flat) = (radius * self.round, self.ink != WHITE, self.look.flat);
         // Clear glass without frost loses its shadow and rim too, until only what lies on it is left.
-        let edges = if self.blur { 1. } else { 1. - self.thin() };
+        let edges = mix(1. - self.thin(), 1., self.blur);
         let dark = if flat || light { 0.18 } else { 0.30 } * edges;
         let round = |r: Rect, k: f32| D2D1_ROUNDED_RECT { rect: Rect { left: r.left - k, top: r.top - k, right: r.right + k, bottom: r.bottom + k }, radiusX: radius + k, radiusY: radius + k };
         let drop = edge * 0.2;

@@ -14,12 +14,13 @@ public class F {
   [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
-  public static string At(int x, int y) { return N.Class(WindowFromPoint(new P { X = x, Y = y })); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  public static string At(int x, int y) { var s = new System.Text.StringBuilder(64); GetClassNameW(WindowFromPoint(new P { X = x, Y = y }), s, 64); return s.ToString(); }
   public static void Click() { mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(40); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
 }
 '@
 $here = $b
-$f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; Bounds = (New-Object System.Drawing.Rectangle $here.Left, $here.Top, $here.Width, $here.Height) }
+$f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; Bounds = (New-Object System.Drawing.Rectangle $here.Left, $here.Top, $here.Width, $here.Height) }
 $f.Add_Paint({ param($s, $e) $e.Graphics.Clear([System.Drawing.Color]::White); $font = New-Object System.Drawing.Font 'Segoe UI', 14
   for ($i = 0; $i -lt $s.Width; $i += 160) { $e.Graphics.FillRectangle((New-Object System.Drawing.SolidBrush @([System.Drawing.Color]::OrangeRed, [System.Drawing.Color]::RoyalBlue, [System.Drawing.Color]::Black)[($i / 160) % 3]), $i, 0, 60, $s.Height) }
   for ($i = 0; $i -lt $s.Height; $i += 30) { $e.Graphics.DrawString('words behind the glass ' * 12, $font, [System.Drawing.Brushes]::Gray, 0, $i) } }); $f.Show()
@@ -33,8 +34,9 @@ try {
       $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]; $r = [N]::Rect((Island 'Clock' $here)); $y = [int](($r.T + $r.B) / 2)
       Say "$n, all of the clock takes the mouse" (-not (@(($r.L + 4)..($r.R - 4) | Where-Object { [F]::At($_, $y) -ne 'BarIsland' }).Count))
       if ($mode -eq 'dark') { Cost $n }
-      [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Shot "$n-pill" (Island 'Now' $here) 20; [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 600
+      [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Shot "$n-pill" (Island 'Now' $here) 20; $frosts = Frosts; Say "$n, the open pill is frosted: $frosts" ($frosts -eq $(if ($blur) { 3 } else { 1 })); [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 900
       if (-not $blur) {
+        Say "$n, and clear again once it closes" ((Frosts) -eq 0)
         # A real click between the letters of the clock opens the board.
         $board = [N]::Of($bar.Id, 'BarBoard', '')[0]; $k = [N]::GetDpiForWindow($board) / 96
         [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($r.R - 14 * $k)), ([int]($r.B - 5 * $k)); Pump 300; [F]::Click(); Pump 1200

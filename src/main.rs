@@ -653,7 +653,7 @@ impl App {
         let (signs, badges) = (&self.signs, &self.badges);
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
-        self.canvas.fade = 1. - away;
+        (self.canvas.fade, self.canvas.open) = (1. - away, open);
         let bin = self.settings.has("bin").then_some(self.bin.0 > 0);
         let (base, desks) = (self.base(), self.settings.has("desktops").then_some(&self.desks));
         let r = self.canvas.paint(h, at, LIP, s, |c| {
