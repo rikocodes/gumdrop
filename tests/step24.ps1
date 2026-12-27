@@ -1,4 +1,4 @@
-﻿# Checks app folders, the pop-ups for volume and Caps Lock, an event during Focus, and hiding only while a window is maximised. It uses the real mouse and keys and is the only bar, so run it through sandbox.ps1. About a minute.
+﻿# Checks app folders, the pop-ups for volume and Caps Lock, an event during Focus, and hiding only while a window is maximised. It uses the real mouse and keys and is the only bar, so run it through sandbox.ps1. Up to three minutes.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 if ([N]::Of(0, 'BarControl', '').Count) { 'another bar is running, not touching it'; exit 1 }
@@ -44,8 +44,10 @@ try {
   foreach ($i in 1, 2) { [K]::Tap(0x14); Pump 500; $on = [System.Windows.Forms.Control]::IsKeyLocked('CapsLock'); Say "caps lock key ($on): $(Says)" ((Says) -eq "Caps Lock is $(if ($on) { 'on' } else { 'off' })"); Shot "caps-$on" $pill 10 }
   Say 'both ways were seen' ([Console]::CapsLock -eq $was); Pump 2000
 
-  Ask 'focus'; Say "focus: $(Says)" ((Says) -like '*Focus*')
-  $at = (Get-Date).AddMinutes(12); Ask "Dentist at $($at.ToString('HH:mm'))"; "     $((Saved).events | ConvertTo-Json -Compress)"; Pump 2600; Say "event during focus: $(Says)" ((Says) -like 'Dentist*starts at*'); Shot 'event' $pill 10
+  # An event whose half hour is reached while Focus runs.
+  Stop-Bar; $at = (Get-Date).AddSeconds(35).AddMinutes(31); Settings @{ brought = $true; apps = $pins; options = @(); events = @(@{ title = 'Dentist'; at = $at.ToString('yyyy-MM-dd HH:mm') }) }; Start-Bar; Away
+  Ask 'focus 25'; Say "focus: $(Says)" ((Says) -like '*Focus*'); Shot 'focus' $pill 10
+  for ($i = 0; $i -lt 100 -and (Says) -notlike 'Dentist*'; $i++) { Pump 1000 }; Say "event during focus, after $i s: $(Says)" ((Says) -like 'Dentist*starts at*'); Shot 'event' $pill 10
   [K]::Tap(0x14); Pump 400; Say 'caps lock leaves it there' ((Says) -like 'Dentist*'); [K]::Tap(0x14)
   Stop-Bar
 
