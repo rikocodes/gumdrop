@@ -7,10 +7,11 @@ pub fn buds(name: &str) -> bool {
     ["bud", "pod", "ear", "airdot", "freeclip", "tws"].iter().any(|w| name.contains(w)) && !["over-ear", "on-ear", "pods max"].iter().any(|w| name.contains(w))
 }
 const BUDS: &[u8] = include_bytes!("models/buds.bin");
+const STEMS: &[u8] = include_bytes!("models/stems.bin"); // white ones with a stem, for AirPods
 const POSE: (f32, f32) = (0.35, 0.20); // how they stand at rest: turned, and tipped towards you, in radians
-const LIGHTS: &[u8] = include_bytes!("models/lights.bin"); // four pictures of a ball, one for each material
+const LIGHTS: &[u8] = include_bytes!("models/lights.bin"); // five pictures of a ball, one for each material
 const BALL: usize = 64;
-const GLOW: u8 = 4; // the material that has the accent colour instead
+const GLOW: u8 = 5; // the material that has the accent colour instead
 const FAR: f32 = 4.4; // from the eye to the middle, where the thing is 1 from its middle to its furthest corner
 const FINE: usize = 2; // samples across a pixel
 
@@ -20,8 +21,8 @@ struct Point { at: [f32; 3], out: [f32; 3], open: f32, of: u8 }
 struct Spot { x: f32, y: f32, near: f32, u: f32, v: f32, open: f32 }
 pub struct Model { points: Vec<Point>, faces: Vec<[u16; 3]>, low: f32, spots: Vec<Spot>, near: Vec<f32>, fine: Vec<[u8; 4]> }
 impl Model {
-    pub fn new() -> Self {
-        let b = BUDS;
+    pub fn new(name: &str) -> Self {
+        let b = if name.to_lowercase().contains("airpod") { STEMS } else { BUDS };
         let n = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
         let (points, faces) = (n(0) as usize, n(2) as usize);
         let end = 4 + points * 12;
@@ -125,28 +126,32 @@ impl Model {
 mod tests {
     use super::*;
     #[test] fn whole_and_inside_the_picture() {
-        let mut m = Model::new();
-        assert!(m.faces.iter().flatten().all(|i| (*i as usize) < m.points.len()) && m.points.iter().all(|p| p.of <= GLOW));
-        for t in 0..12 {
-            let i = m.draw(96, t as f32 * 0.5236, [1., 0., 0.]);
-            let solid = i.bgra.chunks_exact(4).filter(|p| p[3] == 255).count();
-            assert!(solid > 96 * 96 / 20, "{t}: {solid}");
-            assert!((0..96).all(|n| [n * 4 + 3, (n * 96) * 4 + 3, (n * 96 + 95) * 4 + 3].iter().all(|p| i.bgra[*p] < 255)), "{t} is cut off");
+        for name in ["AirPods", "Buds"] {
+            let mut m = Model::new(name);
+            assert!(m.faces.iter().flatten().all(|i| (*i as usize) < m.points.len()) && m.points.iter().all(|p| p.of <= GLOW));
+            for t in 0..12 {
+                let i = m.draw(96, t as f32 * 0.5236, [1., 0., 0.]);
+                let solid = i.bgra.chunks_exact(4).filter(|p| p[3] == 255).count();
+                assert!(solid > 96 * 96 / 20, "{t}: {solid}");
+                assert!((0..96).all(|n| [n * 4 + 3, (n * 96) * 4 + 3, (n * 96 + 95) * 4 + 3].iter().all(|p| i.bgra[*p] < 255)), "{name} {t} is cut off");
+            }
         }
     }
     #[test] fn a_used_canvas_draws_the_same() {
-        let (mut old, mut new) = (Model::new(), Model::new());
+        let (mut old, mut new) = (Model::new(""), Model::new(""));
         for (px, turn) in [(224, 1.5), (96, 0.2), (224, 0.), (150, 3.)] { old.draw(px, turn, [1.; 3]); }
         assert!(old.draw(150, 0.7, [1.; 3]).bgra == new.draw(150, 0.7, [1.; 3]).bgra);
     }
     #[test] fn names() { assert_eq!(["Galaxy Buds2", "Dana\u{2019}s AirPods Pro", "AirPods Max", "WH-1000XM5", "Over-Ear 700"].map(buds), [true, true, false, false, false]); }
     /// What one picture costs: cargo test --release model_cost -- --ignored --nocapture
     #[test] #[ignore] fn model_cost() {
-        let mut m = Model::new();
-        for px in [116, 174, 232] {
-            let mut v: Vec<f64> = (0..400).map(|i| { let t = std::time::Instant::now(); std::hint::black_box(m.draw(px, i as f32 * 0.0157, [0.3, 0.6, 1.])); t.elapsed().as_secs_f64() * 1000. }).collect();
-            v.sort_by(f64::total_cmp);
-            println!("{px} px: {:.2} ms, slowest of 20 {:.2} ms", v[200], v[380]);
+        for name in ["AirPods", "Buds"] {
+            let mut m = Model::new(name);
+            for px in [116, 174, 232] {
+                let mut v: Vec<f64> = (0..400).map(|i| { let t = std::time::Instant::now(); std::hint::black_box(m.draw(px, i as f32 * 0.0157, [0.3, 0.6, 1.])); t.elapsed().as_secs_f64() * 1000. }).collect();
+                v.sort_by(f64::total_cmp);
+                println!("{name} {px} px: {:.2} ms, slowest of 20 {:.2} ms", v[200], v[380]);
+            }
         }
     }
 }

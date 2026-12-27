@@ -16,7 +16,7 @@ pub fn start(m: &mut motion::Motion) { m.set(SCALE, 0, 0.6); m.set(COUNT, 0, 0.)
 struct Drawn { picture: ID2D1Bitmap, px: u32, turn: f32, accent: [f32; 3], at: f32 }
 pub struct Card { name: String, battery: Option<u8>, model: Model, since: Instant, turned: f32, mouse: Option<f32>, drawn: Option<Drawn> }
 impl Card {
-    pub fn new(name: String, battery: Option<u8>) -> Self { Self { name, battery, model: Model::new(), since: Instant::now(), turned: 0., mouse: None, drawn: None } }
+    pub fn new(name: String, battery: Option<u8>) -> Self { Self { model: Model::new(&name), name, battery, since: Instant::now(), turned: 0., mouse: None, drawn: None } }
     pub fn arrives(&self) -> bool { self.since.elapsed().as_secs_f32() < ARRIVES }
     fn turn(&self) -> f32 { self.turned + spin(self.since.elapsed().as_secs_f32()) }
     /// It has turned so far since the last picture that its edge is half a pixel further.
@@ -89,6 +89,14 @@ mod tests {
             }
             println!("{}% at {rate} Hz: {:.2} ms a frame, {:.1}% of one core", scale * 100., sum / n as f64, sum / ARRIVES as f64 / 10.);
         } }
-        c.save("target\\snap\\card.bmp");
+        // Both kinds from all around.
+        for name in ["My earbuds", "AirPods Pro"] { for n in 0..6 {
+            let mut card = Card::new(name.into(), Some(64));
+            card.turned = n as f32 * std::f32::consts::TAU / 6. - spin(3.); card.since = Instant::now() - std::time::Duration::from_secs(3);
+            c.motion.set(SCALE, 0, 1.); c.motion.set(COUNT, 0, 0.64);
+            let at = RECT { left: 0, top: 0, right: (SIZE.0 * 2.) as i32, bottom: (SIZE.1 * 2.) as i32 };
+            c.paint(HWND::default(), at, 6., 2., |c| { c.ground(rect(0., 0., SIZE.0, SIZE.1), 28., 6., pal, None, None, &Default::default())?; card.draw(c, pal, SIZE, SIZE.0, false, 1.) }).unwrap();
+            c.save(&format!("target\\snap\\turn-{}-{n}.bmp", &name[..2]));
+        } }
     }
 }

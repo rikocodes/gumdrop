@@ -35,6 +35,7 @@ try {
   Joins 0xE7F6 'My earbuds' 64; Cost 'arriving, the first 1.7 s' 1700; Cost 'swaying' 3000
   Pump 1800; Say "after five seconds it is gone: $(Tall)" ((Tall) -eq 44)
   Pump 1500; Cost 'at rest again' 8000
+  Joins 0xE7F6 'AirPods Pro' 72; Cost 'AirPods arriving, the first 1.7 s' 1700; Shot 'airpods' (Pill) 10; Cost 'AirPods swaying' 2500; Pump 2500
   # The mouse turns it and keeps it.
   Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'turn-0' (Pill) 10
   foreach ($x in 0..20) { Move-To (Pill) (40 + $x * 10) 60 }; Shot 'turn-1' (Pill) 10; Pump 6000
@@ -44,5 +45,5 @@ try {
   foreach ($i in 1, 2) { Click (Island 'Clock' $b) 30 22; Pump 900 }; Say "and two more clicks reach the earbuds: $(Tall)" ((Tall) -eq 124); Shot 'clicked-again' (Pill) 10; Leave (Island 'Clock' $b); Stop-Bar
   foreach ($e in 'top', 'left') { Settings ($base + @{ edge = $e }); Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot "edge-$e" (Pill) 10; Stop-Bar }
   $clear = $base.Clone(); $clear.look = @{ mode = 'dark'; accent = '#5b9bff'; clear = 100; blur = $false }; Settings $clear; Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'clear' (Pill) 10; Stop-Bar
-  $light = $base.Clone(); $light.look = @{ mode = 'light'; accent = '#e0467c' }; $light.size = 150; Settings $light; Start-Bar; Joins 0xE7F6 'My earbuds' 64; Pump 2200; Shot 'light' (Pill) 10; Stop-Bar
+  $light = $base.Clone(); $light.look = @{ mode = 'light'; accent = '#e0467c' }; $light.size = 150; Settings $light; Start-Bar; foreach ($n in 'My earbuds', 'AirPods Pro') { Joins 0xE7F6 $n 64; Pump 2200; Shot "light-$n" (Pill) 10 }; Stop-Bar
 } finally { Stop-Bar; Remove-Item $box -Recurse -Force -EA 0 }
