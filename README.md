@@ -35,7 +35,9 @@ It shows what is happening now. Rest on it and it opens.
 
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
 - Timers, notifications and login codes
-- Your week, your next event and your to-dos
+- Which app is using the microphone or the camera
+- The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go
+- Your week, your next event half an hour before it starts, and your to-dos when they are due
 - Files you drop on it, kept until you need them
 
 </td>
@@ -64,6 +66,8 @@ Press the Win key and type.
 
 - Apps, files and settings
 - Sums, timers and the web
+- To-dos with a time, such as `todo pay rent friday 9am`
+- Text and pictures you copied before, with `clip`
 - Type `?` to see every command
 
 </td>
@@ -88,7 +92,7 @@ Open the quick controls and click the arrow beside the volume.
 
 | Part | What you get |
 | :-- | :-- |
-| **Apps** | Badges, progress and live previews. Right-click for recent files, a new window, or to close it. The far corner shows the desktop. |
+| **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, or to close it. The Recycle Bin can sit at the end. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
@@ -122,7 +126,7 @@ What you make is kept as **Yours** while you try the others.
 
 The bar itself can change too:
 
-- Put it at any edge of the screen, hide it until the mouse gets there, or show it on one screen only
+- Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - Group the windows of an app, or show names beside the icons
 - Add a button for virtual desktops, or keep tray icons in the bar
 - Start it with Windows, or not
@@ -183,7 +187,7 @@ To remove it, turn off **Start with Windows**, quit it, run the same line with `
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 

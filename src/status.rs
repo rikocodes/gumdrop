@@ -65,6 +65,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
     for (_, r) in &radios { let t = tx.clone(); let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| { let _ = t.send(Cmd::Radios); Ok(()) })); }
     let radio = |k| radios.iter().find(|r| r.0 == k).map(|r| &r.1);
     let is_on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
+    if radio(RadioKind::Bluetooth).is_some() { blue.look(); }
     for c in [Cmd::SoundDevice, Cmd::Network, Cmd::Radios] { let _ = tx.send(c); }
 
     loop {
@@ -90,7 +91,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, tell: impl Fn(crate::no
                 }
                 Cmd::Wlan(n) => if let Some(w) = &mut wlan { w.hear(n) },
                 Cmd::Join(n, key) => if let Some(w) = &mut wlan { w.join(&n, &key) },
-                Cmd::LookBlue(on) => { looking_blue = on; blue.look(on); }
+                Cmd::LookBlue(on) => { looking_blue = on; if on { blue.look(); } }
                 Cmd::Blue(n) => blue.hear(n),
                 Cmd::Connect(d, to) => blue.connect(d, to),
                 Cmd::Volume(v) => if let Some(e) = &sound { unsafe { let _ = e.SetMasterVolumeLevelScalar(v.clamp(0., 1.), std::ptr::null()); let _ = e.SetMute(v <= 0., std::ptr::null()); } },

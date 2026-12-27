@@ -1,5 +1,5 @@
 //! The search box: apps, files, settings, sums and timers. Before you type it is the start panel: pinned apps, every app, and turning the PC off.
-use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::Pin};
+use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::{self, Pin}};
 use std::{collections::HashMap, sync::{mpsc::*, Arc, Mutex}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspendState, Shutdown::LockWorkStation, Variant::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
@@ -17,8 +17,8 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
-    Open(String), Copy(String), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
-    Todo(String), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
+    Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
+    Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -26,7 +26,9 @@ pub enum Power { Lock, Sleep, SignOut, Restart, Off }
 #[derive(Clone, Debug)]
 pub struct Found { pub title: String, pub note: String, pub action: Action, icon: Picture }
 #[derive(Clone, PartialEq, Debug)]
-enum Picture { App(String), Glyph(&'static str) }
+enum Picture { App(String), Shot(Arc<clip::Shot>), Glyph(&'static str) }
+/// Names the small copy of a picture among the icons.
+fn shot_key(s: &clip::Shot) -> String { format!("{s:?}") }
 
 type Apps = Arc<Mutex<Vec<(String, String)>>>; // name, id
 type Recent = Arc<Mutex<Vec<String>>>; // paths, the newest first
@@ -35,7 +37,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(String, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub sure: bool, // sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -45,7 +47,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, sure: false };
         s.load_apps();
         s
     }
@@ -162,10 +164,14 @@ impl Search {
             v = HELP.iter().map(|(t, n, a, g)| row(t.to_string(), n, Action::Type(a), g)).collect();
         } else if let Some(f) = after(&q, "clip").or(after(&q, "clipboard")) {
             let f = f.to_lowercase();
-            v.extend(self.clips.iter().filter(|c| c.0.to_lowercase().contains(&f)).map(|(t, pin)| row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { "Pinned" } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" })));
-            if v.is_empty() { v.push(row(if f.is_empty() { "Nothing copied yet" } else { "No copied text matches" }.into(), "Enter copies, Ctrl+P pins", Action::Nothing, "\u{E8C8}")); }
+            v.extend(self.clips.iter().filter(|c| match &c.0 { clip::Copied::Text(t) => t.to_lowercase().contains(&f), clip::Copied::Shot(_) => "picture".starts_with(&f) }).map(|(t, pin)| match t {
+                clip::Copied::Shot(s) => Found { title: format!("Picture, {} \u{d7} {}", s.w, s.h), note: format!("Copied at {}", crate::clock::at(s.at.rem_euclid(calendar::DAY))), action: Action::Shot(s.clone()), icon: Picture::Shot(s.clone()) },
+                clip::Copied::Text(t) => row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { "Pinned" } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" }),
+            }));
+            if v.is_empty() { v.push(row(if f.is_empty() { "Nothing copied yet" } else { "Nothing you copied matches" }.into(), "Enter copies, Ctrl+P pins text", Action::Nothing, "\u{E8C8}")); }
         } else if let Some(t) = after(&q, "todo").filter(|t| !t.is_empty()) {
-            v.push(row(format!("Add to-do: {t}"), "Shows on the board", Action::Todo(t.into()), "\u{E73A}"));
+            let t = ask::todo(t, calendar::now());
+            v.push(row(format!("Add to-do: {}", t.text), &t.due.map_or("Shows on the board. A day or a time after it adds an alert".into(), |(at, all_day)| format!("Due {}", ask::when(at, all_day))), Action::Todo(t), "\u{E73A}"));
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
             if c.eq_ignore_ascii_case("off") { v.push(row("Turn the weather off".into(), "", Action::Weather(String::new()), "\u{E753}")); }
             else { v.push(row(format!("Show the weather for {c}"), "Sends the city to Open-Meteo.com", Action::Weather(c.into()), "\u{E753}")); }
@@ -191,6 +197,8 @@ impl Search {
             if v.is_empty() { v.push(row(if f.is_empty() { "No recent files" } else { "No recent file matches" }.into(), "Windows keeps this list, and can be told not to in its privacy settings", Action::Nothing, "\u{E81C}")); }
         } else if let Some(f) = after(&q, "bar").filter(|f| board::briefs().any(|b| b.1.0.starts_with(&f.to_lowercase()))) {
             v.extend(board::briefs().map(|b| b.1).filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+        } else if let Some(n) = after(&q, "name folder").filter(|_| self.folder > 0) {
+            v.push(row(if n.is_empty() { "Name the folder after its apps".into() } else { format!("Name the folder {n}") }, if n.is_empty() { "Or type a name" } else { "" }, Action::NameFolder(self.folder, n.into()), "\u{E8B7}"));
         } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
             let old = self.spaces.iter().any(|s| s.eq_ignore_ascii_case(n));
             v.push(row(format!("{} workspace {n}", if old { "Replace" } else { "Save" }), "Remembers which windows are open, and where", Action::SaveSpace(n.into()), "\u{E74E}"));
@@ -228,6 +236,7 @@ impl Search {
                     else if self.icons.contains_key(a) { c.text("\u{E737}", rect(mid.0 - 16., r.top + 14., 32., 32.), icons(24.), WHITE, 0.7)?; }
                     c.text(&f.title, rect(r.left + 6., r.top + 54., CELL.0 - 12., 20.), Font { centre: true, ..small }, WHITE, 0.85)?;
                 }
+                Picture::Shot(_) => {} // never at the start
                 Picture::Glyph(g) if matches!(f.action, Action::Type(_)) => { c.text(g, rect(r.left + 10., r.top, 20., 36.), icons(14.), pal.accent, 1.)?; c.text(&f.title, rect(r.left + 38., r.top, r.right - r.left - 42., 36.), TEXT, WHITE, 0.9)?; }
                 Picture::Glyph(g) => c.moved(1. + 0.1 * up, mid, (0., 0.), 1., |c| c.text(g, r, icons(15.), WHITE, 0.75 + 0.25 * up))?,
             }
@@ -250,6 +259,7 @@ impl Search {
             let on = c.motion.to(NUDGE, (i - self.top) as isize, (i == self.at) as u8 as f32, TOUCH);
             match &f.icon {
                 Picture::App(a) => if let Some(Some(b)) = self.icons.get(a) { c.picture(b, r, 0., 1.)? },
+                Picture::Shot(s) => if let Some(Some(b)) = self.icons.get(&shot_key(s)) { let k = 32. / s.w.max(s.h) as f32; let (w, h) = ((s.w as f32 * k).max(2.), (s.h as f32 * k).max(2.)); c.picture(b, rect(32. - w / 2., y + 22. - h / 2., w, h), 3., 1.)? },
                 Picture::Glyph(g) => c.text(g, r, icons(18.), pal.accent, 1.)?,
             }
             let w = c.width(&f.title, TEXT).min(WIDTH * 0.55);
@@ -261,6 +271,7 @@ impl Search {
     }
     /// Loads one missing icon, so typing never waits for a slow one. True when there was one to load.
     pub fn load_icon(&mut self, c: &Canvas, scale: f32) -> bool {
+        if let Some(s) = self.found.iter().skip(self.top).take(ROWS).find_map(|f| match &f.icon { Picture::Shot(s) if !self.icons.contains_key(&shot_key(s)) => Some(s.clone()), _ => None }) { self.icons.insert(shot_key(&s), c.bitmap(&s.small).ok()); return true }
         let Some(a) = self.found.iter().skip(self.top).take(if self.home() { 60 } else { ROWS }).find_map(|f| match &f.icon { Picture::App(a) if !self.icons.contains_key(a) => Some(a.clone()), _ => None }) else { return false };
         // A star marks the bigger icon of the start panel.
         let b = shell::icon(a.trim_start_matches('*'), (if a.starts_with('*') { 32. } else { 24. } * scale) as i32).and_then(|i: Image| c.bitmap(&i).ok());
@@ -269,16 +280,16 @@ impl Search {
     }
 }
 /// What follows a command word, or None when `q` is not that command.
-fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
+pub fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
     let (a, b) = q.split_at_checked(word.len())?;
     (a.eq_ignore_ascii_case(word) && (b.is_empty() || b.starts_with(' '))).then(|| b.trim())
 }
 const HELP: &[(&str, &str, &str, &str)] = &[
     ("apps", "Every app on this PC, by name", "apps ", "\u{E71D}"),
     ("recent", "Files you opened lately", "recent ", "\u{E81C}"),
-    ("clip", "Text you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
+    ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
-    ("todo buy milk", "Adds a to-do to the board", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
 ];
 /// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.
@@ -314,6 +325,7 @@ pub fn run(a: &Action) {
         match a {
             Action::Open(p) => { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_str()), None, None, SW_SHOWNORMAL); }
             Action::Copy(t) => clip::copy(t),
+            Action::Shot(s) => clip::copy_shot(s.clone()),
             Action::Power(_) if crate::BESIDE.load(std::sync::atomic::Ordering::SeqCst) => {} // a bar under test never ends your work
             Action::Power(Power::Lock) => { let _ = LockWorkStation(); }
             Action::Power(Power::Sleep) => { std::thread::spawn(|| SetSuspendState(false, false, false)); } // returns when the PC wakes up

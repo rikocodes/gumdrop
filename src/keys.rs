@@ -27,6 +27,8 @@ pub const CORNER: usize = 12;
 pub const CONTROLS: usize = 13;
 pub const NOTES: usize = 14;
 pub const MENU: usize = 15;
+/// Caps Lock was let go.
+pub const CAPS: usize = 16;
 /// What a key means together with Win. The others stay with Windows.
 fn with_win(vk: VIRTUAL_KEY, shift: bool, control: bool, alt: bool) -> Option<(usize, u16)> {
     let more = shift as usize * SHIFT + control as usize * CONTROL + alt as usize * ALT;
@@ -74,6 +76,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 /// Returns true to swallow the key.
 fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    if !down && vk == VK_CAPITAL { send(CAPS, 0); }
     // Win+Space, Alt+Shift and Ctrl+Shift.
     if !down && match vk {
         VK_LWIN | VK_RWIN => !WIN_ALONE.load(SeqCst),

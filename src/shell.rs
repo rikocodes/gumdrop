@@ -91,6 +91,17 @@ fn shown_name(p: &std::path::Path) -> String {
     let s = String::from_utf16_lossy(&i.szDisplayName);
     s.trim_end_matches('\0').trim_end_matches(".lnk").into()
 }
+/// "12.3 MB", the way Windows writes it here.
+pub fn bytes(n: i64) -> String { let mut b = [0u16; 32]; unsafe { let _ = StrFormatByteSizeW(n, &mut b); PCWSTR(b.as_ptr()).to_string().unwrap_or_default() } }
+/// `msg` comes when something goes into the Recycle Bin or out of it.
+pub fn watch_bin(to: HWND, msg: u32) {
+    unsafe {
+        let Ok(bin) = SHGetKnownFolderIDList(&FOLDERID_RecycleBinFolder, 0, None) else { return };
+        let one = SHChangeNotifyEntry { pidl: bin, fRecursive: TRUE };
+        SHChangeNotifyRegister(to, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, (SHCNE_DISKEVENTS | SHCNE_UPDATEIMAGE).0 as i32, msg, 1, &one);
+        CoTaskMemFree(Some(bin as _));
+    }
+}
 /// Clears the desktop, or brings the windows back when it is clear.
 pub fn toggle_desktop() {
     // Straight to Explorer's own taskbar. The documented way, ToggleDesktop, clears the desktop but does not bring the windows back here.

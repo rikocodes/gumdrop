@@ -1,6 +1,6 @@
 //! Image decoding (WIC) and the colours taken from a wallpaper.
 use crate::shade::{Cells, CELLS};
-use windows::{core::{w, Interface, Result, HSTRING, PCWSTR}, Win32::{Foundation::{E_FAIL, GENERIC_READ}, Graphics::Imaging::*, System::Com::{StructuredStorage::PROPVARIANT, *}}};
+use windows::{core::{w, Interface, Result, HSTRING, PCWSTR}, Win32::{Foundation::{E_FAIL, GENERIC_READ}, Graphics::Imaging::*, System::Com::{StructuredStorage::PROPVARIANT, *}, UI::Shell::SHCreateMemStream}};
 
 #[derive(Clone)]
 pub struct Image { pub w: u32, pub h: u32, pub bgra: Vec<u8> }
@@ -23,8 +23,13 @@ unsafe fn shrink(f: &IWICImagingFactory, from: &IWICBitmapSource, side: u32) -> 
     let (w, h) = (((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
     let scaler = f.CreateBitmapScaler()?;
     scaler.Initialize(from, w, h, WICBitmapInterpolationModeFant)?;
+    raw(f, &scaler)
+}
+unsafe fn raw(f: &IWICImagingFactory, from: &IWICBitmapSource) -> Result<Image> {
+    let (mut w, mut h) = (0, 0);
+    from.GetSize(&mut w, &mut h)?;
     let conv = f.CreateFormatConverter()?;
-    conv.Initialize(&scaler, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+    conv.Initialize(from, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
     let mut bgra = vec![0; (w * h * 4) as usize];
     conv.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
     Ok(Image { w, h, bgra })
@@ -35,6 +40,46 @@ pub fn from_file(path: &HSTRING, side: u32) -> Result<Image> {
     unsafe {
         let f = factory()?;
         decode(&f, &f.CreateDecoderFromFilename(path, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?, side)
+    }
+}
+/// The first frame of a picture file that is in memory. One that would unpack to something huge is refused.
+unsafe fn unpack(f: &IWICImagingFactory, file: &[u8]) -> Result<IWICBitmapSource> {
+    let s = SHCreateMemStream(Some(file)).ok_or(E_FAIL)?;
+    let p: IWICBitmapSource = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?.cast()?;
+    let (mut w, mut h) = (0, 0);
+    p.GetSize(&mut w, &mut h)?;
+    if w as u64 * h as u64 > 50_000_000 { return Err(E_FAIL.into()) }
+    Ok(p)
+}
+pub fn whole(file: &[u8]) -> Result<Image> { unsafe { let f = factory()?; raw(&f, &unpack(&f, file)?) } }
+/// Its size, and a small copy that is `side` pixels at its longest.
+pub fn glance(file: &[u8], side: u32) -> Result<(u32, u32, Image)> {
+    unsafe {
+        let (f, mut w, mut h) = (factory()?, 0, 0);
+        let p = unpack(&f, file)?;
+        p.GetSize(&mut w, &mut h)?;
+        Ok((w, h, shrink(&f, &p, (side * w.min(h) / w.max(h).max(1)).max(1))?))
+    }
+}
+pub fn png(file: &[u8]) -> Result<Vec<u8>> {
+    unsafe {
+        let f = factory()?;
+        let (from, to) = (unpack(&f, file)?, SHCreateMemStream(None).ok_or(E_FAIL)?);
+        let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        e.Initialize(&to, WICBitmapEncoderNoCache)?;
+        let mut page = None;
+        e.CreateNewFrame(&mut page, std::ptr::null_mut())?;
+        let page = page.ok_or(E_FAIL)?;
+        page.Initialize(None)?;
+        page.WriteSource(&from, std::ptr::null())?;
+        page.Commit()?;
+        e.Commit()?;
+        let mut n = 0;
+        to.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        to.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut b = vec![0; n as usize];
+        to.Read(b.as_mut_ptr() as _, n as u32, None).ok()?;
+        Ok(b)
     }
 }
 /// Every frame of a GIF and the milliseconds it stays, or nothing for any other picture. A long one gets fewer and smaller frames, so it never takes more than about 32 MB.

@@ -1,5 +1,5 @@
 //! Understands typed sums ("18% of 240") and timers ("timer 10 min", "focus 25") and events ("Gym Fri 7am").
-use crate::{board::{DAYS, MONTHS}, calendar::{civil, days, month_length, weekday, DAY}};
+use crate::{board::{DAYS, MONTHS}, calendar::{civil, days, month_length, weekday, DAY}, store::Todo};
 use std::time::Duration;
 
 pub fn timer(q: &str) -> Option<Duration> {
@@ -51,6 +51,18 @@ pub fn event(q: &str, now: i64) -> Option<(String, i64, bool)> {
         (None, t) => { let s = today * DAY + t?; if s <= now { s + DAY } else { s } }
     };
     Some((title.join(" "), start, time.is_none()))
+}
+/// "pay rent friday 9am": a to-do, with a time when there is one in it.
+pub fn todo(q: &str, now: i64) -> Todo {
+    match event(q, now) { Some((text, at, all_day)) => Todo { text, done: false, due: Some((at, all_day)) }, None => Todo { text: q.into(), ..Default::default() } }
+}
+/// The end of a to-do's line, as short as it can be, and whether its time is over.
+pub fn due(at: i64, all_day: bool, now: i64) -> (String, bool) {
+    if now >= at + if all_day { DAY } else { 1 } { return ("Late".into(), true) }
+    let (day, (_, m, d)) = (at.div_euclid(DAY), civil(at.div_euclid(DAY)));
+    let (ahead, time) = (day - now.div_euclid(DAY), if all_day { String::new() } else { crate::clock::at(at.rem_euclid(DAY)) });
+    let name = match ahead { 0 if all_day => "Today", 0 => "", 1 => "Tomorrow", 2..=6 => &DAYS[weekday(day) as usize][..3], _ => return (format!("{d} {}", &MONTHS[m as usize - 1][..3]), false) };
+    (format!("{name} {time}").trim().into(), false)
 }
 /// "Fri 1 January at 07:00".
 pub fn when(at: i64, all_day: bool) -> String {
@@ -171,5 +183,9 @@ mod tests {
         }
         assert_eq!(event("Holiday tomorrow", now), Some(("Holiday".into(), at(12, 26, 0, 0), true)));
         for q in ["fri 7am", "sat nav", "microsoft sun", "left 4 dead", "gym", "windows 11", "call 25:00", "x 31 feb", "7pm"] { assert_eq!(event(q, now), None, "{q}"); }
+        assert_eq!((todo("pay rent friday 9am", now), todo("buy milk", now)), (Todo { text: "pay rent".into(), done: false, due: Some((at(1, 1, 9, 0), false)) }, Todo { text: "buy milk".into(), ..Default::default() }));
+        for (when, all_day, text) in [(at(12, 25, 15, 0), false, "15:00"), (at(12, 25, 0, 0), true, "Today"), (at(12, 26, 9, 0), false, "Tomorrow 09:00"), (at(12, 28, 0, 0), true, "Mon"), (at(1, 1, 9, 0), false, "1 Jan"), (now, false, "09:00"), (now - 1, false, "Late"), (at(12, 24, 0, 0), true, "Late")] {
+            if when != now { assert_eq!(due(when, all_day, now).0, text); } else { assert!(!due(when, all_day, now).1); }
+        }
     }
 }

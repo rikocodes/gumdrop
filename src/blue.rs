@@ -21,11 +21,10 @@ fn wanted() -> windows_collections::IIterable<HSTRING> { [CONNECTED, THING, CATE
 pub struct Blue { tell: Sender<Cmd>, watcher: Option<DeviceWatcher>, reading: bool, again: bool, tries: u32, pub paired: Paired }
 impl Blue {
     pub fn new(tell: Sender<Cmd>) -> Self { Self { tell, watcher: None, reading: false, again: false, tries: 0, paired: Default::default() } }
-    pub fn look(&mut self, on: bool) {
-        if let Some(w) = self.watcher.take() { let _ = w.Stop(); }
-        if !on { return }
+    /// Reads the devices, and from then on hears when one comes or goes.
+    pub fn look(&mut self) {
         self.paired.failed = None;
-        self.watcher = self.watch().ok();
+        if self.watcher.is_none() { self.watcher = self.watch().ok(); }
         self.read();
     }
     fn watch(&self) -> Result<DeviceWatcher> {
@@ -33,7 +32,8 @@ impl Blue {
         let t = [0; 3].map(|_| self.tell.clone());
         let [a, b, c] = t;
         w.Added(&TypedEventHandler::new(move |_, _| { let _ = a.send(Cmd::Blue(News::Changed)); Ok(()) }))?;
-        w.Updated(&TypedEventHandler::new(move |_, _| { let _ = b.send(Cmd::Blue(News::Changed)); Ok(()) }))?;
+        // Signal strength and the like come here too, and are nothing to wake up for.
+        w.Updated(&TypedEventHandler::new(move |_, u: Ref<DeviceInformationUpdate>| { if u.ok()?.Properties()?.HasKey(&HSTRING::from(CONNECTED))? { let _ = b.send(Cmd::Blue(News::Changed)); } Ok(()) }))?;
         w.Removed(&TypedEventHandler::new(move |_, _| { let _ = c.send(Cmd::Blue(News::Changed)); Ok(()) }))?;
         w.Start()?;
         Ok(w)
@@ -97,6 +97,13 @@ fn paired() -> Result<Vec<Device>> {
     v.sort_by_key(|d| (!d.on, d.name.to_lowercase()));
     Ok(v)
 }
+/// What to say when a device came or went, with its sign. Mice and keyboards do that all day to save their battery.
+/// Headphones that come are announced with their battery, in phones.rs.
+pub fn news(old: &Paired, new: &Paired) -> Option<(String, &'static str)> {
+    if !old.known { return None }
+    new.all.iter().filter(|d| !["\u{E962}", "\u{E92E}"].contains(&d.sign) && !(d.on && d.sound)).find(|d| old.all.iter().any(|o| o.id == d.id && o.on != d.on))
+        .map(|d| (format!("{}  \u{2022}  {}", d.name, if d.on { "connected" } else { "disconnected" }), d.sign))
+}
 fn sign(kinds: &str, sound: bool) -> &'static str {
     [("Speaker", "\u{E7F5}"), ("Head", "\u{E7F6}"), ("Mouse", "\u{E962}"), ("Keyboard", "\u{E92E}"), ("Game", "\u{E7FC}"), ("Phone", "\u{E8EA}")].iter().find(|k| kinds.contains(k.0)).map_or(if sound { "\u{E7F6}" } else { "\u{E702}" }, |k| k.1)
 }
@@ -132,6 +139,15 @@ pub mod tests {
         assert_eq!((b.paired.busy, b.paired.failed), (None, Some("a".into())));
     }
     #[test] fn signs() { assert_eq!((sign("Audio.Headphone", true), sign("Input.Mouse", false), sign("", true), sign("", false)), ("\u{E7F6}", "\u{E962}", "\u{E7F6}", "\u{E702}")); }
+    #[test] fn comes_and_goes() {
+        let d = |id: &str, sign, on, sound| Device { id: id.into(), name: id.into(), sign, on, sound, battery: None, thing: GUID::zeroed() };
+        let p = |all: Vec<Device>| Paired { all, known: true, ..Default::default() };
+        let (pad, off) = (p(vec![d("Pad", "\u{E7FC}", true, false)]), p(vec![d("Pad", "\u{E7FC}", false, false)]));
+        assert_eq!((news(&off, &pad), news(&pad, &off)), (Some(("Pad  \u{2022}  connected".into(), "\u{E7FC}")), Some(("Pad  \u{2022}  disconnected".into(), "\u{E7FC}"))));
+        assert_eq!((news(&Paired::default(), &pad), news(&pad, &pad), news(&p(vec![]), &pad)), (None, None, None));
+        let two = |on| p(vec![d("Mouse", "\u{E962}", on, false), d("Buds", "\u{E7F6}", on, true)]);
+        assert_eq!((news(&two(false), &two(true)), news(&two(true), &two(false)).map(|n| n.0)), (None, Some("Buds  \u{2022}  disconnected".into())));
+    }
     /// Only reads, and prints no names: cargo test paired_here -- --ignored --nocapture
     #[test] #[ignore] fn paired_here() {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
@@ -141,10 +157,9 @@ pub mod tests {
         for d in &v { println!("name {} letters, sign {:x}, connected {}, sound {}, battery {:?}", d.name.len(), d.sign.chars().next().unwrap() as u32, d.on, d.sound, d.battery); }
         let (tx, rx) = std::sync::mpsc::channel();
         let mut b = Blue::new(tx);
-        b.look(true);
+        b.look();
         println!("watching: {}", b.watcher.is_some());
         while let Ok(Cmd::Blue(n)) = rx.recv_timeout(Duration::from_secs(3)) { b.hear(n); }
-        b.look(false);
         assert_eq!(v.len(), b.paired.all.len());
     }
 }

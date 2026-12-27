@@ -1,5 +1,5 @@
 //! What the pill shows when you rest on it: what is next, what is left to do, and the files you kept.
-use crate::{board::{Card, DAYS, MONTHS}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::Settings};
+use crate::{board::{due_at_end, Card, DAYS, MONTHS}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::{Settings, Todo}};
 use std::collections::HashMap;
 use windows::core::Result;
 
@@ -34,7 +34,7 @@ pub struct Day {
 #[derive(Clone, Copy, Default)]
 pub struct Shape { pub files: usize, pub song: f32, pub notes: usize, pub counting: bool, pub focus: bool, pub tight: bool }
 /// Everything drawing needs. `left` is the countdown and how much of it is left, from 1 to 0.
-pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool }
+pub struct View<'a> { pub set: &'a Settings, pub pal: Palette, pub icons: &'a HashMap<String, Option<ID2D1Bitmap>>, pub notes: &'a [Note], pub open: f32, pub hover: Option<Row>, pub now: i64, pub left: Option<(String, f32)>, pub focus: bool, pub used: &'a str }
 impl Day {
     pub fn new(events: &[Event], s: &Settings, now: i64) -> Self {
         let today = now.div_euclid(DAY);
@@ -43,7 +43,7 @@ impl Day {
         d.next(events, now);
         d
     }
-    pub fn left(&mut self, s: &Settings) { self.todos = (0..s.todos.len()).filter(|i| !s.todos[*i].1).take(MOST).collect(); }
+    pub fn left(&mut self, s: &Settings) { self.todos = (0..s.todos.len()).filter(|i| !s.todos[*i].done).take(MOST).collect(); }
     /// Today shows the next few events of the coming days, any other day its own.
     pub fn next(&mut self, events: &[Event], now: i64) {
         let (today, day) = (now.div_euclid(DAY), self.day);
@@ -142,6 +142,7 @@ impl Day {
                 c.text(hello, rect(r.left + 6., r.top, w - 110., 22.), Font { size: 15., bold: true, ..TEXT }, WHITE, 1.)?;
                 let mut says = format!("{} {d} {}", &DAYS[weekday(self.today) as usize][..3], MONTHS[m as usize - 1]);
                 if !self.weather.text.is_empty() { says += &format!("  \u{2022}  {}", self.weather.text); }
+                if !v.used.is_empty() { says = v.used.into(); }
                 c.text(&says, rect(r.left + 6., r.top + 20., w - 110., 18.), small, WHITE, 0.65)?;
                 let now = clock::at(minute);
                 let long = now.chars().count() > 5; // with AM or PM
@@ -212,14 +213,15 @@ impl Day {
             }
             Row::Clear => c.text("Clear all", r, centre, WHITE, if v.hover == Some(row) { 1. } else { 0.7 }),
             Row::Todo(i) => {
-                let Some((t, done)) = s.todos.get(i) else { return Ok(()) };
+                let Some(Todo { text: t, done, due }) = s.todos.get(i) else { return Ok(()) };
                 let (n, b) = (i as isize, rect(r.left + 6., r.top + 6., 16., 16.));
                 let k = c.motion.to(TICK, n, *done as u8 as f32, if *done { POP } else { TOUCH });
                 c.fill(b, 5., WHITE, 0.16)?;
                 if k > 0.02 { c.moved(k, (b.left + 8., b.top + 8.), (0., 0.), 1., |c| { c.fill(b, 5., pal.accent, 1.)?; c.text("\u{E73E}", b, Font { size: 10., icons: true, centre: true, bold: false }, pal.back, 1.) })?; }
                 let line = c.motion.to(STRIKE, n, *done as u8 as f32, FOLD);
-                c.text(t, rect(r.left + 34., r.top, w - 40., LINE), TEXT, WHITE, 1. - 0.55 * line)?;
-                if line > 0.01 { let w = c.width(t, TEXT).min(w - 40.); c.fill(rect(r.left + 34., r.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
+                let room = w - 40. - due_at_end(c, *due, *done, &r)?;
+                c.text(t, rect(r.left + 34., r.top, room, LINE), TEXT, WHITE, 1. - 0.55 * line)?;
+                if line > 0.01 { let w = c.width(t, TEXT).min(room); c.fill(rect(r.left + 34., r.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
                 Ok(())
             }
             Row::File(i) => {
@@ -246,7 +248,7 @@ mod tests {
         let today = days(2026, 12, 25) * DAY;
         let e = |start: i64, long: i64, t: &str| Event { start: today + start, end: today + start + long, title: t.into(), all_day: long == DAY };
         let all = [e(0, DAY, "Holiday"), e(8 * 60, 60, "over"), e(11 * 60 + 30, 60, "Call"), e(15 * 60, 60, "Gym"), e(DAY + 60, 60, "Late")];
-        let mut d = Day::new(&all, &Settings { todos: vec![("a".into(), true), ("b".into(), false)], ..Default::default() }, today + 720);
+        let mut d = Day::new(&all, &Settings { todos: vec![Todo { done: true, ..Default::default() }, Todo::default()], ..Default::default() }, today + 720);
         assert_eq!(d.events, [("Today".into(), "Holiday".into()), ("Now".into(), "Call".into()), ("15:00".into(), "Gym".into())]);
         assert_eq!(d.todos, [1]);
         d.next(&all[4..], today + 720);
@@ -264,7 +266,7 @@ mod tests {
     }
     /// Prints what opening the panel costs, frame by frame. Run it with: cargo test --release opening -- --ignored --nocapture
     #[test] #[ignore] fn opening_costs() {
-        let set = Settings { todos: vec![("Buy milk".into(), false), ("Send the invoice".into(), false)], ..Default::default() };
+        let set = Settings { todos: ["Buy milk", "Send the invoice"].map(|t| Todo { text: t.into(), ..Default::default() }).to_vec(), ..Default::default() };
         let today = days(2026, 12, 25) * DAY;
         let all: Vec<Event> = (1..4).map(|i| Event { start: today + DAY + i * 90, end: today + DAY + i * 90 + 60, title: "Dentist".into(), all_day: false }).collect();
         let d = Day::new(&all, &set, today + 700);
@@ -278,7 +280,7 @@ mod tests {
                 let t = std::time::Instant::now();
                 for i in from..to {
                     let open = (i as f32 / 60.).min(1.);
-                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false };
+                    let v = View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open, hover: None, now: today + 700, left: None, focus: false, used: "" };
                     c.motion.step(1. / 179.);
                     c.paint(windows::Win32::Foundation::HWND::default(), windows::Win32::Foundation::RECT { left: 0, top: 0, right: 380, bottom: 44 + ((h - 44.) * open) as i32 }, 6., 1., |c| if open > 0.2 { d.draw(c, &v, &rows) } else { Ok(()) }).unwrap();
                 }

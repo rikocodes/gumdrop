@@ -80,7 +80,7 @@ pub fn pinned() -> Vec<Pin> {
         } else { key(&t) };
         if app.len() < 3 || v.iter().any(|p| same(&p.app, &app)) { continue }
         let name = if t.ends_with(".lnk") { t.rsplit('\\').next().unwrap_or(&t).trim_end_matches(".lnk").into() } else { name(&app) };
-        if t.ends_with(".lnk") || name != t { v.push(Pin { app, name }); }
+        if t.ends_with(".lnk") || name != t { v.push(Pin { app, name, folder: 0 }); }
     }
     v
 }
