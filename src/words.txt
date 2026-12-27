@@ -528,7 +528,27 @@ Click to install it | 点击安装 | Clicca per installarlo | Cliquez pour l’i
 Click to see it on GitHub | 点击在 GitHub 上查看 | Clicca per vederlo su GitHub | Cliquez pour le voir sur GitHub
 Update to Gumdrop {} | 更新到 Gumdrop {} | Aggiorna a Gumdrop {} | Passer à Gumdrop {}
 Look for updates | 检查更新 | Cerca aggiornamenti | Chercher les mises à jour
-Asks GitHub a few times a day. You choose when to install | 每天向 GitHub 查询几次，由你决定何时安装 | Chiede a GitHub ogni giorno. Decidi tu quando installare | Demande à GitHub chaque jour. Vous choisissez quand installer
+Asks GitHub a few times a day | 每天向 GitHub 查询几次 | Chiede a GitHub alcune volte al giorno | Demande à GitHub plusieurs fois par jour
+Install updates by itself | 自动安装更新 | Installa gli aggiornamenti da solo | Installer les mises à jour tout seul
+A day after they come out, while nobody uses the PC | 发布一天后，在电脑无人使用时安装 | Un giorno dopo l’uscita, quando nessuno usa il PC | Un jour après leur sortie, quand personne n’utilise le PC
+Installs by itself later. Click to do it now | 稍后会自动安装，点击可立即安装 | Si installa da solo più tardi. Clicca per farlo ora | S’installe tout seul plus tard. Cliquez pour le faire maintenant
+Gumdrop {} is installed | 已安装 Gumdrop {} | Gumdrop {} è installato | Gumdrop {} est installé
+Click to see what’s new | 点击查看新功能 | Clicca per vedere le novità | Cliquez pour voir les nouveautés
+# The page about Gumdrop
+About | 关于 | Info | À propos
+Looking for a newer version… | 正在检查新版本… | Cerco una versione più recente… | Recherche d’une version plus récente…
+This is the newest version | 已是最新版本 | Questa è la versione più recente | C’est la version la plus récente
+GitHub did not answer | GitHub 没有响应 | GitHub non ha risposto | GitHub n’a pas répondu
+Not looked for a newer version yet | 尚未检查新版本 | Non ho ancora cercato una versione più recente | Pas encore cherché de version plus récente
+Updates | 更新 | Aggiornamenti | Mises à jour
+Check now | 立即检查 | Cerca ora | Vérifier
+Install now | 立即安装 | Installa ora | Installer
+See it on GitHub | 在 GitHub 上查看 | Vedi su GitHub | Voir sur GitHub
+More | 更多 | Altro | Plus
+What’s new | 新功能 | Novità | Nouveautés
+Help | 帮助 | Aiuto | Aide
+Report a problem | 报告问题 | Segnala un problema | Signaler un problème
+Licence | 许可证 | Licenza | Licence
 # Bluetooth battery, currencies and the other small readings
 Bluetooth battery | 蓝牙电量 | Batteria Bluetooth | Batterie Bluetooth
 No connected device tells its battery | 已连接的设备未提供电量 | Nessun dispositivo connesso dice la sua batteria | Aucun appareil connecté n’indique sa batterie

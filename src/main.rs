@@ -1760,6 +1760,7 @@ impl App {
         let Some(note) = self.notes.get(n).cloned() else { return };
         if let Some(c) = note.code { search::run(&search::Action::Copy(c)); return self.tell(t("Copied").into()) }
         if note.app == update::SENDER { self.drop_note(n); return self.update() }
+        if note.app == update::NEWS { self.drop_note(n); return search::run(&search::Action::Open(update::page(update::VERSION))) }
         let app = format!("{}|", note.app);
         if note.window != 0 { bring(HWND(note.window as _)) }
         else if !note.app.is_empty() {
@@ -1777,6 +1778,27 @@ impl App {
         if !update::installed() { return search::run(&search::Action::Open(update::PAGE.into())) }
         self.tell(f("Getting Gumdrop {}", &[&o.version]));
         update::install(o, self.control, MSG_UPDATE);
+    }
+    /// Nobody would miss the bar for a few seconds, and nothing that only it remembers is lost.
+    fn free(&self) -> bool {
+        self.timer.is_none() && !self.rang && !pad::shown() && (shell::locked() || usage::away() && self.playing().is_none() && self.used.is_empty() && !self.bars.iter().any(|b| b.covered))
+    }
+    /// Once a minute.
+    fn update_alone(&mut self) {
+        if self.settings.tried == update::VERSION && !shell::locked() && !usage::away() && !self.bars.iter().any(|b| b.covered) {
+            self.settings.tried.clear();
+            self.settings.save();
+            self.inbox.lock().unwrap().push(Note { title: f("Gumdrop {} is installed", &[&update::VERSION]), body: update::news().into(), sign: "\u{E896}", app: update::NEWS.into(), ..Default::default() });
+            self.receive();
+        }
+        if self.settings.has(update::ALONE) && !self.settings.has(update::OFF) && update::installed() && self.free() { update::install_due(&self.settings.tried, self.control, MSG_UPDATE); }
+    }
+    /// The new version is there. It is written down first, because setup ends this program.
+    fn replace(&mut self) {
+        let Some(o) = update::NEW.lock().unwrap().clone() else { return };
+        self.settings.tried = o.version;
+        self.settings.save();
+        if let Err(e) = update::launch() { eprintln!("update: {e}"); self.tell(t("The update did not arrive").into()); }
     }
     fn drop_note(&mut self, n: usize) {
         self.notes.remove(n);
@@ -2307,7 +2329,7 @@ impl App {
     }
     /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
     fn wear(&mut self, new: store::Settings) {
-        self.settings = store::Settings { saver: self.settings.saver, brought: true, ..new };
+        self.settings = store::Settings { saver: self.settings.saver, tried: std::mem::take(&mut self.settings.tried), brought: true, ..new };
         self.edge = self.settings.edge;
         self.icons.clear();
         self.saved();
@@ -2338,6 +2360,7 @@ impl App {
         self.setup.screens = screens().into_iter().map(|m| screen(m).0).collect();
         self.setup.programs = self.programs();
         self.setup.startup = startup::on();
+        self.setup.logo = std::env::current_exe().ok().and_then(|e| shell::icon(&format!("|{}", e.display()), 96)).and_then(|i| self.canvas.bitmap(&i).ok());
         let ht = self.setup.height(&self.settings);
         self.arrive(self.setup.window, (setup::WIDTH / 2., ht / 2.), 0.24, self.setup.pieces(&self.settings), self.bars[b].palette, App::draw_setup);
     }
@@ -2380,6 +2403,9 @@ impl App {
             Pick(Pick::Arrive, i) => { self.settings.skin.arrive = skin::ARRIVALS[i].0; self.signal(Default::default()); } // shows it at once
             Pick(Pick::Picture, 0) => return self.ask_file(Ask::Picture),
             Pick(Pick::Copy, i) => return self.ask_file(if i == 0 { Ask::Copy } else { Ask::Restore }),
+            Pick(Pick::Update, _) => { if update::NEW.lock().unwrap().is_some() { self.update() } else if *update::LAST.lock().unwrap() != update::Look::Now { update::look(self.control, MSG_UPDATE) } return self.draw_setup() }
+            Pick(Pick::Links, i) => return search::run(&search::Action::Open(if i == 0 { update::page(update::VERSION) } else { update::HOME.into() })),
+            Pick(Pick::Help, i) => return search::run(&search::Action::Open(format!("{}{}", update::HOME, ["/issues/new", "/blob/main/LICENSE"][i]))),
             Pick(Pick::Picture, _) => self.settings.skin.picture.clear(),
             Pick(Pick::Fit, i) => self.settings.skin.fit = skin::FITS[i].0,
             Flip(Flip::Depth) => look.flat ^= true,
@@ -2391,6 +2417,7 @@ impl App {
             Flip(Flip::Everywhere) => self.everywhere(),
             Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
             Flip(Flip::Updates) => self.settings.toggle(update::OFF),
+            Flip(Flip::Alone) => self.settings.toggle(update::ALONE),
             Flip(Flip::Choice(i)) => self.choose(i),
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
@@ -2919,7 +2946,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
+            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
@@ -2951,10 +2978,13 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_TRAY if w.0 == 1 => a.read_signs(),
         MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
-        MSG_UPDATE if w.0 == 1 => a.tell(t("The update did not arrive").into()),
+        MSG_UPDATE if w.0 == update::CLICKED || w.0 == update::READY => if w.0 == update::CLICKED || a.free() { a.replace() }, // someone may have come back while it was on its way
+        MSG_UPDATE if w.0 == update::LOOKED => a.draw_setup(),
+        MSG_UPDATE if w.0 == update::FAILED => a.tell(t("The update did not arrive").into()),
         MSG_UPDATE => {
             let Some(o) = update::NEW.lock().unwrap().clone() else { return };
-            a.inbox.lock().unwrap().push(Note { title: f("Gumdrop {} is out", &[&o.version]), body: if update::installed() { t("Click to install it") } else { t("Click to see it on GitHub") }.into(), sign: "\u{E896}", app: update::SENDER.into(), ..Default::default() });
+            let body = if !update::installed() { t("Click to see it on GitHub") } else if a.settings.has(update::ALONE) && o.alone(&a.settings.tried) { t("Installs by itself later. Click to do it now") } else { t("Click to install it") };
+            a.inbox.lock().unwrap().push(Note { title: f("Gumdrop {} is out", &[&o.version]), body: body.into(), sign: "\u{E896}", app: update::SENDER.into(), ..Default::default() });
             a.receive();
         }
         MSG_PICTURE => a.take_file(),
@@ -3222,6 +3252,7 @@ fn main() -> Result<()> {
         if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
             for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
             startup::first();
+            settings.on.push(update::ALONE.into());
             settings.brought = true;
             settings.save();
         }
@@ -3266,7 +3297,7 @@ fn main() -> Result<()> {
         shell::watch_bin(hub, MSG_BIN);
         let to = hub.0 as usize;
         listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
-        with(|a| a.read_bin());
+        with(|a| { a.read_bin(); a.update_alone(); });
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); SetTimer(Some(hub), TIMER_UPDATE, 60_000, None); } // not at once, so signing in stays quick
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);

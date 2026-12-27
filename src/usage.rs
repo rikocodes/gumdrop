@@ -17,7 +17,7 @@ fn add(rows: &mut Vec<Row>, day: i64, app: &str, s: u64) {
     rows.retain(|r| r.0 > day - DAYS);
     match rows.iter_mut().find(|r| r.0 == day && r.1 == app) { Some(r) => r.2 += s, None => rows.push((day, app.into(), s)) }
 }
-fn away() -> bool {
+pub fn away() -> bool {
     let mut l = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
     unsafe { GetLastInputInfo(&mut l).as_bool() && GetTickCount().wrapping_sub(l.dwTime) > LEFT }
 }

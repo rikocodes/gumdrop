@@ -25,6 +25,7 @@ fn keep(t: &str) {
 }
 /// `old` with a line more at its end.
 fn with_line(old: &str, line: &str) -> String { format!("{}{}{line}\r\n", old, if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" }) }
+pub fn shown() -> bool { !OPEN.get().is_invalid() }
 /// Writes one line at the end, whether the window is open or not.
 pub fn add(line: &str) {
     let w = OPEN.get();

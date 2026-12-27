@@ -131,7 +131,7 @@ end;
 { Gumdrop updates itself without questions, and then the notifications are already the way they were chosen. }
 function Updating: Boolean;
 begin
-  Result := WizardSilent and Closed;
+  Result := WizardSilent and (Closed or (ExpandConstant('{param:UPDATE|no}') = 'yes'));
 end;
 
 { The bar has no window to close. Its second process gives the Windows taskbar back, and holds the file a moment longer. }
