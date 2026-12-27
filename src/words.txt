@@ -504,3 +504,13 @@ Icons grow under the mouse | 鼠标下的图标放大 | Le icone crescono sotto 
 Choose another icon… | 选择其他图标… | Scegli un’altra icona… | Choisir une autre icône…
 Use its own icon | 恢复原图标 | Usa la sua icona | Remettre son icône
 Buttons for its profiles | 用户配置按钮 | Pulsanti per i suoi profili | Boutons pour ses profils
+# Screen time and the graphics card
+Keep track of screen time | 记录屏幕时间 | Conta il tempo di utilizzo | Suivre le temps d’écran
+How long you use each app. It stays on this PC | 每个应用的使用时长，仅保存在此电脑 | Quanto usi ogni app. Resta su questo PC | Le temps passé sur chaque appli. Reste sur ce PC
+Screen time | 屏幕时间 | Tempo di utilizzo | Temps d’écran
+Graphics card | 显卡 | Scheda grafica | Carte graphique
+screen time | 屏幕时间 | tempo di utilizzo | temps d’écran
+How long you used each app today | 今天每个应用的使用时长 | Quanto hai usato ogni app oggi | Le temps passé sur chaque appli aujourd’hui
+Today  •  {} | 今天  •  {} | Oggi  •  {} | Aujourd’hui  •  {}
+{} a day before that | 之前平均每天 {} | {} al giorno prima | {} par jour avant
+{}h {}m | {} 小时 {} 分 | {}h {}m | {} h {}

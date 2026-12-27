@@ -110,7 +110,7 @@ impl Setup {
                 v
             }
             _ => {
-                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
+                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
                 v.extend(board::briefs().map(|(i, b)| Row::Flip(Flip::Brief(i), t(board::label(b.0)).into(), "", s.bar.iter().any(|n| n == b.0))));
                 if !self.programs.is_empty() { v.push(Row::Head(t("Tray icons that stay in the bar"))); }
                 v.extend(self.programs.iter().enumerate().map(|(i, p)| Row::Flip(Flip::Tray(i), if p.1.is_empty() { p.0.clone() } else { p.1.clone() }, "", s.tray.contains(&p.0))));
@@ -251,7 +251,7 @@ impl Setup {
                 c.text(&says(*p, part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 20 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);

@@ -23,9 +23,11 @@ mod media;
 mod mixer;
 mod motion;
 mod notes;
+mod graphics;
 mod pad;
 mod panel;
 mod profiles;
+mod usage;
 mod phones;
 mod search;
 mod setup;
@@ -151,7 +153,7 @@ struct App {
     windows: Vec<shell::Window>, active: HWND, recent: Vec<HWND>, flashing: Vec<HWND>, icons: HashMap<String, Option<ID2D1Bitmap>>,
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
-    search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, up: bool, rang: bool, small: (i32, i32),
+    search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
@@ -490,12 +492,18 @@ impl App {
         if !self.bars[i].brink.is_invalid() { unsafe { let _ = ShowWindow(self.bars[i].brink, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
         for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
     }
+    /// Gives the time since the last call to the app that was in front, and goes on with the one of `front`.
+    fn count_time(&mut self, front: HWND) {
+        let playing = self.playing().is_some();
+        if let Some(u) = &mut self.usage { let app = shell::windows().into_iter().find(|w| w.hwnd == front).map(|w| w.app); u.count(app.as_deref(), playing); }
+    }
     /// Reads the open windows again and redraws what that changes.
     fn refresh(&mut self) {
         tray::stay_first();
         self.arm_language();
         let now = shell::windows();
         let front = unsafe { GetForegroundWindow() };
+        if front != self.active { self.count_time(front); }
         if shell::class(front) != "BarIsland" { self.active = front; self.recent.retain(|h| *h != front); self.recent.insert(0, front); }
         for i in 0..self.bars.len() {
             // Game mode: the frontmost window on this monitor fills it completely. Small windows that always stay on top do not count.
@@ -1724,6 +1732,7 @@ impl App {
         let f = Font { size: 12., ..TEXT };
         let shown: Vec<(isize, board::Brief)> = { let d = self.board_data.lock().unwrap(); self.settings.bar.iter().filter_map(|n| Some((pin_id(n), match n.as_str() {
             "date" => board::Brief { sign: "\u{E787}", text: clock::short_date(), more: words::f("Week {}", &[&calendar::week(calendar::now().div_euclid(calendar::DAY))]), ..Default::default() },
+            "screen time" => { let u = self.usage.as_ref()?; board::Brief { sign: "\u{E916}", text: usage::long(u.day(0)), more: u.apps().first().map_or(t("Screen time").into(), |a| self.app_name(&a.0)), ..Default::default() } }
             "battery" => { let (p, plugged) = status::battery()?; board::Brief { sign: "\u{EBA7}", text: format!("{p}%"), more: if plugged { t("Plugged in") } else { t("On battery") }.into(), ..Default::default() } }
             "world clock" => {
                 let z = self.settings.clocks.first()?;
@@ -2043,6 +2052,8 @@ impl App {
     fn toggle_number(&mut self, name: String) {
         let b = &mut self.settings.bar;
         if let Some(i) = b.iter().position(|n| *n == name) { b.remove(i); } else { b.push(name); if b.len() > NUMBERS { b.remove(0); } }
+        if b.last().is_some_and(|n| n == "screen time") && !self.settings.has("time") { self.choose(10); }
+        let b = &self.settings.bar;
         if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell(t("Search \u{201C}clock London\u{201D} to pick a place").into()); }
         self.saved();
     }
@@ -2281,7 +2292,7 @@ impl App {
     fn only_on(&mut self, screen: String) { self.settings.screen = screen; self.saved(); let _ = self.build(); }
     fn resize(&mut self, size: u32) { self.settings.size = size; self.saved(); self.icons.clear(); let _ = self.build(); } // icons are read again, so they stay sharp
     fn everywhere(&mut self) { self.settings.everywhere ^= true; self.saved(); self.refresh(); }
-    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 9 { self.icons.clear(); } if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 9 { self.icons.clear(); } if i == 10 { if let Some(mut u) = self.usage.take() { u.save(); } self.usage = self.settings.has("time").then(usage::Usage::new); self.read_numbers(); self.draw_all(Kind::Clock); } if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
     /// Asks what is in the Recycle Bin. Off this thread, because it can be big.
     fn read_bin(&self) {
         if !self.settings.has("bin") { return }
@@ -2374,6 +2385,7 @@ impl App {
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
         self.search.bar = self.settings.bar.clone();
         self.search.quiet = self.settings.has("quiet");
+        self.search.time = self.usage.as_ref().map(|u| ((0..7).map(|d| u.day(d)).collect(), u.apps().into_iter().map(|(a, s)| (self.app_name(&a), a, s)).collect()));
         self.search.pins = self.settings.apps.iter().take(12).cloned().collect();
         (self.search.sure, self.search.folder) = (false, 0);
         self.search.open();
@@ -2427,7 +2439,7 @@ impl App {
             search::Action::DeleteSpace(n) => { self.settings.spaces.retain(|s| s.name != *n); self.saved(); }
             search::Action::OpenSpace(n) => self.open_space(n),
             search::Action::Setup => self.open_setup(),
-            search::Action::Quiet => self.choose(8),
+            search::Action::Choose(i) => self.choose(*i),
             search::Action::Bar(n) => self.toggle_number(n.to_string()),
             search::Action::Launch(app) => match self.windows.iter().find(|w| spaces::same(&w.app, app)) { Some(w) => bring(w.hwnd), None => spaces::launch(app, SW_SHOWNORMAL) },
             search::Action::Event(title, at, all_day) => {
@@ -2552,7 +2564,7 @@ enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, &str); 10] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse")];
+const CHOICES: [(&str, &str); 11] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time")];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
@@ -2770,7 +2782,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.read_bin(); a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
+            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
@@ -3081,7 +3093,7 @@ fn main() -> Result<()> {
         let canvas_size = canvas.size();
         let mut app = App { control: hub, canvas, bars: vec![], edge: if args.iter().any(|a| a == "--top") { Edge::Top } else { settings.edge }, alone: false, beside, desks: desks::read(), keyed: None, brink: None, calm: 0, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
-            small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., up: false, rang: false,
+            small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
@@ -3124,6 +3136,7 @@ fn main() -> Result<()> {
             }
         }
         pad::close();
+        with(|a| if let Some(u) = &mut a.usage { u.save(); });
         with(|a| if !a.beside { for b in &a.bars { SHAppBarMessage(ABM_REMOVE, &mut appbar(b.islands[0])); } });
         drop(APP.take()); // Direct2D crashes if it is freed while the process is already ending
     }

@@ -20,7 +20,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
     Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Quiet,
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -38,7 +38,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -48,7 +48,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, time: None, sure: false };
         s.load_apps();
         s
     }
@@ -148,7 +148,7 @@ impl Search {
         }));
         // It wins from the pages of Windows with the same words, because it is about this bar.
         hits.extend(rank(t("Gumdrop settings"), &q).or_else(|| (q.len() >= 3).then(|| rank(t("look theme colours dark light transparent"), &q)).flatten()).map(|r| (r * 2, glyph(t("Gumdrop settings").into(), t("How the bar looks and what it shows"), Action::Setup, "\u{E771}"))));
-        hits.extend(rank(t("Do not disturb"), &q).or_else(|| rank("Do not disturb", &q)).map(|r| (r * 2, glyph(if self.quiet { t("Turn do not disturb off") } else { t("Turn do not disturb on") }.into(), t("Messages go to the list without a word"), Action::Quiet, "\u{E7ED}"))));
+        hits.extend(rank(t("Do not disturb"), &q).or_else(|| rank("Do not disturb", &q)).map(|r| (r * 2, glyph(if self.quiet { t("Turn do not disturb off") } else { t("Turn do not disturb on") }.into(), t("Messages go to the list without a word"), Action::Choose(8), "\u{E7ED}"))));
         hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(f("Open {}", &[&n]), t("Workspace"), Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
         // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.
@@ -180,6 +180,17 @@ impl Search {
         } else if let Some(d) = after(&q, "todo").filter(|t| !t.is_empty()) {
             let d = ask::todo(d, calendar::now());
             v.push(row(f("Add to-do: {}", &[&d.text]), &d.due.map_or(t("Shows on the board. A day or a time after it adds an alert").into(), |(at, all_day)| f("Due {}", &[&ask::when(at, all_day)])), Action::Todo(d), "\u{E73A}"));
+        } else if q.eq_ignore_ascii_case("screen time") {
+            use crate::usage::long;
+            match &self.time {
+                None => v.push(row(t("Keep track of screen time").into(), t("How long you use each app. It stays on this PC"), Action::Choose(10), "\u{E916}")),
+                Some((days, apps)) => {
+                    let before = &days[1..];
+                    let used = before.iter().filter(|d| **d > 0).count() as u64;
+                    v.push(row(f("Today  \u{2022}  {}", &[&long(days[0])]), &if used == 0 { String::new() } else { f("{} a day before that", &[&long(before.iter().sum::<u64>() / used)]) }, Action::Nothing, "\u{E916}"));
+                    v.extend(apps.iter().map(|(name, app, s)| Found { title: name.clone(), note: long(*s), action: Action::Launch(app.clone()), icon: Picture::App(format!("*{app}")) }));
+                }
+            }
         } else if let Some(n) = after(&q, "note").or(after(&q, "notes")) {
             v.push(row(if n.is_empty() { t("Open your notes").into() } else { f("Add to your notes: {}", &[&n]) }, t("Kept in notes.txt on this PC"), Action::Note(n.into()), "\u{E70B}"));
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
@@ -299,7 +310,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("recent", "Files you opened lately", "recent ", "\u{E81C}"),
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
-    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
 ];
 /// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.

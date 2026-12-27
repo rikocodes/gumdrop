@@ -22,15 +22,15 @@ const TIMERS: [u32; 3] = [5, 15, 25];
 pub struct Card { pub title: String, pub text: String, pub note: String }
 #[derive(Clone, Default)]
 pub struct Data {
-    cpu: Vec<f32>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
+    cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
     weather: Card, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
 }
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 8] = [("processor", "\u{EEA1}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}")];
+pub const BRIEF: [(&str, &str); 10] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}")];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
-pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", _ => "Battery" } }
+pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", _ => "Battery" } }
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -48,6 +48,11 @@ impl Data {
             "processor" => {
                 let past = (0..PAST).map(|i| (self.cpu.len() + i).checked_sub(PAST).map_or(0., |i| self.cpu[i])).collect();
                 Brief { text: self.cpu.last().map_or("\u{2026}".into(), |v| format!("{:.0}%", v * 100.)), widest: "99%", more: t("Processor").into(), past, ..Default::default() }
+            }
+            "graphics card" => {
+                let (k, warm) = self.graphics?;
+                let load = format!("{:.0}%", k * 100.);
+                Brief { text: warm.map_or(load.clone(), |w| format!("{load}  {w:.0}\u{B0}")), widest: if warm.is_some() { "99%  99\u{B0}" } else { "99%" }, more: t("Graphics card").into(), part: Some(k), ..Default::default() }
             }
             "memory" => part(self.memory),
             "disk" => part(self.disk),
@@ -87,13 +92,13 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
     let (mut open, mut files): (bool, Vec<Own>) = (false, vec![]);
     let mut last: HashMap<String, Instant> = HashMap::new(); // when each source was asked
     let mut told: HashSet<(i64, String)> = HashSet::new();
-    let (mut cpu, mut net) = (None, None);
+    let (mut cpu, mut net, mut card) = (None, None, None);
     let mut texts: Vec<String> = vec![];
     let (mut read_on, mut seen, mut stale) = (0, true, true); // stale: the widget files are to be read again
     let _ = tx.send(Cmd::Close); // gets the calendars going
     loop {
         // The numbers in the bar are slower than on the board: often enough for a glance.
-        let numbers = seen && set.bar.iter().any(|b| BRIEF[..4].iter().any(|n| n.0 == b));
+        let numbers = seen && set.bar.iter().any(|b| BRIEF[..5].iter().any(|n| n.0 == b));
         let bar = if numbers { Some(Duration::from_secs(5)) } else if seen && !set.bar.is_empty() { Some(MINUTE) } else { None };
         // To the minute, but never asleep for long: the clock can change.
         let until = |minutes: i64| {
@@ -156,6 +161,8 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             if !set.city.is_empty() && (look || kept("weather")) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or(Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }))); }
             for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
             if (open || numbers) && (tick || cpu.is_none()) { measure(&mut out.lock().unwrap(), &mut cpu, &mut net, kept("network")); }
+            // Held only while it is shown.
+            if numbers && kept("graphics card") { if tick { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }
             changed();
         }
         let now = calendar::now();
