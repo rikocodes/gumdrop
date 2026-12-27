@@ -298,6 +298,7 @@ On every screen | 在每个屏幕上 | Su ogni schermo | Sur chaque écran
 Only on screen {}, {} × {}{} | 仅在屏幕 {}，{} × {}{} | Solo sullo schermo {}, {} × {}{} | Seulement sur l’écran {}, {} × {}{}
 , the main one | ，主屏幕 | , quello principale | , le principal
 Position | 位置 | Posizione | Position
+Put the pills back in their places | 将各个胶囊放回原位 | Rimetti le pillole al loro posto | Remettre les pilules à leur place
 Quit and bring back the Windows taskbar | 退出并恢复 Windows 任务栏 | Esci e ripristina la barra di Windows | Quitter et rétablir la barre de Windows
 Caps Lock is on | 大写锁定已打开 | Blocco maiuscole attivo | Verr. Maj activé
 Caps Lock is off | 大写锁定已关闭 | Blocco maiuscole spento | Verr. Maj désactivé

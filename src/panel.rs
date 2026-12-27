@@ -8,7 +8,7 @@ pub const WIDTH: f32 = 328.;
 const PAD: f32 = 12.;
 // Names for the things that move.
 const HOVER: u32 = 1; const PRESS: u32 = 2; const ON: u32 = 3; const SIGN: u32 = 4; const NOTE: u32 = 10; const FILL: u32 = 5; const KNOB: u32 = 6; const TIP: u32 = 7;
-pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: u32 = 21; const LIT: u32 = 22; const SCROLL: u32 = 23; const OVER: u32 = 24; const SAYS: u32 = 25; const END: u32 = 26; const SWITCH: u32 = 27; const ASK: u32 = 28; const QUIET: u32 = 29;
+pub const TALL: u32 = 8; const SLIDE: u32 = 9; const ROW: u32 = 20; const SEEN: u32 = 21; const LIT: u32 = 22; const SCROLL: u32 = 23; const OVER: u32 = 24; const SAYS: u32 = 25; const END: u32 = 26; const SWITCH: u32 = 27; const ASK: u32 = 28; const QUIET: u32 = 29; const NEAR: u32 = 30;
 const TILE: f32 = 56.;
 const SMALL: f32 = 54.; // the four buttons that open a page of Windows
 /// Windows has no public way to change these, so each opens the page that does.
@@ -18,12 +18,13 @@ const CELL: f32 = 38.;
 const PER_ROW: usize = 8;
 const HEAD: f32 = 54.; // above a list
 const LINE: f32 = 50.;
+const CROSS: f32 = 42.; // the end of a row that closes its app
 const FIELD: f32 = 46.; // the password, under its network
 const TITLE: f32 = 30.; // above the apps in the mixer
 const WHITE: [f32; 3] = [1.; 3];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Reveal, Join, Level(isize, f32), Quiet(isize), None }
+pub enum Hit { Network, Bluetooth, Saver, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Close(usize), Reveal, Join, Level(isize, f32), Quiet(isize), None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page { Main, Networks, Devices, Outputs, Languages, Apps }
 /// An app that has no room in the bar: a window, or a pinned app that is closed.
@@ -125,8 +126,11 @@ impl Panel {
             // Beside the name a click does nothing, so nothing gets loud by accident.
             return if x < a - 8. { Hit::Quiet(v.key) } else if at >= self.voice_top(i) + 22. { Hit::Level(v.key, ((x - a) / (b - a)).clamp(0., 1.)) } else { Hit::None }
         }
-        (0..self.lines().len()).find(|i| at >= self.line_top(*i) && at < self.line_top(*i) + LINE).map_or(Hit::None, Hit::Line)
+        let i = (0..self.lines().len()).find(|i| at >= self.line_top(*i) && at < self.line_top(*i) + LINE);
+        i.map_or(Hit::None, |i| if x >= WIDTH - PAD - CROSS && self.closes(i) { Hit::Close(i) } else { Hit::Line(i) })
     }
+    /// Whether a row has a cross: an app that is open and has no room in the bar.
+    fn closes(&self, i: usize) -> bool { self.last == Page::Apps && self.more.get(i).is_some_and(|m| !m.window.is_invalid()) }
     pub fn height(&self) -> f32 { if self.page == Page::Main { self.main_height() } else { HEAD + self.length().min(self.view()) + 10. } }
     fn main_height(&self) -> f32 { let tray = self.rows().2; if self.icons.is_empty() { tray + 6. } else { tray + self.icons.len().div_ceil(PER_ROW) as f32 * CELL + 30. } }
     fn cell(&self, i: usize) -> Rect { rect(PAD + (i % PER_ROW) as f32 * CELL, self.rows().2 + (i / PER_ROW) as f32 * CELL, CELL, CELL) }
@@ -191,7 +195,7 @@ impl Panel {
         c.clip(rect(0., HEAD, WIDTH, self.length().min(self.view())), |c| {
             let open = c.motion.to(ASK, 1, asked.is_some() as u8 as f32, FOLD);
             let slid = c.motion.to(SCROLL, 0, top, GLIDE);
-            let at = match self.hover { Hit::Line(i) if i < lines.len() => Some(rect(PAD, HEAD + self.line_top(i) - top, WIDTH - PAD * 2., LINE)), _ => None };
+            let at = match self.hover { Hit::Line(i) | Hit::Close(i) if i < lines.len() => Some(rect(PAD, HEAD + self.line_top(i) - top, WIDTH - PAD * 2., LINE)), _ => None };
             c.glow(HOVER + 200, at, 12., WHITE, 0.09)?;
             for (i, l) in lines.iter().enumerate() {
                 let y = self.line_top(i);
@@ -212,6 +216,12 @@ impl Panel {
                     let small = |c: &mut Canvas, t: &str, a: f32| c.text(t, rect(PAD + 48., y + 24., w, 20.), Font { size: 12., ..TEXT }, WHITE, 0.62 * a);
                     if turn < 1. { small(c, &old, 1. - turn)?; }
                     small(c, &l.note, turn)?;
+                    if self.closes(i) {
+                        let (over, down) = (c.motion.to(NEAR, l.key, (self.hover == Hit::Close(i)) as u8 as f32, TOUCH), self.down == Hit::Close(i));
+                        let k = c.motion.to(PRESS, l.key ^ 1 << 62, if down { 0.86 } else { 1. }, if down { TOUCH } else { POP });
+                        let r = rect(WIDTH - PAD - 36., y + 11., 28., 28.);
+                        return c.moved(k, (r.left + 14., r.top + 14.), (0., 0.), 1., |c| { c.fill(r, 14., WHITE, 0.14 * over)?; c.text("\u{E711}", r, Font { size: 11., icons: true, centre: true, bold: false }, WHITE, 0.55 + 0.4 * over) })
+                    }
                     let (old, turn) = c.motion.swap(END, l.key, l.end);
                     sign(c, &old, turn, l.end, rect(WIDTH - PAD - 36., y, 28., LINE), 13., WHITE, if l.on { 0.95 } else { 0.5 })
                 })?;
@@ -393,6 +403,13 @@ mod tests {
         assert_eq!((p.hit(PAD + 5., p.small() + 5.), p.hit(WIDTH - PAD - 5., p.small() + 5.)), (Hit::Page(0), Hit::Page(3)));
         p.drag = Hit::Volume(0.5);
         assert_eq!(p.hit(9999., -50.), Hit::Volume(1.));
+    }
+    #[test] fn only_open_apps_have_a_cross() {
+        let mut p = Panel::new(HWND::default());
+        p.go(Page::Apps);
+        p.more = [1, 0].map(|w| More { id: w, window: HWND(w as _), app: String::new(), name: String::new(), note: String::new(), on: false, picture: None }).into();
+        let (x, y) = (WIDTH - PAD - 20., HEAD + 10.);
+        assert_eq!([p.hit(x, y), p.hit(x - CROSS, y), p.hit(x, y + LINE)], [Hit::Close(0), Hit::Line(0), Hit::Line(1)]);
     }
     fn example(networks: usize) -> Panel {
         use crate::{status::Output, wifi::tests::fake};
