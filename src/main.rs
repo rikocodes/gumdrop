@@ -90,6 +90,7 @@ const TIMER_REEL: usize = 14;
 const TIMER_FRAME: usize = 15;
 const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
+const MSG_SHOT: u32 = WM_APP + 16; // a copied picture is ready
 const MSG_USED: u32 = WM_APP + 15; // an app started or stopped using the microphone or the camera
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
@@ -146,7 +147,7 @@ struct App {
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<std::path::PathBuf>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
-    settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
+    settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
     used: Vec<listen::Use>, // the microphone or the camera, and the name of the app
@@ -2361,8 +2362,8 @@ impl App {
     }
 
     /// Pinned text first, then the rest, newest first.
-    fn clips(&self) -> Vec<(String, bool)> {
-        let pins = &self.settings.pins;
+    fn clips(&self) -> Vec<(clip::Copied, bool)> {
+        let pins: Vec<_> = self.settings.pins.iter().map(|p| clip::Copied::Text(p.clone())).collect();
         pins.iter().map(|p| (p.clone(), true)).chain(self.history.iter().filter(|h| !pins.contains(h)).map(|h| (h.clone(), false))).collect()
     }
     fn pin(&mut self) {
@@ -2372,7 +2373,7 @@ impl App {
             Some(search::Action::Launch(app)) => { self.close_search(); return self.toggle_pin(&app) }
             _ => return,
         };
-        if !self.search.clips.iter().any(|c| c.0 == t) { return } // a sum's answer is not a copy
+        if !self.search.clips.iter().any(|c| matches!(&c.0, clip::Copied::Text(o) if *o == t)) { return } // a sum's answer is not a copy
         let pins = &mut self.settings.pins;
         if let Some(i) = pins.iter().position(|p| *p == t) { pins.remove(i); } else { pins.insert(0, t); }
         self.saved();
@@ -2675,7 +2676,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             // A login code counts down in steps of a second.
             TIMER_NOTE if a.note.is_some() && a.note_until.is_some_and(|t| t > Instant::now()) => a.draw_all(Kind::Pill),
             TIMER_NOTE => { let _ = KillTimer(Some(h), TIMER_NOTE); a.note = None; a.note_until = None; a.told = None; a.say(); }
-            TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); if clip::remember(&mut a.history).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
+            TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); let to = h.0 as usize; if clip::remember(&mut a.history, calendar::now(), move || { let _ = PostMessageW(Some(HWND(to as _)), MSG_SHOT, WPARAM(0), LPARAM(0)); }).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
             TIMER_SOUND => a.hear(),
             TIMER_LANGUAGE => { let _ = KillTimer(Some(h), TIMER_LANGUAGE); a.read_language(); }
             // Without a song nothing in the open pill changes by the second. A countdown has its own timer.
@@ -2708,6 +2709,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         // Deleting many files says so for each of them.
+        MSG_SHOT => clip::collect(&mut a.history),
         MSG_USED => a.read_used(w.0 == 1),
         MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
         MSG_BINNED => if a.bin != (w.0 as i64, l.0 as i64) { a.bin = (w.0 as i64, l.0 as i64); a.draw_all(Kind::Apps); a.say(); },
