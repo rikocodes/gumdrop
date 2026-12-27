@@ -9,7 +9,9 @@ pub fn follow(s: &Settings) { REGION.store(s.has("region"), SeqCst); SECONDS.sto
 pub fn seconds() -> bool { SECONDS.load(SeqCst) }
 
 fn region_time(t: &SYSTEMTIME, how: TIME_FORMAT_FLAGS) -> String { let mut b = [0; 80]; let n = unsafe { GetTimeFormatEx(PCWSTR::null(), how, Some(t), None, Some(&mut b)) }; text(&b, n) }
-fn region_date(t: &SYSTEMTIME, how: ENUM_DATE_FORMATS_FLAGS, shape: PCWSTR) -> String { let mut b = [0; 160]; let n = unsafe { GetDateFormatEx(PCWSTR::null(), how, Some(t), shape, Some(&mut b), None) }; text(&b, n) }
+/// Where the words of a date come from: the region of Windows when it speaks the language of Gumdrop, or else a country that does.
+fn wording(region: &str, lang: usize) -> PCWSTR { let (short, own) = [("en", w!("en-GB")), ("zh", w!("zh-CN")), ("it", w!("it-IT")), ("fr", w!("fr-FR"))][lang]; if region.starts_with(short) { PCWSTR::null() } else { own } }
+fn region_date(t: &SYSTEMTIME, how: ENUM_DATE_FORMATS_FLAGS, shape: PCWSTR) -> String { let (mut b, mut r) = ([0; 160], [0; 85]); let n = unsafe { GetUserDefaultLocaleName(&mut r) }; let n = unsafe { GetDateFormatEx(wording(&text(&r, n), words::lang()), how, Some(t), shape, Some(&mut b), None) }; text(&b, n) }
 fn text(b: &[u16], n: i32) -> String { String::from_utf16_lossy(&b[..(n as usize).saturating_sub(1)]) }
 
 /// The time now, for the clock in the bar.
@@ -43,6 +45,12 @@ pub fn short_date() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn dates_speak_the_chosen_language() {
+        assert!(wording("en-US", 0).is_null() && wording("fr-CA", 3).is_null() && !wording("en-US", 3).is_null());
+        let t = SYSTEMTIME { wYear: 2026, wMonth: 12, wDay: 27, ..Default::default() };
+        for (lang, month) in [(0, "December"), (1, "12"), (2, "dicembre"), (3, "d\u{E9}cembre")] { words::set(lang); let d = region_date(&t, DATE_LONGDATE, PCWSTR::null()); assert!(d.contains(month), "{d}"); }
+        words::set(0);
+    }
     #[test] fn writes_times() {
         assert_eq!((at(15 * 60 + 4), at(24 * 60 + 5)), ("15:04".into(), "00:05".into()));
         assert_eq!((stack("15:04"), stack("3:04:09 PM"), stack("3.04")), (vec!["15", "04"], vec!["3", "04", "09", "PM"], vec!["3", "04"]));

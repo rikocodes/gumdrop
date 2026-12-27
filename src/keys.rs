@@ -29,6 +29,10 @@ pub const NOTES: usize = 14;
 pub const MENU: usize = 15;
 /// Caps Lock was let go.
 pub const CAPS: usize = 16;
+/// A volume key, in LPARAM.
+pub const SOUND: usize = 17;
+/// True while the volume keys are for us.
+pub static VOLUME: AtomicBool = AtomicBool::new(false);
 /// What a key means together with Win. The others stay with Windows.
 fn with_win(vk: VIRTUAL_KEY, shift: bool, control: bool, alt: bool) -> Option<(usize, u16)> {
     let more = shift as usize * SHIFT + control as usize * CONTROL + alt as usize * ALT;
@@ -91,6 +95,7 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         return false
     }
     WIN_ALONE.store(false, SeqCst);
+    if matches!(vk, VK_VOLUME_UP | VK_VOLUME_DOWN | VK_VOLUME_MUTE) && VOLUME.load(SeqCst) { if down { send(SOUND, vk.0); } return true }
     if TAKEN.load(SeqCst) == vk.0 as isize { if !down { TAKEN.store(0, SeqCst); } return true }
     if down && WIN_DOWN.load(SeqCst) && !SWITCHING.load(SeqCst) {
         if let Some((what, c)) = with_win(vk, held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)) { TAKEN.store(vk.0 as isize, SeqCst); mask(); send(what, c); return true }
