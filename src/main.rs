@@ -42,6 +42,7 @@ mod status;
 mod store;
 mod switcher;
 mod tray;
+mod update;
 mod wifi;
 mod words;
 
@@ -99,6 +100,7 @@ const TIMER_AWAY: usize = 12;
 const TIMER_SECOND: usize = 13;
 const TIMER_REEL: usize = 14;
 const TIMER_FRAME: usize = 15;
+const TIMER_UPDATE: usize = 18;
 const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
 const MSG_SHOT: u32 = WM_APP + 16; // a copied picture is ready
@@ -107,8 +109,10 @@ const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const MSG_PICTURE: u32 = WM_APP + 11;
 const MSG_REEL: u32 = WM_APP + 12;
-const MSG_BIN: u32 = WM_APP + 13; // something in the Recycle Bin changed
-const MSG_BINNED: u32 = WM_APP + 14; // and what is in it now
+const MSG_UPDATE: u32 = WM_APP + 13;
+const MSG_QUIT: u32 = WM_APP + 14; // from setup, which knows this number
+const MSG_BIN: u32 = WM_APP + 17; // something in the Recycle Bin changed
+const MSG_BINNED: u32 = WM_APP + 18; // and what is in it now
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -1664,6 +1668,7 @@ impl App {
     fn open_note(&mut self, n: usize) {
         let Some(note) = self.notes.get(n).cloned() else { return };
         if let Some(c) = note.code { search::run(&search::Action::Copy(c)); return self.tell(t("Copied").into()) }
+        if note.app == update::SENDER { self.drop_note(n); return self.update() }
         let app = format!("{}|", note.app);
         if note.window != 0 { bring(HWND(note.window as _)) }
         else if !note.app.is_empty() {
@@ -1675,6 +1680,12 @@ impl App {
             notes::dismiss(Some(note.id));
             self.drop_note(n);
         }
+    }
+    fn update(&mut self) {
+        let Some(o) = update::NEW.lock().unwrap().clone() else { return };
+        if !update::installed() { return search::run(&search::Action::Open(update::PAGE.into())) }
+        self.tell(f("Getting Gumdrop {}", &[&o.version]));
+        update::install(o, self.control, MSG_UPDATE);
     }
     fn drop_note(&mut self, n: usize) {
         self.notes.remove(n);
@@ -2268,6 +2279,7 @@ impl App {
             Pick(Pick::Language, i) => { self.settings.language = words::LANGUAGES[i].0.into(); self.speak(); }
             Flip(Flip::Everywhere) => self.everywhere(),
             Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
+            Flip(Flip::Updates) => self.settings.toggle(update::OFF),
             Flip(Flip::Choice(i)) => self.choose(i),
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
@@ -2688,6 +2700,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         }
         choice(own, 8);
         add(own, 38, words::t("Notes"));
+        if let Some(o) = &*update::NEW.lock().unwrap() { let _ = AppendMenuW(own, MF_STRING, 59, &HSTRING::from(f("Update to Gumdrop {}", &[&o.version]))); }
         add(own, 18, words::t("Settings"));
         add(own, 2, words::t("Quit and bring back the Windows taskbar"));
         let _ = SetForegroundWindow(h); // without this the menu stays open when you click elsewhere
@@ -2719,6 +2732,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (2, _) => PostQuitMessage(0),
             (18, _) => { with(App::open_setup); }
             (38, _) => { with(App::open_notes); }
+            (59, _) => { with(App::update); }
             (16, _) => desks::add(),
             (17, _) => desks::close(),
             (n, Under::Desks(d)) if n as usize >= LISTED => desks::go(&d, n as usize - LISTED),
@@ -2779,6 +2793,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         if s.PowerSetting == windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS { let v = s.Data[0]; with(|a| if a.light.replace(v).is_some_and(|o| o != v) && a.panel.open.is_none() { a.mention(f("Brightness {}%", &[&v]), "\u{E706}") }); }
         return LRESULT(1) }
     if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
+    if m == MSG_QUIT { let _ = EndMenu(); PostQuitMessage(0); return LRESULT(0) } // an open menu would keep it running
     // Outside of `with`, because a menu runs until it is closed.
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
@@ -2787,6 +2802,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
+            TIMER_UPDATE => { SetTimer(Some(h), TIMER_UPDATE, 6 * 3_600_000, None); if !a.settings.has(update::OFF) { update::look(h, MSG_UPDATE); } }
             // A login code counts down in steps of a second.
             TIMER_NOTE if a.note.is_some() && a.note_until.is_some_and(|t| t > Instant::now()) => a.draw_all(Kind::Pill),
             TIMER_NOTE => { let _ = KillTimer(Some(h), TIMER_NOTE); a.note = None; a.note_until = None; a.told = None; a.say(); }
@@ -2811,6 +2827,12 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_TRAY if w.0 == 1 => a.read_signs(),
         MSG_TRAY => { a.read_kept(); a.draw_panel(); }
         MSG_NOTE => a.receive(),
+        MSG_UPDATE if w.0 == 1 => a.tell(t("The update did not arrive").into()),
+        MSG_UPDATE => {
+            let Some(o) = update::NEW.lock().unwrap().clone() else { return };
+            a.inbox.lock().unwrap().push(Note { title: f("Gumdrop {} is out", &[&o.version]), body: if update::installed() { t("Click to install it") } else { t("Click to see it on GitHub") }.into(), sign: "\u{E896}", app: update::SENDER.into(), ..Default::default() });
+            a.receive();
+        }
         MSG_PICTURE => a.take_file(),
         MSG_REEL => a.take_reel(),
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
@@ -3118,8 +3140,8 @@ fn main() -> Result<()> {
         listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
         with(|a| a.read_bin());
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        if !beside { keys::start(hub, MSG_KEY); SetTimer(Some(hub), TIMER_UPDATE, 60_000, None); } // not at once, so signing in stays quick
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
-        if !beside { keys::start(hub, MSG_KEY); }
 
         let mut m = MSG::default();
         loop {

@@ -516,3 +516,12 @@ Today  •  {} | 今天  •  {} | Oggi  •  {} | Aujourd’hui  •  {}
 {}h {}m | {} 小时 {} 分 | {}h {}m | {} h {}
 AI limits | AI 用量 | Limiti IA | Limites IA
 No limits seen yet | 尚无用量数据 | Nessun limite ancora | Aucune limite connue
+# Updates
+Getting Gumdrop {} | 正在获取 Gumdrop {} | Scarico Gumdrop {} | Téléchargement de Gumdrop {}
+The update did not arrive | 未能获取更新 | L’aggiornamento non è arrivato | La mise à jour n’est pas arrivée
+Gumdrop {} is out | Gumdrop {} 已发布 | È uscito Gumdrop {} | Gumdrop {} est sorti
+Click to install it | 点击安装 | Clicca per installarlo | Cliquez pour l’installer
+Click to see it on GitHub | 点击在 GitHub 上查看 | Clicca per vederlo su GitHub | Cliquez pour le voir sur GitHub
+Update to Gumdrop {} | 更新到 Gumdrop {} | Aggiorna a Gumdrop {} | Passer à Gumdrop {}
+Look for updates | 检查更新 | Cerca aggiornamenti | Chercher les mises à jour
+Asks GitHub a few times a day. You choose when to install | 每天向 GitHub 查询几次，由你决定何时安装 | Chiede a GitHub ogni giorno. Decidi tu quando installare | Demande à GitHub chaque jour. Vous choisissez quand installer

@@ -154,20 +154,36 @@ The bar itself can change too:
 
 ## Install
 
-1. Download the zip from the [latest release](https://github.com/rikocodes/gumdrop/releases/latest) and unpack it to a folder where it can stay.
-2. Start `gumdrop.exe`. Windows may warn you about an unknown publisher, because the app is not signed. **More info**, then **Run anyway**, starts it. With Smart App Control on, Windows blocks it.
+1. Download `gumdrop-setup.exe` from the [latest release](https://github.com/rikocodes/gumdrop/releases/latest) and open it. Windows may warn you about an unknown publisher, because the app is not signed. **More info**, then **Run anyway**, starts it. With Smart App Control on, Windows blocks it.
+2. Leave the box for notifications on if you want to see them, and the login codes in them, in the pill. Windows then asks for an administrator once.
 
 Gumdrop then starts with Windows by itself. To change that, right-click the bar, choose **Settings**, then **Bar**, and use **Start with Windows**. If you made a shortcut in `shell:startup` for an older version, delete it: the switch does not see it.
 
 The Windows taskbar is hidden while Gumdrop runs. To get it back, right-click the bar and choose **Quit and bring back the Windows taskbar**. It also comes back if the bar stops unexpectedly.
 
-Notifications from other apps, and the login codes in them, only show up after one more step. Turn on Developer Mode in Windows settings, then run this in the unpacked folder and start Gumdrop again:
+When a new version is out, the pill tells you. Click it, or right-click the bar and choose **Update to Gumdrop**. To turn this off, use **Look for updates** in **Settings**, **Bar**.
+
+To remove Gumdrop, uninstall it in **Installed apps** in Windows settings. Your settings stay in `%APPDATA%\Gumdrop` until you delete that folder.
+
+<details>
+<summary><b>What the administrator question is for</b></summary>
+
+Windows shows notifications only to apps with a signed package. Gumdrop has a small one, signed with a certificate of its own, and Windows has to trust that certificate first. It goes into this PC's **Trusted People** list. Its private key was made in a throwaway Windows Sandbox and deleted right after signing, so nothing else can be signed with it. `package/sign.ps1` shows how. Uninstalling removes both, and asks for an administrator again.
+
+</details>
+
+<details>
+<summary><b>Without setup</b></summary>
+
+The release also has a zip. Unpack it to a folder where it can stay and start `gumdrop.exe`. It tells you about new versions, but you replace it yourself. For notifications, run this in the unpacked folder and start Gumdrop again:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\package\register.ps1
 ```
 
-To remove Gumdrop, turn off **Start with Windows**, quit it, run the same line with `-Remove` at the end if you used it, and delete the folder and `%APPDATA%\Gumdrop`.
+To remove it, turn off **Start with Windows**, quit it, run the same line with `-Remove` at the end if you used it, and delete the folder.
+
+</details>
 
 ## Your data
 
@@ -178,6 +194,7 @@ The bar goes online only for these:
 - The artist, title and length of the playing song go to [LRCLIB](https://lrclib.net) to find its lyrics.
 - The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather.
 - Calendar links and widget addresses that you add are fetched.
+- GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.
 
 Web searches open in your browser, on Google.
 

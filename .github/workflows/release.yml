@@ -30,11 +30,24 @@ jobs:
           New-Item -ItemType Directory $to, "$to\licenses" | Out-Null
           Copy-Item target\release\gumdrop.exe, LICENSE, README.md $to
           Copy-Item package, examples $to -Recurse
-          Remove-Item "$to\package\gumdrop.manifest"
+          Remove-Item "$to\package\gumdrop.manifest", "$to\package\gumdrop.iss", "$to\package\setup.ps1"
           $crate = Get-ChildItem "$env:USERPROFILE\.cargo\registry\src\*\windows-0.62*" -Directory | Select-Object -First 1
           Copy-Item "$crate\license-mit" "$to\licenses\windows-rs-MIT.txt"
           Compress-Archive $to "out\$name.zip"
           "$((Get-FileHash "out\$name.zip").Hash.ToLower())  $name.zip" | Set-Content "out\$name.zip.sha256"
+      - name: Build setup
+        run: |
+          package\setup.ps1 -Out setup
+          Move-Item setup\gumdrop-setup.exe out
+      - name: Install and uninstall it on a clean PC
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\Gumdrop"
+          $p = Start-Process out\gumdrop-setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /TASKS="notifications"' -PassThru; $null = $p.Handle
+          if (-not $p.WaitForExit(120000) -or $p.ExitCode) { "::error::setup stopped with code $($p.ExitCode)"; exit 1 }
+          Start-Sleep 5
+          if (-not (Get-Process gumdrop -ErrorAction SilentlyContinue | Where-Object Path -eq "$dir\gumdrop.exe")) { '::error::setup did not start it'; exit 1 }
+          Start-Process "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+          if (Test-Path "$dir\gumdrop.exe") { '::error::uninstalling left it there'; exit 1 }
       - name: Start it on a clean PC
         run: |
           Expand-Archive (Get-Item out\*.zip) try
@@ -47,4 +60,4 @@ jobs:
           Stop-Process -Id $p.Id -Force
       - name: Publish
         if: github.ref_type == 'tag'
-        run: gh release create $env:REF (Get-Item out\*.zip, out\*.sha256) --repo $env:GITHUB_REPOSITORY --title "Gumdrop $env:REF" --notes-file "docs/releases/$env:REF.md" --verify-tag
+        run: gh release create $env:REF (Get-Item out\*.zip, out\*.sha256, out\gumdrop-setup.exe) --repo $env:GITHUB_REPOSITORY --title "Gumdrop $env:REF" --notes-file "docs/releases/$env:REF.md" --verify-tag

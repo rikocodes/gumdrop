@@ -24,6 +24,7 @@ try {
   Pick 'Start with Windows*'; Say 'the switch turns on' (Named $set 'Start with Windows, on'); Shot 'startup-on' $set 20
   Say "the entry opens this copy: $(Entry $run $mine)" ((Entry $run $mine) -eq "`"$path`"")
   Pick 'Start with Windows*'; Say 'off again, and the entry is gone' ((Named $set 'Start with Windows, off') -and -not (Entry $run $mine))
+  Say 'it looks for updates' (Named $set 'Look for updates, on'); Pick 'Look for updates*'; Say 'and that can be turned off' ((Named $set 'Look for updates, off') -and (Saved).options -contains 'no updates'); Shot 'updates-off' $set 20
   Pick 'Start with Windows*'; Tap $set 27; Pump 500
   # The way Task Manager switches it off.
   if (-not (Test-Path $allowed)) { [void](New-Item $allowed -Force) }

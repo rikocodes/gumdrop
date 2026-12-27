@@ -18,7 +18,7 @@ pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground,
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Everywhere, Startup, Choice(usize), Brief(usize), Tray(usize) }
+pub enum Flip { Depth, Everywhere, Startup, Updates, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
 enum Row { Head(&'static str), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
@@ -107,6 +107,7 @@ impl Setup {
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
                 v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
                 v.push(Row::Flip(Flip::Startup, t("Start with Windows").into(), t("Gumdrop opens by itself when you sign in"), self.startup));
+                v.push(Row::Flip(Flip::Updates, t("Look for updates").into(), t("Asks GitHub a few times a day. You choose when to install"), !s.has(crate::update::OFF)));
                 v
             }
             _ => {
@@ -251,7 +252,7 @@ impl Setup {
                 c.text(&says(*p, part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);

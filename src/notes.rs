@@ -1,8 +1,8 @@
 //! Notifications from other apps, and the login codes inside them. Nothing is stored or sent anywhere: what was there
 //! before the bar started is read again from Windows, and what Windows drops is dropped here.
 //! Windows lets a listener see only the words of a notification, so there is no way to press its buttons or to answer it.
-use std::sync::{mpsc::*, Arc, Mutex};
-use windows::{core::*, Foundation::TypedEventHandler, UI::Notifications::{Management::*, *}, Win32::{Foundation::*, System::Com::*, UI::WindowsAndMessaging::PostMessageW}};
+use std::sync::{Arc, Mutex};
+use windows::{core::*, UI::Notifications::{Management::*, *}, Win32::{Foundation::*, System::Com::*, UI::WindowsAndMessaging::PostMessageW}};
 
 /// `window` is where a click goes, or 0. `sign` is drawn in front, or a bell when it is empty.
 /// `id` is Windows' number for it, or 0 when it is our own. `app` is who sent it, and `old` ones were there before the bar.
@@ -34,20 +34,24 @@ pub fn start(hub: HWND, msg: u32) -> Inbox {
 fn listen(out: &Inbox, changed: impl Fn()) -> Result<()> {
     let l = UserNotificationListener::Current()?;
     if l.RequestAccessAsync()?.join()? != UserNotificationListenerAccessStatus::Allowed { return Ok(()) }
-    let (tx, rx) = channel();
-    l.NotificationChanged(&TypedEventHandler::new(move |_, a: Ref<UserNotificationChangedEventArgs>| {
-        if let Some(a) = a.as_ref() { let _ = tx.send((a.UserNotificationId()?, a.ChangeKind()? == UserNotificationChangedKind::Added)); }
-        Ok(())
-    }))?;
-    let mut before: Vec<UserNotification> = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?.into_iter().collect();
-    before.sort_by_key(|n| n.CreationTime().map_or(0, |t| t.UniversalTime));
-    out.lock().unwrap().extend(before.iter().filter_map(|n| Some(Note { old: true, ..read(n).ok()? })));
-    changed();
-    while let Ok((id, new)) = rx.recv() {
-        if !new { GONE.lock().unwrap().push(id); changed(); continue }
-        if let Ok(n) = l.GetNotification(id).and_then(|n| read(&n)) { out.lock().unwrap().push(n); changed(); }
+    // Looked at every two seconds. Windows can also tell when one arrives, but on a clean Windows (seen in Windows Sandbox) asking for that
+    // crashes its notification service, and after a few times no app can show notifications until the next sign-in.
+    let mut had: Option<Vec<u32>> = None;
+    loop {
+        if let Ok(all) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|o| o.join()) {
+            let mut all: Vec<(u32, UserNotification)> = all.into_iter().filter_map(|n| Some((n.Id().ok()?, n))).collect();
+            all.sort_by_key(|n| n.1.CreationTime().map_or(0, |t| t.UniversalTime));
+            let ids: Vec<u32> = all.iter().map(|n| n.0).collect();
+            if had.as_ref() != Some(&ids) {
+                let (first, before) = (had.is_none(), had.unwrap_or_default());
+                GONE.lock().unwrap().extend(before.iter().filter(|i| !ids.contains(i)));
+                out.lock().unwrap().extend(all.iter().filter(|n| !before.contains(&n.0)).filter_map(|n| Some(Note { old: first, ..read(&n.1).ok()? })));
+                had = Some(ids);
+                changed();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
-    Ok(())
 }
 fn read(n: &UserNotification) -> Result<Note> {
     let text = n.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?.GetTextElements()?;
