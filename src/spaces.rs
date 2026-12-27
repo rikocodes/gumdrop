@@ -59,9 +59,9 @@ pub fn key(id: &str) -> String {
     }) }.unwrap_or_default();
     format!("{id}|{exe}")
 }
-/// The apps pinned to the Windows taskbar, in their order. Only reads.
-// shortcut: the order comes from a value Microsoft does not document; if it changes, nothing is brought over and pinning by hand still works.
-pub fn pinned() -> Vec<Pin> {
+/// The apps pinned to the Windows taskbar, in their order, and whether Gumdrop up to 0.7.1 failed to see them. Only reads.
+// shortcut: they come from a value Microsoft does not document; if it changes, nothing is brought over and pinning by hand still works.
+pub fn pinned() -> Vec<(Pin, bool)> {
     let mut n = 0u32;
     let place = (HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband"), w!("Favorites"));
     let mut b = vec![];
@@ -70,42 +70,52 @@ pub fn pinned() -> Vec<Pin> {
         b.resize(n as usize, 0u8);
         if RegGetValueW(place.0, place.1, place.2, RRF_RT_REG_BINARY, None, Some(b.as_mut_ptr() as _), Some(&mut n)).is_err() { return vec![] }
     }
-    let folder = std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-    let mut v: Vec<Pin> = vec![];
-    for t in words(&b) {
-        let app = if t.ends_with(".lnk") {
-            let file = folder.join(t.rsplit('\\').next().unwrap_or(&t));
-            if !file.is_file() { continue }
-            let read = |k: *const PROPERTYKEY| unsafe { SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(file.as_path()), None).and_then(|i| { let p = i.GetString(k)?; let s = p.to_string(); CoTaskMemFree(Some(p.0 as _)); Ok(s?) }) }.unwrap_or_default();
-            format!("{}|{}", read(&PKEY_AppUserModel_ID), read(&PKEY_Link_TargetParsingPath))
-        } else { key(&t) };
-        if app.len() < 3 || v.iter().any(|p| same(&p.app, &app)) { continue }
-        let name = if t.ends_with(".lnk") { t.rsplit('\\').next().unwrap_or(&t).trim_end_matches(".lnk").into() } else { name(&app) };
-        if t.ends_with(".lnk") || name != t { v.push(Pin { app, name, folder: 0 }); }
+    let mut v: Vec<(Pin, bool)> = vec![];
+    for one in entries(&b) {
+        let Some((pin, missed)) = read_pin(one) else { continue };
+        // shortcut: two pins of one program that Windows gives no names of their own count as one, like their windows do.
+        if !v.iter().any(|p| same(&p.0.app, &pin.app)) { v.push((pin, missed)); }
     }
     v
 }
-/// Shortcut names and Store app names inside a block of bytes, in order and once each.
-fn words(b: &[u8]) -> Vec<String> {
-    let mut found: Vec<(usize, String)> = vec![];
-    for start in [0, 1] {
-        let units: Vec<u16> = b.get(start..).unwrap_or(&[]).chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect();
-        let mut at = 0;
-        for run in units.split(|u| *u < 32) {
-            if let Ok(t) = String::from_utf16(run) {
-                // Bytes in front of a Store name can read as one more letter, so only its tail counts.
-                let tail = t.rsplit(|c: char| !c.is_ascii_alphanumeric() && !"._-!".contains(c)).next().unwrap_or("");
-                let store = tail.split_once('!').is_some_and(|(a, b)| a.contains('_') && !b.is_empty());
-                let t = if store { tail.to_string() } else { t };
-                if t.ends_with(".lnk") && t.len() > 4 || store { found.push((start + at * 2, t)); }
-            }
-            at += run.len() + 1;
+/// A shortcut file, or an entry of the Start menu. None when what it opens is gone.
+fn read_pin(one: &[u8]) -> Option<(Pin, bool)> {
+    let item: IShellItem2 = unsafe { SHCreateItemFromIDList(one.as_ptr() as _) }.ok()?;
+    let read = |p: Result<PWSTR>| unsafe { let p = p?; let s = p.to_string(); CoTaskMemFree(Some(p.0 as _)); Result::Ok(s?) };
+    let value = |k: *const PROPERTYKEY| read(unsafe { item.GetString(k) }).unwrap_or_default();
+    let id = value(&PKEY_AppUserModel_ID);
+    let (app, missed) = match read(unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }) {
+        Ok(file) => {
+            let file = std::path::Path::new(&file);
+            if !file.is_file() { return None }
+            // The shortcut of File Explorer names no program, but its windows do.
+            let exe = if id == "Microsoft.Windows.Explorer" { format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into())) } else { value(&PKEY_Link_TargetParsingPath) };
+            (format!("{id}|{exe}"), hidden(one, &file.file_name()?.to_string_lossy()))
         }
+        Err(_) => {
+            unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(format!("shell:AppsFolder\\{id}")), None) }.ok()?;
+            (key(&id), !id.split_once('!').is_some_and(|i| i.0.contains('_')))
+        }
+    };
+    if app.len() < 3 { return None }
+    Some((Pin { app, name: read(unsafe { item.GetDisplayName(SIGDN_NORMALDISPLAY) }).ok()?, folder: 0 }, missed))
+}
+/// The items in the value: each is a zero, its length, and the list of ids that Windows' own functions take.
+fn entries(b: &[u8]) -> Vec<&[u8]> {
+    // Windows trusts the lengths inside the list, so they are followed to its end first.
+    let whole = |l: &[u8]| { let mut at = 0; loop { match l.get(at..at + 2).map(|n| u16::from_le_bytes([n[0], n[1]]) as usize) { Some(0) => return at > 0, Some(n) if n > 1 => at += n, _ => return false } } };
+    let (mut v, mut rest) = (vec![], b);
+    while let [0, a, b, c, d, tail @ ..] = rest {
+        let Some((one, next)) = tail.split_at_checked(u32::from_le_bytes([*a, *b, *c, *d]) as usize) else { break };
+        if whole(one) { v.push(one); }
+        rest = next;
     }
-    found.sort();
-    let mut once: Vec<String> = vec![];
-    for (_, t) in found { if !once.contains(&t) { once.push(t); } }
-    once
+    v
+}
+/// Older versions searched for the file name, and lost it when the number in front of it happened to read as a letter.
+fn hidden(one: &[u8], file: &str) -> bool {
+    let name: Vec<u8> = file.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    !one.windows(name.len() + 2).any(|w| w[2..] == name && u16::from_le_bytes([w[0], w[1]]) < 32)
 }
 pub fn launch(app: &str, show: SHOW_WINDOW_CMD) { start(app, w!("open"), show); }
 /// Windows asks first. An app that has no such form just opens nothing.
@@ -129,13 +139,17 @@ mod tests {
         assert!(same(r"id|C:\a.exe", r"|C:\2\a.exe") && !same("id|", r"|C:\a.exe"));
         assert!(!same("one|C:\\web.exe", "two|C:\\web.exe") && !same("|a.exe", "|b.exe"));
     }
-    #[test] fn names_in_bytes() {
-        let wide = |s: &str| s.encode_utf16().flat_map(u16::to_le_bytes).chain([0, 0]).collect::<Vec<u8>>();
-        let b = [vec![7], wide("Google Chrome.lnk"), vec![0, 1, 2], wide("5319275A.Chat_cv1g!App"), wide("no!t this"), wide("Google Chrome.lnk")].concat();
-        assert_eq!(words(&b), ["Google Chrome.lnk", "5319275A.Chat_cv1g!App"]);
+    #[test] fn pins_in_bytes() {
+        let list = |file: &str, before: u32| { let w: Vec<u8> = before.to_le_bytes().into_iter().chain(file.encode_utf16().chain([0]).flat_map(u16::to_le_bytes)).collect(); [&(w.len() as u16 + 2).to_le_bytes()[..], &w, &[0, 0]].concat() };
+        let entry = |l: &[u8]| [&[0][..], &(l.len() as u32).to_le_bytes(), l].concat();
+        // The numbers Windows wrote in front of these on a real PC.
+        let (a, b, broken) = (list("Discord.lnk", 0x159641), list("Figma.lnk", 0x118A3C4), [9, 0, 1, 0]);
+        assert_eq!(entries(&[entry(&a), entry(&broken), entry(&b), vec![255]].concat()), [&a[..], &b[..]]);
+        assert_eq!(entries(&[entry(&a), vec![0, 255, 255, 0, 0, 1]].concat()), [&a[..]]);
+        assert!(entries(&[]).is_empty() && !hidden(&a, "Discord.lnk") && hidden(&b, "Figma.lnk"));
     }
     /// Only reads. cargo test pinned -- --ignored --nocapture
-    #[test] #[ignore] fn pinned_on_this_pc() { unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); } for p in pinned() { println!("{} = {}", p.name, p.app); } }
+    #[test] #[ignore] fn pinned_on_this_pc() { unsafe { let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED); } for (p, missed) in pinned() { println!("{} = {}{}", p.name, p.app, if missed { ", new" } else { "" }); } }
     #[test] fn pairing() {
         let p = |a: &str, t: &str| Placed { app: a.into(), title: t.into(), ..Default::default() };
         let w = |n: isize, a: &str, t: &str| (HWND(n as _), a.to_string(), t.to_string());

@@ -2307,7 +2307,7 @@ impl App {
     }
     /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
     fn wear(&mut self, new: store::Settings) {
-        self.settings = store::Settings { saver: self.settings.saver, brought: true, ..new };
+        self.settings = store::Settings { saver: self.settings.saver, brought: true, mended: true, ..new };
         self.edge = self.settings.edge;
         self.icons.clear();
         self.saved();
@@ -3219,10 +3219,10 @@ fn main() -> Result<()> {
         words::follow(&settings);
         startup::follow();
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
-        if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {
-            for p in spaces::pinned() { if !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
-            startup::first();
-            settings.brought = true;
+        if !(settings.brought && settings.mended) && std::env::var_os("GUMDROP_HOME").is_none() {
+            for (p, missed) in spaces::pinned() { if (missed || !settings.brought) && !settings.apps.iter().any(|a| spaces::same(&a.app, &p.app)) { settings.apps.push(p); } }
+            if !settings.brought { startup::first(); }
+            (settings.brought, settings.mended) = (true, true);
             settings.save();
         }
         let inbox = notes::start(hub, MSG_NOTE);
