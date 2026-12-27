@@ -259,6 +259,7 @@ On battery | 使用电池 | A batteria | Sur batterie
 Folder | 文件夹 | Cartella | Dossier
 Closed | 已关闭 | Chiusa | Fermée
 Search “clock London” to pick a place | 搜索“时钟 London”来选择地点 | Cerca “orologio London” per scegliere un posto | Cherchez « horloge London » pour choisir un lieu
+Not everything fits in the bar on this screen | 此屏幕的任务栏放不下所有内容 | Non tutto entra nella barra su questo schermo | Tout ne tient pas dans la barre sur cet écran
 Pictures | 图片 | Immagini | Images
 That picture can’t be read | 无法读取该图片 | Non riesco a leggere quell’immagine | Cette image ne peut pas être lue
 That picture can’t be copied | 无法复制该图片 | Non riesco a copiare quell’immagine | Cette image ne peut pas être copiée
