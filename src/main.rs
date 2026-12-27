@@ -87,10 +87,13 @@ const TIMER_SECOND: usize = 13;
 const TIMER_REEL: usize = 14;
 const TIMER_FRAME: usize = 15;
 const TIMER_JOIN: usize = 16;
+const TIMER_BIN: usize = 17;
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const MSG_PICTURE: u32 = WM_APP + 11;
 const MSG_REEL: u32 = WM_APP + 12;
+const MSG_BIN: u32 = WM_APP + 13; // something in the Recycle Bin changed
+const MSG_BINNED: u32 = WM_APP + 14; // and what is in it now
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
 const SONG: f32 = day::HEAD - 8.; // how far down the music starts in the open pill
@@ -102,7 +105,7 @@ const KEEP: usize = 20; // notes you can scroll back through
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Apps, Pill, Clock }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { Start, Desks, App(usize), More, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
+enum Hit { Start, Desks, App(usize), More, Bin, Tray(usize), Language, Status, Clock, Desktop, Previous, Toggle, Next, Shuffle, Repeat, Seek, Row(Row), Number(usize), None }
 /// One place in the apps island: a pinned app that is not running here, a window, or a folder of pinned apps.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Slot { Pin(usize), Win(usize), Folder(u32) }
@@ -143,6 +146,7 @@ struct App {
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
+    bin: (i64, i64), // how many things are in the Recycle Bin, and their size
     opening: Vec<(store::Placed, Instant)>, // windows a workspace is still waiting for
 }
 /// A reading in its own small island: `lead` is the room for its picture, `text` and `more` how wide the words are.
@@ -298,11 +302,14 @@ impl App {
         self.names.borrow_mut().entry(app.into()).or_insert_with(|| spaces::name(app)).clone()
     }
     fn base(&self) -> f32 { 4. + SLOT * if self.settings.has("desktops") { 2. } else { 1. } }
+    fn bin_room(&self) -> f32 { if self.settings.has("bin") { SLOT } else { 0. } }
+    /// What the Recycle Bin holds, in words.
+    fn binned(&self) -> String { match self.bin { (0, _) => "Recycle Bin is empty".into(), (n, size) => format!("Recycle Bin  \u{2022}  {n} item{}, {}", if n == 1 { "" } else { "s" }, shell::bytes(size)) } }
     /// The icons there is room for, and how many more there are.
     fn shown(&self, b: usize) -> (Vec<Item>, usize) {
         let (mut v, b) = (self.items(b), &self.bars[b]);
         let half = if self.edge.side() { b.area.bottom - b.area.top } else { b.area.right - b.area.left } as f32 / b.scale / 2.;
-        let n = fits(self.base(), &v, half - if self.edge.side() { HEIGHT } else { OPEN.0 } / 2. - GAP * 2.);
+        let n = fits(self.base(), &v, half - self.bin_room() - if self.edge.side() { HEIGHT } else { OPEN.0 } / 2. - GAP * 2.);
         let extra = v.len() - n;
         v.truncate(n);
         (v, extra)
@@ -317,6 +324,7 @@ impl App {
             if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Folder(f) => self.named(f).map_or(String::new(), |n| format!("{n}  \u{2022}  ")) + &self.inside(&i.apps), Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (format!("{}  \u{2022}  {} of {}", self.desks.names[self.desks.at], self.desks.at + 1, self.desks.names.len()), Lead::Name) }
+        if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Bin { return (self.binned(), Lead::Name) }
         if let (Some((b, Kind::Clock)), Hit::Tray(i)) = (self.find(self.hover.0), self.hover.1) { if let (true, Some(t)) = (b == bar, self.kept.get(i).and_then(|k| k.0.tip.lines().next()).filter(|t| !t.is_empty())) { return (t.into(), Lead::Name) } }
         if self.drop_here { return ("Drop to keep it here".into(), Lead::Sign("\u{E896}")) }
         if let Some((t, sign)) = &self.told { return (t.clone(), Lead::Sign(sign)) }
@@ -521,7 +529,7 @@ impl App {
             Kind::Apps => {
                 let base = self.base();
                 (apps, extra) = self.shown(i);
-                let long = self.canvas.motion.to(WIDE, 0, seat(base, &apps, apps.len()) + 4. + if extra > 0 { SLOT } else { 0. }, GLIDE);
+                let long = self.canvas.motion.to(WIDE, 0, seat(base, &apps, apps.len()) + 4. + if extra > 0 { SLOT } else { 0. } + self.bin_room(), GLIDE);
                 if side { (GAP, HEIGHT, long) } else { (GAP, long, HEIGHT) }
             }
             Kind::Pill => {
@@ -562,6 +570,7 @@ impl App {
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
         self.canvas.fade = 1. - away;
+        let bin = self.settings.has("bin").then_some(self.bin.0 > 0);
         let (base, desks) = (self.base(), self.settings.has("desktops").then_some(&self.desks));
         let r = self.canvas.paint(h, at, LIP, s, |c| {
             // Too faint to see, but it makes the edge of the screen part of the island, so a click there still lands.
@@ -589,7 +598,8 @@ impl App {
                     let front = apps.iter().position(|a| a.windows.contains(&active));
                     c.glow(ACTIVE, front.map(plate), 12., pal.accent, 0.16)?;
                     let last = seat(base, &apps, apps.len());
-                    c.glow(HOVER, match hit { Hit::Start => Some(under(4., SLOT)), Hit::Desks => Some(under(4. + SLOT, SLOT)), Hit::More => Some(under(last, SLOT)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
+                    let end = last + if extra > 0 { SLOT } else { 0. };
+                    c.glow(HOVER, match hit { Hit::Start => Some(under(4., SLOT)), Hit::Desks => Some(under(4. + SLOT, SLOT)), Hit::More => Some(under(last, SLOT)), Hit::Bin => Some(under(end, SLOT)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
                     let busy = |a: &Item| a.windows.iter().find_map(|w| signs.get(&(w.0 as isize)).filter(|s| s.state != tray::STILL));
                     c.glow(LINE, front.filter(|n| busy(&apps[*n]).is_none()).map(|n| { let (x, y) = spot(seat(base, &apps, n)); rect(x + 15., y + 35.5, 14., 2.5) }), 1.25, pal.accent, 1.)?;
                     let k = press(c, 0, pressed == Hit::Start);
@@ -660,6 +670,13 @@ impl App {
                     }
                     if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { let k = c.motion.to(JOIN, -1, onto.is_some() as u8 as f32, GLIDE); one(c, a.id, &a.app, &a.apps, d.x, 1.15 - 0.45 * k, 1., false, badge(a))?; }
                     if extra > 0 { let k = press(c, 1, pressed == Hit::More); let (x, y) = spot(last); c.moved(k, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(x, y, SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
+                    if let Some(full) = bin {
+                        let (k, (x, y)) = (press(c, 3, pressed == Hit::Bin), spot(c.motion.to(SEAT, 3, end, GLIDE)));
+                        let up = c.motion.to(LIFT, 3, (hit == Hit::Bin) as u8 as f32, GLIDE);
+                        c.moved(k * (1. + up * 0.07), (x + SLOT / 2., y + MID), (0., -up * 1.5), 1., |c| c.text("\u{E74D}", rect(x, y + 5., SLOT, 32.), Font { size: 17., icons: true, centre: true, bold: false }, WHITE, 0.92))?;
+                        let there = c.motion.to(MARK, 3, full as u8 as f32, TOUCH);
+                        if there > 0.02 { c.dot(x + SLOT / 2., y + 36.75, 0., there, pal.accent, there)?; }
+                    }
                 }
                 // The same things under each other.
                 Kind::Clock if side => {
@@ -1057,7 +1074,7 @@ impl App {
         match kind {
             Kind::Apps if v < 4. + SLOT => Hit::Start,
             Kind::Apps if v < self.base() => Hit::Desks,
-            Kind::Apps => { let ((on, extra), base) = (self.shown(b), self.base()); (0..on.len()).find(|n| v < seat(base, &on, n + 1)).map_or(if extra > 0 { Hit::More } else { Hit::None }, Hit::App) }
+            Kind::Apps => { let ((on, extra), base) = (self.shown(b), self.base()); let last = seat(base, &on, on.len()); (0..on.len()).find(|n| v < seat(base, &on, n + 1)).map_or(if extra > 0 && v < last + SLOT { Hit::More } else if self.settings.has("bin") { Hit::Bin } else { Hit::None }, Hit::App) }
             Kind::Clock if v < self.lead(h) => {
                 let mut end = 0.;
                 self.numbers.iter().position(|n| { end += self.spread(h, n); v < end }).map_or(Hit::None, Hit::Number)
@@ -1223,6 +1240,7 @@ impl App {
             Hit::Desks => desks::view(),
             Hit::Tray(i) => if let Some(k) = self.kept.get(i) { k.0.left() },
             Hit::More => self.toggle_panel(h, panel::Page::Apps),
+            Hit::Bin => search::run(&search::Action::Open("shell:RecycleBinFolder".into())),
             Hit::Language => self.toggle_panel(h, panel::Page::Languages),
             Hit::Status => self.toggle_panel(h, panel::Page::Main),
             Hit::Desktop => shell::toggle_desktop(),
@@ -1300,6 +1318,7 @@ impl App {
                     v.push((Hit::App(n), name, r(seat(base, &on, n), i.wide())));
                 }
                 if extra > 0 { v.push((Hit::More, format!("{extra} more apps"), r(seat(base, &on, on.len()), SLOT))); }
+                if self.settings.has("bin") { v.push((Hit::Bin, self.binned(), r(seat(base, &on, on.len()) + if extra > 0 { SLOT } else { 0. }, SLOT))); }
                 v
             }
             Kind::Pill => {
@@ -1566,6 +1585,7 @@ impl App {
     fn under(&self, h: HWND, hit: Hit) -> Under {
         match (hit, self.find(h)) {
             (Hit::Start, _) => Under::Start,
+            (Hit::Bin, _) => Under::Bin(self.bin.0 > 0),
             (Hit::Desks, _) => Under::Desks(self.desks.clone()),
             (Hit::App(n), Some((b, _))) => self.items(b).get(n).map_or(Under::Nothing, |i| if i.apps.is_empty() { Under::App(i.clone(), self.windows_of(i).iter().map(|w| w.hwnd).collect()) } else { Under::Folder(if let Slot::Folder(f) = i.slot { f } else { 0 }, i.apps.clone()) }),
             (Hit::Row(Row::File(i)), _) => self.settings.stash.get(i).map_or(Under::Nothing, |p| Under::File(p.clone())),
@@ -2164,7 +2184,16 @@ impl App {
     fn only_on(&mut self, screen: String) { self.settings.screen = screen; self.saved(); let _ = self.build(); }
     fn resize(&mut self, size: u32) { self.settings.size = size; self.saved(); self.icons.clear(); let _ = self.build(); } // icons are read again, so they stay sharp
     fn everywhere(&mut self) { self.settings.everywhere ^= true; self.saved(); self.refresh(); }
-    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    /// Asks what is in the Recycle Bin. Off this thread, because it can be big.
+    fn read_bin(&self) {
+        if !self.settings.has("bin") { return }
+        let to = self.control.0 as usize;
+        std::thread::spawn(move || unsafe {
+            let mut i = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+            if SHQueryRecycleBinW(None, &mut i).is_ok() { let _ = PostMessageW(Some(HWND(to as _)), MSG_BINNED, WPARAM(i.i64NumItems as usize), LPARAM(i.i64Size as isize)); }
+        });
+    }
     fn keep_icon(&mut self, p: String) { let t = &mut self.settings.tray; if t.contains(&p) { t.retain(|t| *t != p) } else { t.push(p) } self.saved(); self.read_kept(); }
 
     // ---- Workspaces ----
@@ -2406,11 +2435,11 @@ static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Asks for a message when the mouse leaves. A test only sends messages, and the real mouse is somewhere else then.
 fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } } }
-enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start, Desks(desks::Desks), Nothing }
+enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start, Desks(desks::Desks), Bin(bool), Nothing }
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> HSTRING { let t: String = s.chars().take(48).collect(); HSTRING::from(format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" })) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, PCWSTR); 7] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings")), ("maximised", w!("Hide the bar only while a window is maximised"))];
+const CHOICES: [(&str, PCWSTR); 8] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings")), ("maximised", w!("Hide the bar only while a window is maximised")), ("bin", w!("Recycle Bin"))];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
@@ -2483,6 +2512,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 add(m, 16, w!("New desktop"));
                 if d.names.len() > 1 { add(m, 17, w!("Close this desktop")); }
             }
+            Under::Bin(full) => { let _ = AppendMenuW(m, if *full { MF_STRING } else { MF_GRAYED }, 39, w!("Empty Recycle Bin")); }
             Under::Nothing => {}
         }
         // The bar's own choices step aside for what was clicked.
@@ -2496,7 +2526,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, w!("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
-            for i in 1..4 { choice(looks, i); }
+            for i in [1, 2, 3, 7] { choice(looks, i); }
             if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, w!("Show open apps on every screen")); }
             let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, w!("App icons"));
         }
@@ -2536,6 +2566,8 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (4, Under::File(p)) => { ShellExecuteW(None, None, w!("explorer.exe"), &HSTRING::from(format!("/select,\"{p}\"")), None, SW_SHOWNORMAL); }
             (5, Under::File(p)) => { with(|a| a.unkeep(&p)); }
             (6, _) => { with(App::everywhere); }
+            // Windows asks first. On a thread, because a full one takes a while.
+            (39, Under::Bin(_)) => { std::thread::spawn(|| { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); let _ = SHEmptyRecycleBinW(None, None, 0); }); }
             (n, _) if (PLACE..PLACE + 4).contains(&(n as usize)) => { with(|a| a.stand(store::EDGES[n as usize - PLACE].0)); }
             (n, _) if (SCREEN..=SCREEN + all.len()).contains(&(n as usize)) => { with(|a| a.only_on((n as usize - SCREEN).checked_sub(1).map(|i| all[i].0.clone()).unwrap_or_default())); }
             (n @ 10..=13, _) => { with(|a| a.resize(SIZES[n as usize - 10].0)); }
@@ -2602,7 +2634,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
+            TIMER_CLOCK => { a.read_bin(); a.read_language(); a.read_numbers(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
@@ -2619,6 +2651,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_AWAY => a.leave_edge(),
             TIMER_REEL => a.next_frame(),
             TIMER_JOIN => a.rested(),
+            TIMER_BIN => { let _ = KillTimer(Some(h), TIMER_BIN); a.read_bin(); }
             TIMER_FRAME => if a.moving || a.canvas.motion.awake() { a.animate(); a.step(); },
             TIMER_SECOND => { a.draw_all(Kind::Clock); a.arm_second(); }
             _ => {}
@@ -2640,6 +2673,9 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         // Programs copy in several steps, so wait until they are done.
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
+        // Deleting many files says so for each of them.
+        MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
+        MSG_BINNED => if a.bin != (w.0 as i64, l.0 as i64) { a.bin = (w.0 as i64, l.0 as i64); a.draw_all(Kind::Apps); a.say(); },
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
         // Now, and not in the hook, because there the key has not changed anything yet.
         MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on" } else { "Caps Lock is off" }.into(), "\u{E752}"),
@@ -2909,7 +2945,7 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
@@ -2925,6 +2961,8 @@ fn main() -> Result<()> {
         windows::Win32::UI::Accessibility::SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, None, Some(parked), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         let _ = AddClipboardFormatListener(hub);
         desks::watch(hub, MSG_DESKS);
+        shell::watch_bin(hub, MSG_BIN);
+        with(|a| a.read_bin());
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); }
 
