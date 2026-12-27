@@ -108,6 +108,9 @@ const TIMER_FRAME: usize = 15;
 const TIMER_UPDATE: usize = 18;
 const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
+const TIMER_AWAKE: usize = 30;
+const TIMER_SHUT: usize = 31; // whether a window that went away was really closed
+const BRIEF: Duration = Duration::from_secs(5); // a window that was there for less was not one you worked in
 const MSG_SHOT: u32 = WM_APP + 16; // a copied picture is ready
 const MSG_USED: u32 = WM_APP + 15; // an app started or stopped using the microphone or the camera
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
@@ -170,7 +173,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, reopen: Option<String>, seen: HashMap<isize, Instant>, shut: Vec<(HWND, String)>, /* the closed app that the pill offers, since when each window is there, and the ones that just went away */ card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, slide: Option<Slide>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -422,12 +425,19 @@ impl App {
     fn rows(&self, bar: usize) -> (Vec<(Row, Rect)>, f32) {
         let b = &self.bars[bar];
         let room = (b.area.bottom - b.area.top) as f32 / b.scale - GAP * 4.;
-        let s = day::Shape { files: self.settings.stash.len(), song: if self.track.is_some() { SONG + OPEN.1 } else { 0. }, notes: self.notes.len(), counting: self.timer.is_some(), focus: self.focus, tight: false };
+        let s = day::Shape { files: self.settings.stash.len(), song: if self.track.is_some() { SONG + OPEN.1 } else { 0. }, notes: self.notes.len(), counting: self.timer.is_some(), focus: self.focus, mic: self.microphone(), tight: false };
         let r = self.day.rows(s, OPEN.0);
         if r.1 <= room { r } else { self.day.rows(day::Shape { tight: true, ..s }, OPEN.0) }
     }
     /// The signs for a microphone and a camera that are in use.
-    fn listening(&self) -> Vec<&'static str> { [(false, "\u{E720}"), (true, "\u{E722}")].into_iter().filter(|s| self.used.iter().any(|u| u.0 == s.0)).map(|s| s.1).chain(self.settings.has("quiet").then_some("\u{E7ED}")).collect() }
+    fn listening(&self) -> Vec<&'static str> {
+        let s = &self.panel.status;
+        [(false, if s.mic == Some(true) { day::MUTED } else { "\u{E720}" }), (true, "\u{E722}")].into_iter().filter(|i| self.used.iter().any(|u| u.0 == i.0) || !i.0 && s.hushed).map(|i| i.1)
+            .chain(self.settings.has("quiet").then_some("\u{E7ED}")).chain(self.panel.awake.map(|_| panel::CUP)).collect()
+    }
+    /// The open pill has a button for the microphone while an app listens, or while the bar keeps it silent.
+    fn microphone(&self) -> bool { self.panel.status.mic.is_some() && (self.panel.status.hushed || self.used.iter().any(|u| !u.0)) }
+    fn toggle_microphone(&self) { let _ = self.control_status.send(status::Cmd::Microphone(self.panel.status.mic == Some(false))); }
     fn counting(&self) -> &'static str { if self.focus { t("Focus") } else if self.up { t("Stopwatch") } else { t("Timer") } }
     fn read_used(&mut self, first: bool) {
         let new: Vec<_> = listen::now().into_iter().map(|(camera, app)| (camera, self.user(&app))).collect();
@@ -597,6 +607,11 @@ impl App {
         next.extend(now.into_iter().rev().filter(|n| !self.windows.iter().any(|w| w.hwnd == n.hwnd)));
         self.settle(&next);
         let before: Vec<Vec<Item>> = (0..self.bars.len()).map(|b| self.items(b)).collect();
+        for w in &next { self.seen.entry(w.hwnd.0 as isize).or_insert_with(Instant::now); }
+        for w in self.windows.iter().filter(|w| !next.iter().any(|n| n.hwnd == w.hwnd)) {
+            if self.seen.remove(&(w.hwnd.0 as isize)).is_some_and(|t| t.elapsed() > BRIEF) { self.shut.push((w.hwnd, w.app.clone())); }
+        }
+        if !self.shut.is_empty() { unsafe { SetTimer(Some(self.control), TIMER_SHUT, 400, None); } }
         self.windows = next;
         let after: Vec<Vec<Item>> = (0..self.bars.len()).map(|b| self.items(b)).collect();
         for (b, old) in before.iter().enumerate() {
@@ -700,7 +715,7 @@ impl App {
         let frame = self.reel.get(self.shown).filter(|_| kind == Kind::Pill).map(|f| f.0.clone());
         let picture = &self.picture;
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
-        let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus, counting: self.counting(), used: &using };
+        let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus, counting: self.counting(), used: &using, muted: self.panel.status.mic == Some(true) };
         let (signs, badges) = (&self.signs, &self.badges);
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
@@ -1471,7 +1486,10 @@ impl App {
             }
             Hit::None => {
                 if self.find(h).is_some_and(|f| f.1 == Kind::Pill && self.carded(f.0)) { return self.hush() }
-                if self.told.is_some() { return }
+                if self.told.is_some() {
+                    if let Some(app) = self.reopen.take() { std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } spaces::launch(&app, SW_SHOWNORMAL) }); self.hush(); }
+                    return
+                }
                 if let Some(n) = self.note.take() { self.open_note(n); } else { self.rang = false; self.focus = self.focus && self.timer.is_some(); }
                 self.say();
             }
@@ -1524,7 +1542,8 @@ impl App {
             Kind::Pill => {
                 let at = |id| self.canvas.motion.at_in(h.0 as isize, id, 0);
                 let using = listen::says(&self.used);
-                let mut v = vec![(Hit::None, [self.message(b).0, using].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  \u{2022}  "), rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)))];
+                let state = |on, says: &'static str| if on { t(says) } else { "" }.to_string();
+                let mut v = vec![(Hit::None, [self.message(b).0, using, state(self.microphone() && self.panel.status.mic == Some(true), "Microphone muted"), state(self.panel.awake.is_some(), "The PC stays awake")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  \u{2022}  "), rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)))];
                 if let (true, Some(t)) = (self.open == Some(h), &self.track) { v.extend(Self::buttons(t).into_iter().map(|(r, hit, _, name, _)| (hit, name.to_string(), r))); }
                 v
             }
@@ -1680,12 +1699,24 @@ impl App {
     }
     fn close_window(&mut self, h: HWND) { if !shell::close(h) { self.tell(t("Windows does not let me close that one").into()); } }
 
+    /// Offers an app whose last window closed. One that only hides beside the clock keeps its window.
+    fn offer(&mut self) {
+        unsafe { let _ = KillTimer(Some(self.control), TIMER_SHUT); }
+        let there = |app: &str| !matches!(std::path::Path::new(app.split_once('|').map_or("", |a| a.1)).try_exists(), Ok(false)); // an uninstaller removes itself
+        let Some((_, app)) = std::mem::take(&mut self.shut).into_iter().rev().find(|(h, app)| !unsafe { IsWindow(Some(*h)).as_bool() } && !self.windows.iter().any(|w| spaces::same(&w.app, app)) && there(app)) else { return };
+        if self.note.is_some() || self.rang { return } // as in mention
+        self.tell_with(f("{} closed  \u{2022}  Click to reopen", &[&self.app_name(&app)]), "\u{E7A7}");
+        self.reopen = Some(app);
+        self.arm_note(5_000);
+    }
+
     // ---- The open pill ----
     fn use_row(&mut self, h: HWND, row: Row) {
         match row {
             Row::Timer(m) => self.start_timer(Duration::from_secs(m as u64 * 60)),
             Row::Stop => self.stop_timer(),
             Row::Focus => self.start_focus(Duration::from_secs(FOCUS)),
+            Row::Mic => self.toggle_microphone(),
             Row::Notes => self.day.list ^= true,
             Row::Layouts => { self.set_open(None); if self.searching.is_none() { self.toggle_search(); } self.search.ask(&words::begin("workspace ")); return self.draw_search() }
             Row::WeekDay(d) => { self.day.day = d; let e = self.board_data.lock().unwrap(); self.day.next(e.events(), calendar::now()); }
@@ -1800,7 +1831,7 @@ impl App {
     // ---- Messages ----
     /// A short answer to something you just did.
     fn tell(&mut self, s: String) { self.tell_with(s, "\u{E73E}"); }
-    fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.card = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
+    fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.card = None; self.reopen = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
     /// What a device says about itself. Earbuds show themselves too.
     fn present(&mut self, d: &blue::Device) {
         self.tell_with(d.says(), d.sign);
@@ -1865,7 +1896,7 @@ impl App {
     }
     /// Nobody would miss the bar for a few seconds, and nothing that only it remembers is lost.
     fn free(&self) -> bool {
-        self.timer.is_none() && !self.rang && !pad::shown() && (shell::locked() || usage::away() && self.playing().is_none() && self.used.is_empty() && !self.bars.iter().any(|b| b.covered))
+        self.timer.is_none() && self.panel.awake.is_none() && !self.rang && !pad::shown() && (shell::locked() || usage::away() && self.playing().is_none() && self.used.is_empty() && !self.bars.iter().any(|b| b.covered))
     }
     /// Once a minute.
     fn update_alone(&mut self) {
@@ -2160,6 +2191,7 @@ impl App {
         let changed = matches!((&self.heard, &heard), (Some(a), Some(b)) if a.0 == b.0 && a != b) && self.panel.open.is_none();
         self.heard = heard;
         if let (true, Some((_, v, muted))) = (changed, &self.heard) { self.mention(if *muted { t("Muted").into() } else { f("Volume {}%", &[&v]) }, panel::speaker(&self.panel.status)); }
+        if (old.mic, old.hushed) != (self.panel.status.mic, self.panel.status.hushed) { self.say(); }
         self.take_volume();
         self.meter = None; // the speakers may be others now
         self.arm_sound();
@@ -2174,6 +2206,11 @@ impl App {
             panel::Hit::Volume(v) => { self.panel.status.volume = Some(v); self.panel.status.muted = v <= 0.; Volume(v) }
             panel::Hit::Brightness(v) => { self.panel.status.brightness.insert(m, v); Brightness(m, v) }
             panel::Hit::Mute => Mute,
+            // The one that is on turns it off, and so does the rest of the tile.
+            panel::Hit::Awake(i) => {
+                let now = self.panel.awake;
+                return self.keep_awake(match i { 0 if now.is_some() => None, 1 if matches!(now, Some(Some(_))) => None, 2 if now == Some(None) => None, 1 => Some(60), _ => Some(0) })
+            }
             panel::Hit::Level(k, v) => { if let Some(a) = self.voice(k) { (a.volume, a.muted) = (v, v <= 0.); } Level(k, v) }
             panel::Hit::Quiet(k) => { let Some(a) = self.voice(k) else { return }; a.muted = !a.muted; Quiet(k, a.muted) }
             panel::Hit::Bluetooth => return self.panel_page(panel::Page::Devices),
@@ -2203,6 +2240,19 @@ impl App {
             _ => return,
         };
         let _ = self.control_status.send(c);
+        self.draw_panel();
+    }
+
+    /// Keeps the PC from sleeping for this many minutes, with 0 until you turn it off. The screen may still go dark.
+    fn keep_awake(&mut self, minutes: Option<i64>) {
+        use windows::Win32::System::Power::*;
+        self.panel.awake = minutes.map(|m| (m > 0).then(|| calendar::now() + m));
+        unsafe {
+            // It ends with this thread too, so the PC never stays awake without the bar.
+            SetThreadExecutionState(if minutes.is_some() { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+            match minutes { Some(m) if m > 0 => { SetTimer(Some(self.control), TIMER_AWAKE, m as u32 * 60_000, None); } _ => { let _ = KillTimer(Some(self.control), TIMER_AWAKE); } }
+        }
+        self.say();
         self.draw_panel();
     }
 
@@ -2626,6 +2676,7 @@ impl App {
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
         self.search.bar = self.settings.bar.clone();
         self.search.quiet = self.settings.has("quiet");
+        (self.search.awake, self.search.mic) = (self.panel.awake.is_some(), self.panel.status.mic);
         self.search.time = self.usage.as_ref().map(|u| ((0..7).map(|d| u.day(d)).collect(), u.apps().into_iter().map(|(a, s)| (self.app_name(&a), a, s)).collect()));
         self.search.pins = self.settings.apps.iter().take(12).cloned().collect();
         (self.search.sure, self.search.folder) = (false, 0);
@@ -2682,6 +2733,8 @@ impl App {
             search::Action::OpenSpace(n) => self.open_space(n),
             search::Action::Setup => self.open_setup(),
             search::Action::Choose(i) => self.choose(*i),
+            search::Action::Awake(m) => self.keep_awake(*m),
+            search::Action::Microphone => self.toggle_microphone(),
             search::Action::Bar(n) => self.toggle_number(n.to_string()),
             search::Action::Launch(app) => match self.windows.iter().find(|w| spaces::same(&w.app, app)) { Some(w) => bring(w.hwnd), None => spaces::launch(app, SW_SHOWNORMAL) },
             search::Action::Event(title, at, all_day) => {
@@ -3046,8 +3099,8 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_UPDATE => { SetTimer(Some(h), TIMER_UPDATE, 6 * 3_600_000, None); if !a.settings.has(update::OFF) { update::look(h, MSG_UPDATE); } }
             // A login code counts down in steps of a second.
             TIMER_NOTE if a.note.is_some() && a.note_until.is_some_and(|t| t > Instant::now()) => a.draw_all(Kind::Pill),
-            // A device stays while the mouse is on it.
-            TIMER_NOTE if a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill && a.carded(f.0)) => a.arm_note(1_500),
+            // A device stays while the mouse is on it, and so does the offer to open an app again.
+            TIMER_NOTE if a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill && (a.carded(f.0) || a.told.is_some() && a.reopen.is_some())) => a.arm_note(1_500),
             TIMER_NOTE => a.hush(),
             TIMER_CARD => if a.card.is_none() { let _ = KillTimer(Some(h), TIMER_CARD); } else if !a.moving && a.card.as_ref().is_some_and(card::Card::moved) { a.draw_all(Kind::Pill); },
             TIMER_CLIP => { let _ = KillTimer(Some(h), TIMER_CLIP); let to = h.0 as usize; if clip::remember(&mut a.history, calendar::now(), move || { let _ = PostMessageW(Some(HWND(to as _)), MSG_SHOT, WPARAM(0), LPARAM(0)); }).is_err() { SetTimer(Some(h), TIMER_CLIP, 250, None); } }
@@ -3058,6 +3111,8 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_PEEK => a.open_peek(),
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
+            TIMER_SHUT => a.offer(),
+            TIMER_AWAKE => a.keep_awake(None),
             TIMER_REEL => a.next_frame(),
             TIMER_JOIN => a.rested(),
             TIMER_BIN => { let _ = KillTimer(Some(h), TIMER_BIN); a.read_bin(); }
@@ -3366,7 +3421,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, slide: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
