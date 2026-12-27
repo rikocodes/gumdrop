@@ -185,7 +185,8 @@ fn measure(d: &mut Data, cpu: &mut Cpu, net: &mut Option<(u64, u64, Instant)>, t
     }
 }
 // WinHTTP, because Windows.Web.Http cannot connect to api.open-meteo.com. Bad certificates are still refused.
-fn get(url: &str) -> Result<String> {
+fn get(url: &str) -> Result<String> { Ok(String::from_utf8_lossy(&fetch(url)?).into_owned()) }
+pub fn fetch(url: &str) -> Result<Vec<u8>> {
     let url = url.replacen("webcal://", "https://", 1);
     let rest = url.strip_prefix("https://").ok_or(E_ACCESSDENIED)?;
     let (host, path) = rest.find(['/', '?']).map_or((rest, String::new()), |i| (&rest[..i], rest[i..].to_string()));
@@ -211,7 +212,7 @@ fn get(url: &str) -> Result<String> {
             all.extend_from_slice(&part[..n as usize]);
             if all.len() > 20 << 20 { return Err(E_OUTOFMEMORY.into()) }
         }
-        Ok(String::from_utf8_lossy(&all).into_owned())
+        Ok(all)
     }
 }
 /// Weather by Open-Meteo.com. The city goes there only after someone types one.
