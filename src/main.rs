@@ -17,6 +17,7 @@ mod desks;
 mod jump;
 mod keys;
 mod lang;
+mod listen;
 mod look;
 mod media;
 mod mixer;
@@ -52,6 +53,7 @@ use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Media:
 const LIP: f32 = GAP; // room for an island's shadow, which also reaches the edge of the screen
 const SHADE: f32 = 22.; // and for a window's
 const HEIGHT: f32 = 44.; // an island at rest
+const SIGNED: f32 = 20.; // each sign at the end of the pill
 const GAP: f32 = 6.; // around the islands
 const SIZES: [(u32, PCWSTR); 4] = [(90, w!("Small")), (100, w!("Normal")), (115, w!("Large")), (130, w!("Extra large"))];
 const OPEN: (f32, f32) = (380., 136.); // the pill when it is open
@@ -88,6 +90,7 @@ const TIMER_REEL: usize = 14;
 const TIMER_FRAME: usize = 15;
 const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
+const MSG_USED: u32 = WM_APP + 15; // an app started or stopped using the microphone or the camera
 const KEPT: f32 = 26.; // a tray icon that is always in the bar
 const MSG_DESKS: u32 = WM_APP + 10;
 const MSG_PICTURE: u32 = WM_APP + 11;
@@ -126,7 +129,7 @@ struct Scene { window: HWND, at: RECT, scale: f32, shot: ID2D1Bitmap, k: f32, se
 struct Drag { island: HWND, id: isize, start: f32, x: f32, moving: bool, rest: f32, onto: Option<(isize, String, bool)> }
 // Names for the things that move.
 const WIDE: u32 = 1; const TALL: u32 = 2; const SAID: u32 = 3; const HOVER: u32 = 4; const ACTIVE: u32 = 5; const SEAT: u32 = 6; const SIZE: u32 = 7; const PRESS: u32 = 8;
-const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34; const JOIN: u32 = 61; const AWAY: u32 = 60; /* day.rs has 30 to 44 in the same window */ const DESK: u32 = 36;
+const LIFT: u32 = 9; const JUMP: u32 = 10; const DIM: u32 = 11; const BACK: u32 = 20; const ACCENT: u32 = 21; const SHAKE: u32 = 12; const BADGE: u32 = 13; const LINE: u32 = 14; const TITLE: u32 = 15; const ARTIST: u32 = 16; const SIGN: u32 = 17; const OPENED: u32 = 18; const DIGIT: u32 = 19; const CORNER: u32 = 22; const SPREAD: u32 = 23; const MORE: u32 = 24; const METER: u32 = 25; const PAST: u32 = 26; const EDGE: u32 = 27; const MARK: u32 = 28; const DIP: u32 = 29; const STRIP: u32 = 30; const UNREAD: u32 = 31; const WORK: u32 = 32; const DONE: u32 = 33; const MANY: u32 = 34; const JOIN: u32 = 61; const USED: u32 = 62; const AWAY: u32 = 60; /* day.rs has 30 to 44 in the same window */ const DESK: u32 = 36;
 
 /// What stands in front of the pill's words.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -146,6 +149,7 @@ struct App {
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<String>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
+    used: Vec<listen::Use>, // the microphone or the camera, and the name of the app
     bin: (i64, i64), // how many things are in the Recycle Bin, and their size
     opening: Vec<(store::Placed, Instant)>, // windows a workspace is still waiting for
 }
@@ -353,13 +357,31 @@ impl App {
         let r = self.day.rows(s, OPEN.0);
         if r.1 <= room { r } else { self.day.rows(day::Shape { tight: true, ..s }, OPEN.0) }
     }
+    /// The signs for a microphone and a camera that are in use.
+    fn listening(&self) -> Vec<&'static str> { [(false, "\u{E720}"), (true, "\u{E722}")].into_iter().filter(|s| self.used.iter().any(|u| u.0 == s.0)).map(|s| s.1).collect() }
+    fn read_used(&mut self, first: bool) {
+        let new: Vec<_> = listen::now().into_iter().map(|(camera, app)| (camera, self.user(&app))).collect();
+        let more: Vec<_> = new.iter().filter(|u| !self.used.contains(u)).cloned().collect();
+        self.used = new;
+        if !first && !more.is_empty() { self.mention(listen::says(&more), if more[0].0 { "\u{E722}" } else { "\u{E720}" }); } else { self.say(); }
+    }
+    /// The name of an app that is only known by its program or its package.
+    fn user(&self, app: &str) -> String {
+        let desktop = app.contains('\\');
+        let mine = |w: &str| { let (id, exe) = w.split_once('|').unwrap_or(("", w)); if desktop { exe.eq_ignore_ascii_case(app) } else { id.split('!').next().is_some_and(|f| f.eq_ignore_ascii_case(app)) } };
+        if let Some(w) = self.windows.iter().map(|w| &w.app).chain(self.settings.apps.iter().map(|p| &p.app)).find(|w| mine(w)) { return self.app_name(w) }
+        if desktop { return self.app_name(&format!("|{app}")) }
+        let n = spaces::name(&format!("{app}!App|"));
+        if n.is_empty() { app.split('_').next().unwrap_or(app).rsplit('.').next().unwrap_or(app).into() } else { n }
+    }
     fn target(&mut self, bar: usize) -> (f32, f32) {
         if self.open == Some(self.bars[bar].islands[1]) { return (OPEN.0, self.rows(bar).1) }
         let (s, lead) = self.message(bar);
         // At the side there is no room for words that stay.
         if self.edge.side() && matches!(lead, Lead::Nothing | Lead::Song | Lead::Timer) { return (HEIGHT, HEIGHT) }
         // A song keeps one width, so the pill does not jump with every lyric.
-        (match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing | Lead::Name => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + if matches!(lead, Lead::Sign(_)) && self.playing().is_some() { 82. } else { 58. }).clamp(120., 440.) }, HEIGHT)
+        let room = self.listening().len() as f32 * SIGNED;
+        (room + match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing | Lead::Name => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + if matches!(lead, Lead::Sign(_)) && self.playing().is_some() { 82. } else { 58. }).clamp(120., 440.) }, HEIGHT)
     }
 
     /// Builds the islands for every monitor. Also used when monitors change.
@@ -561,11 +583,13 @@ impl App {
         let split = quick + self.status_width();
         let (day, set, numbers) = (&self.day, &self.settings, &self.numbers);
         let seek = self.seek;
+        let (used, using) = (self.listening(), listen::says(&self.used));
+        let room = if kind == Kind::Pill { self.canvas.motion.to(USED, 0, used.len() as f32 * SIGNED, GLIDE) } else { 0. };
         let motif = self.settings.skin.motif([1.; 3], self.phase, if self.playing().is_some() { self.beat } else { 0. });
         let frame = self.reel.get(self.shown).filter(|_| kind == Kind::Pill).map(|f| f.0.clone());
         let picture = &self.picture;
         let (melted, drift, glow, signal, sound, singing, over) = (self.melted, self.drift, self.glow(), self.signal, self.sound, self.playing().is_some(), self.hover.0 == h);
-        let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus };
+        let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus, used: &using };
         let (signs, badges) = (&self.signs, &self.badges);
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.edge == Edge::Top);
         let monitor = self.bars[i].monitor;
@@ -765,7 +789,7 @@ impl App {
                     let field = melted.filter(|_| open > 0.05 && track.is_some() && !set.look.flat && !set.skin.busy()).map(|m| shade::flow(&m.0, drift));
                     let run = Some(c.motion.at(EDGE, 0)).filter(|k| *k > 0. && *k < 1.).map(|k| (k, signal.unwrap_or(pal.accent)));
                     // Only while the bars stand still themselves; on their way in or out they are drawn below.
-                    let bars = (lead == Lead::Song && rest >= 1. && !side && motif.is_none()).then_some((w - 32., top + MID, pal.accent));
+                    let bars = (lead == Lead::Song && rest >= 1. && !side && motif.is_none()).then_some((w - 32. - room, top + MID, pal.accent));
                     let motif = motif.map(|m| skin::Motif { colour: pal.accent, ..m });
                     let spare = if track.is_some() && seen > 0. { (art.0, art.1 * c.round) } else { (rect(-99., -99., 0., 0.), 0.) }; // no cover, nothing to leave free
                     if field.is_some() || run.is_some() || bars.is_some() || motif.is_some() { c.after = Some(Light { outline: (rect(0.5, 0.5, w - 1., ht - 1.), (HEIGHT / 2. + 6. * open) * c.round - 0.5 * c.round), spare, field, strength: glow * open, run, bars, sound, motif, arrive: set.skin.arrive }); }
@@ -787,8 +811,12 @@ impl App {
                                     c.text(&board::DAYS[(t.wDayOfWeek as usize + 6) % 7][..3], rect(0., top + 5., w, 16.), Font { size: 10., centre: true, ..TEXT }, WHITE, 0.65)?;
                                     c.text(&t.wDay.to_string(), rect(0., top + 18., w, 20.), Font { size: 15., bold: true, centre: true, icons: false }, WHITE, 0.95)?;
                                 }
+                                if !used.is_empty() { c.fill(rect(w - 12., top + 6., 7., 7.), 3.5, pal.accent, 1.)?; }
                                 return Ok(())
                             }
+                            // Whoever listens or looks is at the very end, and the rest moves over for it.
+                            if let Some(k) = Some(room / SIGNED).filter(|k| *k > 0.02) { for (n, g) in used.iter().enumerate() { c.text(g, rect(w - 10. - (used.len() - n) as f32 * SIGNED, top, SIGNED, HEIGHT), Font { size: 13., icons: true, centre: true, bold: false }, pal.accent, k.min(1.))?; } }
+                            let (w, wide) = (w - room, target.0 - used.len() as f32 * SIGNED);
                             // While something else is being said, a song waits in the corner.
                             let aside = singing && matches!(lead, Lead::Sign(_));
                             let k = c.motion.to(CORNER, 0, aside as u8 as f32, POP);
@@ -810,7 +838,7 @@ impl App {
                                 let big = Font { size: 17., bold: true, icons: false, centre: true };
                                 let (n, step) = (message.chars().count(), 14.);
                                 let gap = |i: usize| if n == 6 && i >= 3 { 8. } else { 0. };
-                                let left = (42. + target.0 - 40.) / 2. - (n as f32 * step + gap(n)) / 2.;
+                                let left = (42. + wide - 40.) / 2. - (n as f32 * step + gap(n)) / 2.;
                                 for (i, d) in message.chars().enumerate() {
                                     let a = motion::ease_out((p - i as f32 * 0.09) / 0.35);
                                     if a > 0. { c.moved(1., (0., 0.), (0., 7. * (1. - a)), a, |c| c.soft(5. * (1. - a), |c| c.text(&d.to_string(), rect(left + i as f32 * step + gap(i) - 4., top, step + 8., HEIGHT), big, WHITE, 1.)))?; }
@@ -823,7 +851,7 @@ impl App {
                                 c.moved(k, (MID, top + MID), (0., 0.), 1., |c| { c.fill(rect(9., top + 9., 26., 26.), 13., pal.accent, 0.20)?; c.text(g, rect(9., top + 9., 26., 26.), Font { size: 13., icons: true, centre: true, bold: false }, pal.accent, 1.) })?;
                             } else { c.motion.set(BADGE, 0, 0.); }
                             // As wide as it will be, so words are never cut short while the pill still grows.
-                            let (mid, half) = ((x + w - end) / 2., (w.max(target.0) - x - end) / 2.);
+                            let (mid, half) = ((x + w - end) / 2., (w.max(wide) - x - end) / 2.);
                             let place = rect(mid - half, top, half * 2., HEIGHT);
                             // Until then only what lies inside it shows. A countdown changes every second, so it does not roll: that would never stop moving.
                             c.clip(rect(x - 4., top, (w - end - x + 8.).max(0.), HEIGHT), |c| if ring.is_some() { c.text(&message, place, Font { centre: true, ..TEXT }, WHITE, 0.95) } else { c.roll(SAID, &message, place, Font { centre: true, ..TEXT }, WHITE, 0.95) })
@@ -1323,7 +1351,8 @@ impl App {
             }
             Kind::Pill => {
                 let at = |id| self.canvas.motion.at_in(h.0 as isize, id, 0);
-                let mut v = vec![(Hit::None, self.message(b).0, rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)))];
+                let using = listen::says(&self.used);
+                let mut v = vec![(Hit::None, [self.message(b).0, using].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  \u{2022}  "), rect(0., 0., at(WIDE), at(TALL).max(HEIGHT)))];
                 if let (true, Some(t)) = (self.open == Some(h), &self.track) { v.extend(Self::buttons(t).into_iter().map(|(r, hit, _, name, _)| (hit, name.to_string(), r))); }
                 v
             }
@@ -2674,6 +2703,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         // Deleting many files says so for each of them.
+        MSG_USED => a.read_used(w.0 == 1),
         MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
         MSG_BINNED => if a.bin != (w.0 as i64, l.0 as i64) { a.bin = (w.0 as i64, l.0 as i64); a.draw_all(Kind::Apps); a.say(); },
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
@@ -2945,7 +2975,7 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
@@ -2962,6 +2992,8 @@ fn main() -> Result<()> {
         let _ = AddClipboardFormatListener(hub);
         desks::watch(hub, MSG_DESKS);
         shell::watch_bin(hub, MSG_BIN);
+        let to = hub.0 as usize;
+        listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
         with(|a| a.read_bin());
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); }
