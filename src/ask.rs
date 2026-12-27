@@ -1,5 +1,5 @@
 //! Understands typed sums ("18% of 240") and timers ("timer 10 min", "focus 25") and events ("Gym Fri 7am").
-use crate::{board::{DAYS, MONTHS}, calendar::{civil, days, month_length, weekday, DAY}, store::Todo};
+use crate::{calendar::{civil, days, month_length, weekday, DAY}, store::Todo, words::{self, f, t}};
 use std::time::Duration;
 
 pub fn timer(q: &str) -> Option<Duration> {
@@ -12,7 +12,7 @@ pub fn timer(q: &str) -> Option<Duration> {
         if c.is_ascii_digit() || c == '.' {
             if !unit.is_empty() || (c == '0' && number.ends_with(' ')) {
                 let n: f64 = number.trim().parse().ok()?;
-                secs += n * match unit.as_str() { "h" | "hr" | "hour" | "hours" => 3600., "" | "m" | "min" | "mins" | "minute" | "minutes" => 60., "s" | "sec" | "secs" | "second" | "seconds" => 1., _ => return None };
+                secs += n * match unit.as_str() { "h" | "hr" | "hour" | "hours" | "ora" | "ore" | "heure" | "heures" | "\u{5C0F}\u{65F6}" => 3600., "" | "m" | "min" | "mins" | "minute" | "minutes" | "minuto" | "minuti" | "\u{5206}" | "\u{5206}\u{949F}" => 60., "s" | "sec" | "secs" | "second" | "seconds" | "secondo" | "secondi" | "seconde" | "secondes" | "\u{79D2}" | "\u{79D2}\u{949F}" => 1., _ => return None };
                 (number, unit, any) = (String::new(), String::new(), true);
             }
             number.push(c);
@@ -23,10 +23,10 @@ pub fn timer(q: &str) -> Option<Duration> {
 }
 
 /// "Gym Fri 7am": the title, when it starts (minutes since 1970) and whether it takes the whole day. `now` is the local clock.
-// shortcut: English words only; add other languages' day names when someone asks.
 pub fn event(q: &str, now: i64) -> Option<(String, i64, bool)> {
+    let q = words::spaced(q);
     let words: Vec<&str> = q.split_whitespace().collect();
-    let low: Vec<String> = words.iter().map(|w| w.trim_end_matches(',').to_lowercase()).collect();
+    let low: Vec<String> = words.iter().map(|w| words::plain(&w.trim_end_matches(',').to_lowercase())).collect();
     let is = |i: usize, w: &str| low.get(i).is_some_and(|x| x == w);
     let today = now.div_euclid(DAY);
     let (mut title, mut day, mut time, mut sure) = (vec![], None, None, false);
@@ -35,8 +35,10 @@ pub fn event(q: &str, now: i64) -> Option<(String, i64, bool)> {
         let joined = (is(i, "at") || is(i, "on")) as usize;
         let next = joined == 0 && is(i, "next");
         let at = i + joined + next as usize;
+        // "vendredi prochain" has its "next" after the day.
+        let later = low.iter().skip(at + 1).take(1).any(|w| w == "next");
         if day.is_none() {
-            if let Some((d, n, full)) = low.get(at).and_then(|_| date(&low[at..], today, next)) { day = Some(d); sure |= full; i = at + n; continue }
+            if let Some((d, n, full)) = low.get(at).and_then(|_| date(&low[at..], today, next || later)) { day = Some(d); sure |= full; i = at + n + (later && n == 1) as usize; continue }
         }
         if time.is_none() && !next {
             if let Some((t, n)) = low.get(at).and_then(|_| hour(&low[at..], is(i, "at"))) { time = Some(t); i = at + n; continue }
@@ -58,32 +60,34 @@ pub fn todo(q: &str, now: i64) -> Todo {
 }
 /// The end of a to-do's line, as short as it can be, and whether its time is over.
 pub fn due(at: i64, all_day: bool, now: i64) -> (String, bool) {
-    if now >= at + if all_day { DAY } else { 1 } { return ("Late".into(), true) }
+    if now >= at + if all_day { DAY } else { 1 } { return (t("Late").into(), true) }
     let (day, (_, m, d)) = (at.div_euclid(DAY), civil(at.div_euclid(DAY)));
     let (ahead, time) = (day - now.div_euclid(DAY), if all_day { String::new() } else { crate::clock::at(at.rem_euclid(DAY)) });
-    let name = match ahead { 0 if all_day => "Today", 0 => "", 1 => "Tomorrow", 2..=6 => &DAYS[weekday(day) as usize][..3], _ => return (format!("{d} {}", &MONTHS[m as usize - 1][..3]), false) };
+    let name = match ahead { 0 if all_day => t("Today"), 0 => "", 1 => t("Tomorrow"), 2..=6 => &words::short_day(weekday(day) as usize), _ => return (words::day_month(d, m as usize - 1, true), false) };
     (format!("{name} {time}").trim().into(), false)
 }
 /// "Fri 1 January at 07:00".
 pub fn when(at: i64, all_day: bool) -> String {
     let day = at.div_euclid(DAY);
     let (_, m, d) = civil(day);
-    let date = format!("{} {d} {}", &DAYS[weekday(day) as usize][..3], MONTHS[m as usize - 1]);
-    if all_day { format!("{date}, all day") } else { format!("{date} at {}", crate::clock::at(at.rem_euclid(DAY))) }
+    let date = words::full_date(weekday(day) as usize, d, m as usize - 1, true, false);
+    if all_day { f("{}, all day", &[&date]) } else { f("{} at {}", &[&date, &crate::clock::at(at.rem_euclid(DAY))]) }
 }
+const DAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 /// A day at the start of `w`: which one (and whether it comes back every week), how many words it took, and whether it can only mean a day.
 #[allow(clippy::type_complexity)]
 fn date(w: &[String], today: i64, next: bool) -> Option<((i64, bool), usize, bool)> {
     let a = w[0].as_str();
     if a == "today" { return Some(((today, false), 1, true)) }
     if a == "tomorrow" { return Some(((today + 1, false), 1, true)) }
-    if let Some(n) = DAYS.iter().position(|d| { let d = d.to_lowercase(); a == d || a.len() >= 3 && a.len() <= 5 && d.starts_with(a) }) {
+    if let Some(n) = DAYS.iter().position(|d| { a == *d || a.len() >= 3 && a.len() <= 5 && d.starts_with(a) }) {
         let ahead = (n as i64 - weekday(today)).rem_euclid(7);
         // "next Friday" is never the one in this week.
         let extra = if next && weekday(today) + ahead < 7 { 7 } else { 0 };
         return Some(((today + ahead + extra, extra == 0), 1, a.len() > 5 || next))
     }
-    let month = |s: &str| MONTHS.iter().position(|m| { let m = m.to_lowercase(); s == m || s.len() == 3 && m.starts_with(s) || s == "sept" && m == "september" }).map(|m| m as i64 + 1);
+    let month = |s: &str| MONTHS.iter().position(|m| s == *m || s.len() == 3 && m.starts_with(s) || s == "sept" && *m == "september").map(|m| m as i64 + 1);
     let number = |s: &str| s.trim_end_matches(|c: char| c.is_alphabetic()).parse::<i64>().ok().filter(|n| (1..=31).contains(n));
     let b = w.get(1)?;
     let (d, m) = number(a).zip(month(b)).or_else(|| number(b).zip(month(a)))?;
@@ -182,6 +186,17 @@ mod tests {
             assert_eq!(event(q, now), Some((title.into(), start, false)), "{q}");
         }
         assert_eq!(event("Holiday tomorrow", now), Some(("Holiday".into(), at(12, 26, 0, 0), true)));
+        for (lang, q, title, start) in [(2, "Palestra ven 7:00", "Palestra", at(1, 1, 7, 0)), (2, "Dentista domani alle 15", "Dentista", at(12, 26, 15, 0)), (2, "Cena il 3 gennaio alle 20:30", "Cena", at(1, 3, 20, 30)), (2, "Riunione luned\u{EC} prossimo 9:00", "Riunione", at(12, 28, 9, 0)),
+            (3, "Sport ven 7h", "Sport", at(1, 1, 7, 0)), (3, "Dentiste demain \u{E0} 15h30", "Dentiste", at(12, 26, 15, 30)), (3, "D\u{EE}ner le 1er f\u{E9}vrier \u{E0} 20h", "D\u{EE}ner", at(2, 1, 20, 0)), (3, "R\u{E9}union vendredi prochain 9h", "R\u{E9}union", at(1, 1, 9, 0)),
+            (1, "\u{5468}\u{4E94}\u{65E9}\u{4E0A}7\u{70B9}\u{5065}\u{8EAB}", "\u{5065}\u{8EAB}", at(1, 1, 7, 0)), (1, "\u{660E}\u{5929}\u{4E0B}\u{5348}\u{4E09}\u{70B9}\u{534A} \u{7259}\u{533B}", "\u{7259}\u{533B}", at(12, 26, 15, 30)), (1, "1\u{6708}3\u{65E5}\u{665A}\u{4E0A}8\u{70B9}\u{5403}\u{996D}", "\u{5403}\u{996D}", at(1, 3, 20, 0))] {
+            words::set(lang);
+            assert_eq!(event(q, now), Some((title.into(), start, false)), "{q}");
+        }
+        assert_eq!(timer("timer 10\u{5206}\u{949F}"), Some(Duration::from_secs(600)));
+        words::set(3);
+        assert_eq!((due(at(1, 1, 9, 0), false, now).0, when(at(1, 1, 9, 0), false)), ("1 janv.".into(), "Ven 1 janvier \u{E0} 09:00".into()));
+        assert_eq!(event("R\u{E9}union \u{E0} Paris", now), None);
+        words::set(0);
         for q in ["fri 7am", "sat nav", "microsoft sun", "left 4 dead", "gym", "windows 11", "call 25:00", "x 31 feb", "7pm"] { assert_eq!(event(q, now), None, "{q}"); }
         assert_eq!((todo("pay rent friday 9am", now), todo("buy milk", now)), (Todo { text: "pay rent".into(), done: false, due: Some((at(1, 1, 9, 0), false)) }, Todo { text: "buy milk".into(), ..Default::default() }));
         for (when, all_day, text) in [(at(12, 25, 15, 0), false, "15:00"), (at(12, 25, 0, 0), true, "Today"), (at(12, 26, 9, 0), false, "Tomorrow 09:00"), (at(12, 28, 0, 0), true, "Mon"), (at(1, 1, 9, 0), false, "1 Jan"), (now, false, "09:00"), (now - 1, false, "Late"), (at(12, 24, 0, 0), true, "Late")] {

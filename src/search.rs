@@ -1,4 +1,5 @@
 //! The search box: apps, files, settings, sums and timers. Before you type it is the start panel: pinned apps, every app, and turning the PC off.
+use crate::words::{self, f, t};
 use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::{self, Pin}};
 use std::{collections::HashMap, sync::{mpsc::*, Arc, Mutex}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspendState, Shutdown::LockWorkStation, Variant::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
@@ -116,8 +117,8 @@ impl Search {
         if q.is_empty() {
             let one = |title: &str, action, g| Found { title: title.into(), note: String::new(), action, icon: Picture::Glyph(g) };
             self.found.extend(self.pins.iter().map(|p| Found { title: p.name.clone(), note: String::new(), action: Action::Launch(p.app.clone()), icon: Picture::App(format!("*{}", p.app)) }));
-            self.found.extend([one("All apps", Action::Type("apps "), "\u{E71D}"), one("Recent files", Action::Type("recent "), "\u{E81C}"), one("Lock", Action::Power(Power::Lock), "\u{E72E}"), one("Sleep", Action::Power(Power::Sleep), "\u{E708}"),
-                one("Sign out", Action::Power(Power::SignOut), "\u{F3B1}"), one("Restart", Action::Power(Power::Restart), "\u{E72C}"), one("Shut down", Action::Power(Power::Off), "\u{E7E8}")]);
+            self.found.extend([one(t("All apps"), Action::Type("apps "), "\u{E71D}"), one(t("Recent files"), Action::Type("recent "), "\u{E81C}"), one(t("Lock"), Action::Power(Power::Lock), "\u{E72E}"), one(t("Sleep"), Action::Power(Power::Sleep), "\u{E708}"),
+                one(t("Sign out"), Action::Power(Power::SignOut), "\u{F3B1}"), one(t("Restart"), Action::Power(Power::Restart), "\u{E72C}"), one(t("Shut down"), Action::Power(Power::Off), "\u{E7E8}")]);
             // Nothing is chosen at first, so Enter in an empty box does nothing.
             if before != self.found.len() { self.at = self.found.len(); }
             return
@@ -125,88 +126,91 @@ impl Search {
         if self.command() { self.at = keep.and_then(|k| self.found.iter().position(|f| f.action == k)).unwrap_or(0); self.follow(); return }
         let glyph = |title: String, note: &str, action, g| Found { title, note: note.into(), action, icon: Picture::Glyph(g) };
         let sum = ask::sum(&q);
-        let plain = sum.is_none() && ask::timer(&q).is_none(); // sums and timers are not file names
-        if let Some(a) = sum { self.found.push(glyph(a.clone(), "Enter copies the answer", Action::Copy(a), "\u{E8EF}")); }
-        if let Some(d) = ask::timer(&q) { self.found.push(if q.starts_with("focus") { glyph(format!("Focus for {}", clock(d)), "Messages wait until it is over", Action::Focus(d), "\u{E708}") } else { glyph(format!("Start a timer for {}", clock(d)), "Shows in the pill", Action::Timer(d), "\u{E916}") }); }
-        if q == "stop timer" || q == "timer stop" || q == "cancel timer" { self.found.push(glyph("Stop the timer".into(), "", Action::StopTimer, "\u{E71A}")); }
+        let typed = words::typed(&q);
+        let plain = sum.is_none() && ask::timer(&typed).is_none(); // sums and timers are not file names
+        if let Some(a) = sum { self.found.push(glyph(a.clone(), t("Enter copies the answer"), Action::Copy(a), "\u{E8EF}")); }
+        if let Some(d) = ask::timer(&typed) { self.found.push(if typed.starts_with("focus") { glyph(f("Focus for {}", &[&clock(d)]), t("Messages wait until it is over"), Action::Focus(d), "\u{E708}") } else { glyph(f("Start a timer for {}", &[&clock(d)]), t("Shows in the pill"), Action::Timer(d), "\u{E916}") }); }
+        if typed == "stop timer" || q == "timer stop" || q == "cancel timer" { self.found.push(glyph(t("Stop the timer").into(), "", Action::StopTimer, "\u{E71A}")); }
 
         let files = self.files.lock().unwrap();
         // While a new answer is on its way, keep showing the old files that still match.
         let files: Vec<_> = files.1.iter().filter(|p| plain && (files.0 == q || name(p).to_lowercase().contains(&q))).take(FILES).cloned().collect();
         let mut hits: Vec<(u32, Found)> = self.apps.lock().unwrap().iter()
-            .filter_map(|(n, id)| Some((rank(n, &q)?, Found { title: n.clone(), note: "App  \u{2022}  Ctrl+P pins it to the bar".into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }))).collect();
+            .filter_map(|(n, id)| Some((rank(n, &q)?, Found { title: n.clone(), note: t("App  \u{2022}  Ctrl+P pins it to the bar").into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }))).collect();
         hits.extend(SETTINGS.iter().filter_map(|(n, extra, uri)| {
-            let r = rank(n, &q).or_else(|| (q.len() >= 3).then(|| rank(extra, &q)).flatten().map(|r| r + 2))?;
-            Some((r * 2 + 1, glyph(n.to_string(), "Settings", Action::Open(format!("ms-settings:{uri}")), "\u{E713}")))
+            // In both languages, because people know some pages by their English name.
+            let best = |s: &'static str| rank(t(s), &q).or_else(|| rank(s, &q));
+            let r = best(n).or_else(|| (q.len() >= 3).then(|| best(extra)).flatten().map(|r| r + 2))?;
+            Some((r * 2 + 1, glyph(t(n).into(), t("Settings"), Action::Open(format!("ms-settings:{uri}")), "\u{E713}")))
         }));
         // It wins from the pages of Windows with the same words, because it is about this bar.
-        hits.extend(rank("Gumdrop settings", &q).or_else(|| (q.len() >= 3).then(|| rank("look theme colours dark light transparent", &q)).flatten()).map(|r| (r * 2, glyph("Gumdrop settings".into(), "How the bar looks and what it shows", Action::Setup, "\u{E771}"))));
-        hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(format!("Open {n}"), "Workspace", Action::OpenSpace(n.clone()), "\u{E737}")))));
+        hits.extend(rank(t("Gumdrop settings"), &q).or_else(|| (q.len() >= 3).then(|| rank(t("look theme colours dark light transparent"), &q)).flatten()).map(|r| (r * 2, glyph(t("Gumdrop settings").into(), t("How the bar looks and what it shows"), Action::Setup, "\u{E771}"))));
+        hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(f("Open {}", &[&n]), t("Workspace"), Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
         // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.
-        let event = ask::event(self.query.trim(), calendar::now()).map(|(t, at, all_day)| (all_day, glyph(format!("Add {t}"), &ask::when(at, all_day), Action::Event(t, at, all_day), "\u{E787}")));
+        let event = ask::event(self.query.trim(), calendar::now()).map(|(t, at, all_day)| (all_day, glyph(f("Add {}", &[&t]), &ask::when(at, all_day), Action::Event(t, at, all_day), "\u{E787}")));
         if let Some((all_day, e)) = event { if all_day { hits.push((9, e)); hits.truncate(ROWS); } else { self.found.push(e); } }
         let room = (ROWS - 1).saturating_sub(self.found.len());
         self.found.extend(hits.into_iter().map(|h| h.1).take(room - files.len().min(room)));
         self.found.extend(files.into_iter().map(|p| Found { title: name(&p).into(), note: p.rsplit_once('\\').map_or("", |x| x.0).into(), icon: Picture::App(format!("|{p}")), action: Action::Open(p) }).take(room));
         self.found.truncate(ROWS - 1);
         let typed = self.query.trim();
-        self.found.push(glyph(format!("Search the web for \u{201C}{typed}\u{201D}"), "Google, in your browser", Action::Open(web(typed)), "\u{E774}"));
+        self.found.push(glyph(f("Search the web for \u{201C}{}\u{201D}", &[&typed]), t("Google, in your browser"), Action::Open(web(typed)), "\u{E774}"));
         self.at = keep.and_then(|k| self.found.iter().position(|f| f.action == k)).unwrap_or(0);
     }
 
     /// Requests that start with a word of their own. True when this is one, so nothing else is searched.
     fn command(&mut self) -> bool {
-        let q = self.query.trim().to_string();
+        let q = words::typed(self.query.trim());
         let row = |title: String, note: &str, action, g| Found { title, note: note.into(), action, icon: Picture::Glyph(g) };
         let mut v = vec![];
         if q == "?" || q.eq_ignore_ascii_case("help") {
-            v = HELP.iter().map(|(t, n, a, g)| row(t.to_string(), n, Action::Type(a), g)).collect();
+            v = HELP.iter().map(|(typed, n, a, g)| row(t(typed).into(), t(n), Action::Type(a), g)).collect();
         } else if let Some(f) = after(&q, "clip").or(after(&q, "clipboard")) {
             let f = f.to_lowercase();
-            v.extend(self.clips.iter().filter(|c| match &c.0 { clip::Copied::Text(t) => t.to_lowercase().contains(&f), clip::Copied::Shot(_) => "picture".starts_with(&f) }).map(|(t, pin)| match t {
-                clip::Copied::Shot(s) => Found { title: format!("Picture, {} \u{d7} {}", s.w, s.h), note: format!("Copied at {}", crate::clock::at(s.at.rem_euclid(calendar::DAY))), action: Action::Shot(s.clone()), icon: Picture::Shot(s.clone()) },
-                clip::Copied::Text(t) => row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { "Pinned" } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" }),
+            v.extend(self.clips.iter().filter(|c| match &c.0 { clip::Copied::Text(t) => t.to_lowercase().contains(&f), clip::Copied::Shot(_) => "picture".starts_with(&f) || words::t("Pictures").to_lowercase().starts_with(&f) }).map(|(t, pin)| match t {
+                clip::Copied::Shot(s) => Found { title: words::f("Picture, {} \u{D7} {}", &[&s.w, &s.h]), note: words::f("Copied at {}", &[&crate::clock::at(s.at.rem_euclid(calendar::DAY))]), action: Action::Shot(s.clone()), icon: Picture::Shot(s.clone()) },
+                clip::Copied::Text(t) => row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { words::t("Pinned") } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" }),
             }));
-            if v.is_empty() { v.push(row(if f.is_empty() { "Nothing copied yet" } else { "Nothing you copied matches" }.into(), "Enter copies, Ctrl+P pins text", Action::Nothing, "\u{E8C8}")); }
-        } else if let Some(t) = after(&q, "todo").filter(|t| !t.is_empty()) {
-            let t = ask::todo(t, calendar::now());
-            v.push(row(format!("Add to-do: {}", t.text), &t.due.map_or("Shows on the board. A day or a time after it adds an alert".into(), |(at, all_day)| format!("Due {}", ask::when(at, all_day))), Action::Todo(t), "\u{E73A}"));
+            if v.is_empty() { v.push(row(if f.is_empty() { t("Nothing copied yet") } else { t("Nothing you copied matches") }.into(), t("Enter copies, Ctrl+P pins text"), Action::Nothing, "\u{E8C8}")); }
+        } else if let Some(d) = after(&q, "todo").filter(|t| !t.is_empty()) {
+            let d = ask::todo(d, calendar::now());
+            v.push(row(f("Add to-do: {}", &[&d.text]), &d.due.map_or(t("Shows on the board. A day or a time after it adds an alert").into(), |(at, all_day)| f("Due {}", &[&ask::when(at, all_day)])), Action::Todo(d), "\u{E73A}"));
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
-            if c.eq_ignore_ascii_case("off") { v.push(row("Turn the weather off".into(), "", Action::Weather(String::new()), "\u{E753}")); }
-            else { v.push(row(format!("Show the weather for {c}"), "Sends the city to Open-Meteo.com", Action::Weather(c.into()), "\u{E753}")); }
+            if c.eq_ignore_ascii_case("off") { v.push(row(t("Turn the weather off").into(), "", Action::Weather(String::new()), "\u{E753}")); }
+            else { v.push(row(f("Show the weather for {}", &[&c]), t("Sends the city to Open-Meteo.com"), Action::Weather(c.into()), "\u{E753}")); }
         } else if let Some(l) = after(&q, "calendar").filter(|t| !t.is_empty()) {
-            if l.eq_ignore_ascii_case("off") { v.push(row("Remove all calendars".into(), "", Action::Calendar(String::new()), "\u{E787}")); }
-            else if l.starts_with("https://") || l.starts_with("webcal://") || l.to_lowercase().ends_with(".ics") { v.push(row("Add this calendar".into(), l, Action::Calendar(l.into()), "\u{E787}")); }
-            else { v.push(row("Paste a calendar link".into(), "It starts with https://. The path of an .ics file works too", Action::Nothing, "\u{E787}")); }
+            if l.eq_ignore_ascii_case("off") { v.push(row(t("Remove all calendars").into(), "", Action::Calendar(String::new()), "\u{E787}")); }
+            else if l.starts_with("https://") || l.starts_with("webcal://") || l.to_lowercase().ends_with(".ics") { v.push(row(t("Add this calendar").into(), l, Action::Calendar(l.into()), "\u{E787}")); }
+            else { v.push(row(t("Paste a calendar link").into(), t("It starts with https://. The path of an .ics file works too"), Action::Nothing, "\u{E787}")); }
         } else if let Some(c) = after(&q, "clock").filter(|t| !t.is_empty()) {
             if self.zones.is_empty() { self.zones = calendar::zones(); }
             let c = c.to_lowercase();
             let mut z: Vec<_> = self.zones.iter().filter_map(|z| Some((rank(&board::city(z), &c)?, z))).collect();
             z.sort();
-            v.extend(z.iter().take(ROWS).map(|(_, z)| row(format!("Add a clock for {}", board::city(z)), z, Action::Clock(z.to_string()), "\u{E917}")));
-            if v.is_empty() { v.push(row("No place by that name".into(), "Try the biggest city nearby", Action::Nothing, "\u{E917}")); }
+            v.extend(z.iter().take(ROWS).map(|(_, z)| row(f("Add a clock for {}", &[&board::city(z)]), z, Action::Clock(z.to_string()), "\u{E917}")));
+            if v.is_empty() { v.push(row(t("No place by that name").into(), t("Try the biggest city nearby"), Action::Nothing, "\u{E917}")); }
         } else if let Some(f) = after(&q, "apps") {
             let f = f.to_lowercase();
             let mut a: Vec<_> = self.apps.lock().unwrap().iter().filter(|a| f.is_empty() || rank(&a.0, &f).is_some()).cloned().collect();
             a.sort_by_key(|a| (rank(&a.0, &f).filter(|_| !f.is_empty()), a.0.to_lowercase()));
-            v.extend(a.into_iter().map(|(n, id)| Found { title: n, note: "Ctrl+P pins it to the bar".into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }));
+            v.extend(a.into_iter().map(|(n, id)| Found { title: n, note: t("Ctrl+P pins it to the bar").into(), action: Action::Open(format!("shell:AppsFolder\\{id}")), icon: Picture::App(format!("{id}|")) }));
         } else if let Some(f) = after(&q, "recent") {
             let f = f.to_lowercase();
             v.extend(self.recent.lock().unwrap().iter().filter(|p| name(p).to_lowercase().contains(&f)).map(|p| Found { title: name(p).into(), note: p.rsplit_once('\\').map_or("", |x| x.0).into(), icon: Picture::App(format!("|{p}")), action: Action::Open(p.clone()) }));
-            if v.is_empty() { v.push(row(if f.is_empty() { "No recent files" } else { "No recent file matches" }.into(), "Windows keeps this list, and can be told not to in its privacy settings", Action::Nothing, "\u{E81C}")); }
-        } else if let Some(f) = after(&q, "bar").filter(|f| board::briefs().any(|b| b.1.0.starts_with(&f.to_lowercase()))) {
-            v.extend(board::briefs().map(|b| b.1).filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+            if v.is_empty() { v.push(row(if f.is_empty() { t("No recent files") } else { t("No recent file matches") }.into(), t("Windows keeps this list, and can be told not to in its privacy settings"), Action::Nothing, "\u{E81C}")); }
+        } else if let Some(n) = after(&q, "bar").filter(|n| board::briefs().any(|b| board::called(b.1.0, n))) {
+            v.extend(board::briefs().map(|b| b.1).filter(|b| board::called(b.0, n)).map(|(n, g)| { let (on, name) = (self.bar.iter().any(|b| b == n), t(board::label(n)).to_lowercase()); row(if on { f("Hide {} in the bar", &[&name]) } else { f("Show {} in the bar", &[&name]) }, t("Next to the clock"), Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
         } else if let Some(n) = after(&q, "name folder").filter(|_| self.folder > 0) {
-            v.push(row(if n.is_empty() { "Name the folder after its apps".into() } else { format!("Name the folder {n}") }, if n.is_empty() { "Or type a name" } else { "" }, Action::NameFolder(self.folder, n.into()), "\u{E8B7}"));
+            v.push(row(if n.is_empty() { t("Name the folder after its apps").into() } else { f("Name the folder {}", &[&n]) }, if n.is_empty() { t("Or type a name") } else { "" }, Action::NameFolder(self.folder, n.into()), "\u{E8B7}"));
         } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
             let old = self.spaces.iter().any(|s| s.eq_ignore_ascii_case(n));
-            v.push(row(format!("{} workspace {n}", if old { "Replace" } else { "Save" }), "Remembers which windows are open, and where", Action::SaveSpace(n.into()), "\u{E74E}"));
+            v.push(row(if old { f("Replace workspace {}", &[&n]) } else { f("Save workspace {}", &[&n]) }, t("Remembers which windows are open, and where"), Action::SaveSpace(n.into()), "\u{E74E}"));
         } else if let Some(n) = after(&q, "delete workspace") {
-            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(format!("Delete workspace {s}"), "Windows stay open", Action::DeleteSpace(s.clone()), "\u{E74D}")));
+            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(f("Delete workspace {}", &[&s]), t("Windows stay open"), Action::DeleteSpace(s.clone()), "\u{E74D}")));
         } else if let Some(n) = after(&q, "workspace").or(after(&q, "workspaces")) {
-            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(format!("Open {s}"), "Workspace", Action::OpenSpace(s.clone()), "\u{E737}")));
-            if v.is_empty() { v.push(row("Save the open windows".into(), "Type a name after \u{201C}save workspace\u{201D}", Action::Type("save workspace "), "\u{E74E}")); }
+            v.extend(self.spaces.iter().filter(|s| s.to_lowercase().contains(&n.to_lowercase())).map(|s| row(f("Open {}", &[&s]), t("Workspace"), Action::OpenSpace(s.clone()), "\u{E737}")));
+            if v.is_empty() { v.push(row(t("Save the open windows").into(), t("Type a name after \u{201C}save workspace\u{201D}"), Action::Type("save workspace "), "\u{E74E}")); }
         }
         self.found = v;
         !self.found.is_empty()
@@ -217,7 +221,7 @@ impl Search {
         c.text("\u{E721}", rect(16., 0., 24., INPUT), icons(16.), pal.accent, 1.)?;
         let big = Font { size: 16., ..TEXT };
         let hint = self.query.is_empty();
-        c.text(if hint { "Search apps, files and the web, or type ? for more" } else { &self.query }, rect(50., 0., WIDTH - 70., INPUT), big, WHITE, if hint { 0.5 } else { 1. })?;
+        c.text(if hint { t("Search apps, files and the web, or type ? for more") } else { &self.query }, rect(50., 0., WIDTH - 70., INPUT), big, WHITE, if hint { 0.5 } else { 1. })?;
         let x = if hint { 50. } else { 51. + c.width(&self.query, big) };
         let x = c.motion.to(CARET, 0, x, (0.09, 0.));
         if x < WIDTH - 20. { c.fill(rect(x - 1., 16., 1.5, 20.), 0.5, pal.accent, 1.)?; }
@@ -245,7 +249,7 @@ impl Search {
         let named = self.found.get(self.at).filter(|f| matches!(f.action, Action::Power(_)));
         let shown = c.motion.to(LABEL, 0, named.is_some() as u8 as f32, TOUCH);
         if let Some(f) = named {
-            let t = if self.sure { format!("Press again to {}", f.title.to_lowercase()) } else { f.title.clone() };
+            let t = if self.sure { words::f("Press again to {}", &[&f.title.to_lowercase()]) } else { f.title.clone() };
             let (w, x) = (c.width(&t, small), self.seat(self.pins.len() + 2));
             c.text(&t, rect(x.left - w - 12. + 4. * (1. - shown), x.top, w + 4., 36.), small, if self.sure { [1., 0.62, 0.2] } else { WHITE }, 0.8 * shown)?;
         }
@@ -264,7 +268,7 @@ impl Search {
             }
             let w = c.width(&f.title, TEXT).min(WIDTH * 0.55);
             c.text(&f.title, rect(56., y, w + 4., ROW), TEXT, WHITE, 1.)?;
-            c.text(&f.note, rect(56. + w + 14., y, WIDTH - w - 118., ROW), Font { size: 12., ..TEXT }, WHITE, if f.note.starts_with("Ctrl") { 0.55 * on } else { 0.55 })?; // the same tip on every line would be noise
+            c.text(&f.note, rect(56. + w + 14., y, WIDTH - w - 118., ROW), Font { size: 12., ..TEXT }, WHITE, if f.note == t("Ctrl+P pins it to the bar") { 0.55 * on } else { 0.55 })?; // the same tip on every line would be noise
             if on > 0.01 { c.text("\u{E751}", rect(WIDTH - 42. - 4. * (1. - on), y, 24., ROW), icons(12.), WHITE, 0.6 * on)?; }
         }
         Ok(())
@@ -284,7 +288,7 @@ pub fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
     let (a, b) = q.split_at_checked(word.len())?;
     (a.eq_ignore_ascii_case(word) && (b.is_empty() || b.starts_with(' '))).then(|| b.trim())
 }
-const HELP: &[(&str, &str, &str, &str)] = &[
+pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("apps", "Every app on this PC, by name", "apps ", "\u{E71D}"),
     ("recent", "Files you opened lately", "recent ", "\u{E81C}"),
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
@@ -312,7 +316,8 @@ pub fn type_in(t: &mut String, c: u16) {
 }
 /// Lower is better: whole name, start of the name, start of a word, anywhere. `q` is lower case.
 pub fn rank(name: &str, q: &str) -> Option<u32> {
-    let n = name.to_lowercase();
+    let (n, q) = (words::fold(name), words::fold(q));
+    let q = q.as_str();
     if n == q { return Some(0) }
     if n.starts_with(q) { return Some(1) }
     let words: Vec<&str> = n.split(|c: char| !c.is_alphanumeric()).collect();
@@ -435,7 +440,7 @@ fn call(d: &IDispatch, name: PCWSTR, kind: DISPATCH_FLAGS, args: &[VARIANT]) -> 
 }
 
 /// Name, other words people try, and the page in Windows Settings.
-const SETTINGS: &[(&str, &str, &str)] = &[
+pub const SETTINGS: &[(&str, &str, &str)] = &[
     ("Display", "screen resolution brightness scale monitor", "display"), ("Night light", "blue light", "nightlight"), ("Sound", "volume audio speaker microphone", "sound"),
     ("Volume mixer", "app sound", "apps-volume"), ("Notifications", "alerts focus do not disturb", "notifications"), ("Power and battery", "sleep energy", "powersleep"),
     ("Storage", "disk space drive", "storagesense"), ("Multitasking", "snap desktops", "multitasking"), ("Clipboard", "copy history", "clipboard"), ("About this PC", "specs name version", "about"),

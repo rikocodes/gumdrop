@@ -344,12 +344,14 @@ impl Canvas {
         }
         Ok(())
     }
+    /// They depend on the language.
+    pub fn forget_fonts(&mut self) { self.fonts.clear(); }
     fn format(&mut self, f: Font) -> Result<IDWriteTextFormat> {
         if let Some((_, t)) = self.fonts.iter().find(|x| x.0 == f) { return Ok(t.clone()) }
         unsafe {
             let family = if f.icons { w!("Segoe Fluent Icons") } else if f.size >= 18. { w!("Segoe UI Variable Display") } else { w!("Segoe UI Variable Text") };
             let t = self.write.CreateTextFormat(family, None, if f.bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL },
-                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, w!("en-us"))?;
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, &HSTRING::from(crate::words::locale()))?;
             t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             if f.centre { t.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?; }

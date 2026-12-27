@@ -1,4 +1,5 @@
 //! How loud each app is: what the volume mixer of Windows shows. Used by the sound page while it is open.
+use crate::words::t;
 use std::collections::HashMap;
 use windows::{core::*, Win32::{Foundation::*, Media::Audio::*, Storage::{EnhancedStorage::PKEY_FileDescription, Packaging::Appx::GetApplicationUserModelId}, System::{Com::*, Diagnostics::ToolHelp::*, Threading::*}, UI::Shell::{IShellItem2, SHCreateItemFromParsingName}}};
 
@@ -80,7 +81,7 @@ fn parent(pid: u32) -> Option<u32> {
 }
 /// A program's own description, such as "Google Chrome" for chrome.exe. Store apps have a name in the Start menu.
 fn name(app: &str) -> String {
-    let Some((id, exe)) = app.split_once('|') else { return "System sounds".into() };
+    let Some((id, exe)) = app.split_once('|') else { return t("System sounds").into() };
     let said = || -> Result<String> { unsafe {
         let p = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(exe), None)?.GetString(&PKEY_FileDescription)?;
         let s = p.to_string();

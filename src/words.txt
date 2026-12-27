@@ -1,0 +1,471 @@
+# Every text of Gumdrop: English | Simplified Chinese | Italian | French. {} is filled in, {0} {1} when the order changes.
+Processor | 处理器 | Processore | Processeur
+Memory | 内存 | Memoria | Mémoire
+Disk | 磁盘 | Disco | Disque
+Network | 网络 | Rete | Réseau
+Weather | 天气 | Meteo | Météo
+Date | 日期 | Data | Date
+World clock | 世界时钟 | Orologio mondiale | Horloge mondiale
+Battery | 电池 | Batteria | Batterie
+{} of {} GB | {}/{} GB | {} di {} GB | {} sur {} Go
+{} up | 上传 {} | {} in invio | {} en envoi
+1 calendar could not be read | 有 1 个日历无法读取 | 1 calendario non è stato letto | 1 calendrier n’a pas pu être lu
+{} calendars could not be read | 有 {} 个日历无法读取 | {} calendari non sono stati letti | {} calendriers n’ont pas pu être lus
+No answer | 没有响应 | Nessuna risposta | Pas de réponse
+starts at {} | {} 开始 | inizia alle {} | commence à {}
+is for today | 是今天的 | è per oggi | est pour aujourd’hui
+is due now | 现在到期 | è per adesso | est à faire maintenant
+City not found | 找不到该城市 | Città non trovata | Ville introuvable
+{}, {}° to {}° | {}，{}° 至 {}° | {}, da {}° a {}° | {}, de {}° à {}°
+Clear | 晴 | Sereno | Dégagé
+Some clouds | 少云 | Poco nuvoloso | Peu nuageux
+Cloudy | 多云 | Nuvoloso | Nuageux
+Fog | 雾 | Nebbia | Brouillard
+Rain | 雨 | Pioggia | Pluie
+Snow | 雪 | Neve | Neige
+Storm | 雷暴 | Temporale | Orage
+The file has a mistake in it | 文件中有错误 | C’è un errore nel file | Le fichier contient une erreur
+The file could not be read | 无法读取文件 | Il file non è stato letto | Le fichier n’a pas pu être lu
+The answer was not JSON | 返回的不是 JSON | La risposta non era JSON | La réponse n’était pas du JSON
+Stop | 停止 | Ferma | Arrêter
+{} min | {} 分钟 | {} min | {} min
+Search “weather Rome” | 搜索“天气 罗马” | Cerca “meteo Roma” | Cherchez « météo Rome »
+Disk C: | 磁盘 C: | Disco C: | Disque C:
+{} GB free | 可用 {} GB | {} GB liberi | {} Go libres
+Timer | 计时器 | Timer | Minuteur
+Timer  •  {} | 计时器  •  {} | Timer  •  {} | Minuteur  •  {}
+To-dos | 待办事项 | Da fare | À faire
+Search “todo buy milk” to add one | 搜索“待办 买牛奶”即可添加 | Cerca “da fare comprare il latte” per aggiungerne una | Cherchez « à faire acheter du lait » pour en ajouter
+{} more | 还有 {} 项 | altri {} | {} de plus
+Right-click removes | 右键单击可移除 | Clic destro per rimuovere | Clic droit pour retirer
+All day | 全天 | Tutto il giorno | Toute la journée
+Search “Gym Fri 7am”, or paste a calendar link | 搜索“周五早上7点健身”，或粘贴日历链接 | Cerca “Palestra ven 7:00” o incolla un link | Cherchez « Sport ven 7h » ou collez un lien
+Nothing planned | 没有安排 | Niente in programma | Rien de prévu
+Late | 已过期 | In ritardo | En retard
+Today | 今天 | Oggi | Aujourd’hui
+Tomorrow | 明天 | Domani | Demain
+{}, all day | {} 全天 | {}, tutto il giorno | {}, toute la journée
+{} at {} | {} {} | {} alle {} | {} à {}
+connected | 已连接 | connesso | connecté
+disconnected | 已断开 | disconnesso | déconnecté
+to {} | 至 {} | fino alle {} | jusqu’à {}
+Now | 现在 | Ora | Maintenant
+Good morning | 早上好 | Buongiorno | Bonjour
+Good afternoon | 下午好 | Buon pomeriggio | Bon après-midi
+Good evening | 晚上好 | Buonasera | Bonsoir
+min | 分钟 | min | min
+Focus | 专注 | Focus | Focus
+Start 25 minutes | 开始 25 分钟 | Avvia 25 minuti | Lancer 25 minutes
+Calendar | 日历 | Calendario | Calendrier
+Notifications | 通知 | Notifiche | Notifications
+Back to the week | 返回本周 | Torna alla settimana | Retour à la semaine
+Nothing new | 没有新通知 | Nessuna novità | Rien de nouveau
+Workspaces | 工作区 | Spazi di lavoro | Espaces de travail
+Save these windows | 保存这些窗口 | Salva queste finestre | Garder ces fenêtres
+Open or save | 打开或保存 | Apri o salva | Ouvrir ou garder
+No messages | 没有消息 | Nessun messaggio | Aucun message
+Add: “Dentist 3pm”, or something to do | 添加：“下午3点看牙医”，或一件待办事项 | Aggiungi: “Dentista 15:00” o una cosa da fare | Ajouter : « Dentiste 15h » ou une chose à faire
+Clear all | 全部清除 | Cancella tutto | Tout effacer
+1 file kept | 已保留 1 个文件 | 1 file tenuto | 1 fichier gardé
+{} files kept | 已保留 {} 个文件 | {} file tenuti | {} fichiers gardés
+Desktop {} | 桌面 {} | Desktop {} | Bureau {}
+Pinned | 已固定 | Fissati | Épinglés
+Often used | 常用 | Usati spesso | Souvent utilisés
+Recent | 最近 | Recenti | Récents
+the camera and the microphone | 摄像头和麦克风 | la fotocamera e il microfono | la caméra et le micro
+the camera | 摄像头 | la fotocamera | la caméra
+the microphone | 麦克风 | il microfono | le micro
+{} is using {} | {}正在使用{} | {} usa {} | {} utilise {}
+{} and {} are using {} | {}和{}正在使用{} | {} e {} usano {} | {} et {} utilisent {}
+{} and {} more are using {} | {}和另外 {} 个应用正在使用{} | {} e altre {} usano {} | {} et {} autres utilisent {}
+{} is done | {}已完成 | {} ha finito | {} a terminé
+{} needs you | {}需要你 | {} ha bisogno di te | {} a besoin de vous
+Glass | 玻璃 | Vetro | Verre
+Paper | 纸张 | Carta | Papier
+Ink | 墨水 | Inchiostro | Encre
+Candy | 糖果 | Caramella | Bonbon
+System sounds | 系统声音 | Suoni di sistema | Sons système
+Airplane | 飞行模式 | Aereo | Avion
+Night light | 夜间模式 | Luce notturna | Éclairage nuit
+Cast | 投屏 | Trasmetti | Diffuser
+Accessibility | 辅助功能 | Accessibilità | Accessibilité
+No sound device | 没有声音设备 | Nessun dispositivo audio | Aucun appareil audio
+Connect speakers or headphones | 请连接扬声器或耳机 | Collega altoparlanti o cuffie | Branchez des enceintes ou un casque
+Bluetooth is off | 蓝牙已关闭 | Il Bluetooth è spento | Le Bluetooth est désactivé
+Turn it on to see your devices | 打开后可查看你的设备 | Accendilo per vedere i dispositivi | Activez-le pour voir vos appareils
+Connecting | 正在连接 | Connessione | Connexion
+Disconnecting | 正在断开 | Disconnessione | Déconnexion
+Could not disconnect | 无法断开连接 | Disconnessione non riuscita | Déconnexion impossible
+Could not connect. Is it on and nearby? | 无法连接。设备已打开并在附近吗？ | Connessione non riuscita. È acceso e vicino? | Connexion impossible. Est-il allumé et proche ?
+Click to disconnect | 单击可断开连接 | Fai clic per disconnettere | Cliquez pour déconnecter
+Connected | 已连接 | Connesso | Connecté
+Connected, {}% battery | 已连接，电量 {}% | Connesso, batteria al {}% | Connecté, batterie à {} %
+{}% battery | 电量 {}% | batteria al {}% | batterie à {} %
+Paired | 已配对 | Associato | Associé
+Connects by itself when you use it | 使用时会自动连接 | Si connette da solo quando lo usi | Se connecte seul quand vous l’utilisez
+Pair a new device | 配对新设备 | Associa un nuovo dispositivo | Associer un nouvel appareil
+Opens Windows settings | 打开 Windows 设置 | Apre le impostazioni di Windows | Ouvre les paramètres Windows
+Looking for your devices | 正在查找你的设备 | Ricerca dei dispositivi | Recherche de vos appareils
+Wi-Fi is off | WLAN 已关闭 | Il Wi-Fi è spento | Le Wi-Fi est désactivé
+Turn it on to see networks | 打开后可查看网络 | Accendilo per vedere le reti | Activez-le pour voir les réseaux
+Windows hides the networks | Windows 隐藏了网络 | Windows nasconde le reti | Windows masque les réseaux
+Click to allow location for apps | 单击以允许应用使用位置 | Fai clic per consentire la posizione alle app | Cliquez pour autoriser la localisation
+Looking for networks | 正在查找网络 | Ricerca delle reti | Recherche de réseaux
+This takes a few seconds | 这需要几秒钟 | Ci vuole qualche secondo | Cela prend quelques secondes
+No networks found | 未找到网络 | Nessuna rete trovata | Aucun réseau trouvé
+Open this page again to look again | 重新打开此页可再次查找 | Riapri questa pagina per cercare di nuovo | Rouvrez cette page pour relancer
+Could not connect. Click for settings | 无法连接。单击打开设置 | Connessione non riuscita. Clic per le impostazioni | Connexion impossible. Cliquez pour les paramètres
+Could not connect. Check the password | 无法连接。请检查密码 | Connessione non riuscita. Controlla la password | Connexion impossible. Vérifiez le mot de passe
+Could not connect | 无法连接 | Connessione non riuscita | Connexion impossible
+Saved | 已保存 | Salvata | Enregistré
+Open, others can read along | 开放网络，他人可能看到内容 | Aperta, altri possono leggere | Ouvert, d’autres peuvent lire
+Needs a password | 需要密码 | Richiede una password | Mot de passe requis
+Set up in Windows settings | 请在 Windows 设置中配置 | Da configurare nelle impostazioni di Windows | À configurer dans Windows
+Wi-Fi | WLAN | Wi-Fi | Wi-Fi
+Bluetooth | 蓝牙 | Bluetooth | Bluetooth
+Keyboard | 键盘 | Tastiera | Clavier
+More apps | 更多应用 | Altre app | Plus d’applis
+Sound | 声音 | Audio | Son
+Volume of apps | 应用音量 | Volume delle app | Volume des applis
+Muted | 已静音 | Muto | Muet
+Password | 密码 | Password | Mot de passe
+On | 开 | Attivo | Activé
+Off | 关 | Spento | Désactivé
+Not on this PC | 此电脑不支持 | Non su questo PC | Absent de ce PC
+Battery saver | 节电模式 | Risparmio batteria | Économiseur
+On, whenever it runs on battery | 已打开，使用电池时生效 | Attivo, quando va a batterie | Activé, dès qu’il est sur batterie
+Ethernet | 以太网 | Ethernet | Ethernet
+Not connected | 未连接 | Non connesso | Non connecté
+Looks | 外观 | Aspetto | Apparence
+Pill | 胶囊 | Pillola | Pilule
+Bar | 任务栏 | Barra | Barre
+Clock, tray | 时钟和托盘 | Orologio | Horloge
+Brightness | 明暗 | Luminosità | Luminosité
+Dark | 深色 | Scuro | Sombre
+Light | 浅色 | Chiaro | Clair
+Like Windows | 跟随 Windows | Come Windows | Comme Windows
+Colour | 颜色 | Colore | Couleur
+Wallpaper | 壁纸 | Sfondo | Fond d’écran
+My own | 自定义 | Mio | Perso
+My colour | 我的颜色 | Il mio colore | Ma couleur
+How strong | 强度 | Intensità | Intensité
+Background tint | 背景色调 | Tinta dello sfondo | Teinte du fond
+Frosted glass | 磨砂玻璃 | Vetro smerigliato | Verre dépoli
+Round corners | 圆角 | Angoli tondi | Coins arrondis
+Depth and glow | 立体感与光晕 | Profondità e bagliore | Relief et lueur
+Deeper shadows, and the colours of the song in the pill | 更深的阴影，胶囊显示歌曲的颜色 | Ombre più profonde e i colori del brano nella pillola | Ombres plus fortes, et les couleurs du morceau dans la pilule
+Pattern | 图案 | Motivo | Motif
+None | 无 | Nessuno | Aucun
+Dots | 圆点 | Punti | Points
+Threads | 丝线 | Fili | Fils
+Stripes | 条纹 | Strisce | Rayures
+Pattern strength | 图案强度 | Intensità motivo | Force du motif
+Pattern size | 图案大小 | Grandezza motivo | Taille du motif
+Pattern speed | 图案速度 | Velocità motivo | Vitesse du motif
+Like the bar | 与任务栏相同 | Come la barra | Comme la barre
+Background | 背景 | Sfondo | Fond
+Background colour | 背景颜色 | Colore dello sfondo | Couleur du fond
+When news arrives | 有新消息时 | Quando arriva qualcosa | À l’arrivée d’un message
+Static | 雪花 | Disturbo | Neige TV
+Rings | 圆环 | Anelli | Anneaux
+My picture | 我的图片 | La mia immagine | Mon image
+Choose… | 选择… | Scegli… | Choisir…
+Picture strength | 图片强度 | Intensità immagine | Force de l’image
+Picture place | 图片位置 | Posto dell’immagine | Place de l’image
+Fill | 填充 | Riempi | Remplir
+Left | 左 | Sinistra | Gauche
+Right | 右 | Destra | Droite
+Picture size | 图片大小 | Grandezza immagine | Taille de l’image
+Left and right | 左右 | Destra e sinistra | Gauche et droite
+Up and down | 上下 | Su e giù | Haut et bas
+Picture blur | 图片模糊 | Sfocatura immagine | Flou de l’image
+Edge of the screen | 屏幕边缘 | Bordo dello schermo | Bord de l’écran
+Bottom | 下 | Basso | Bas
+Top | 上 | Alto | Haut
+Screens | 屏幕 | Schermi | Écrans
+All | 全部 | Tutti | Tous
+Size | 大小 | Grandezza | Taille
+All open apps on every screen | 每个屏幕都显示所有打开的应用 | Tutte le app aperte su ogni schermo | Toutes les applis ouvertes sur chaque écran
+Start with Windows | 随 Windows 启动 | Avvia con Windows | Lancer avec Windows
+Gumdrop opens by itself when you sign in | 登录时 Gumdrop 自动打开 | Gumdrop si apre da solo quando accedi | Gumdrop s’ouvre seul à l’ouverture de session
+Show in the bar | 在任务栏中显示 | Mostra nella barra | Afficher dans la barre
+Tray icons that stay in the bar | 始终显示的托盘图标 | Icone che restano nella barra | Icônes qui restent dans la barre
+Language | 语言 | Lingua | Langue
+, on | ，开 | , attivo | , activé
+, off | ，关 | , spento | , désactivé
+{}, page | {}，页面 | {}, pagina | {}, page
+, chosen | ，已选择 | , scelto | , choisi
+Close | 关闭 | Chiudi | Fermer
+{}, look | {}，外观 | {}, aspetto | {}, apparence
+{}, pill style | {}，胶囊样式 | {}, stile della pillola | {}, style de la pilule
+Settings | 设置 | Opzioni | Paramètres
+Yours | 你的 | Il tuo | Le vôtre
+Plain | 朴素 | Semplice | Uni
+Channel | 频道 | Canale | Canal
+Resonance | 共鸣 | Risonanza | Résonance
+ (administrator) | （管理员） |  (amministratore) |  (administrateur)
+Type to find a window | 输入以查找窗口 | Scrivi per cercare una finestra | Tapez pour trouver une fenêtre
+No window matches | 没有匹配的窗口 | Nessuna finestra trovata | Aucune fenêtre trouvée
+Small | 小 | Piccola | Petite
+Normal | 标准 | Normale | Normale
+Large | 大 | Grande | Grande
+Extra large | 特大 | Enorme | Très grande
+Pause | 暂停 | Pausa | Pause
+Play | 播放 | Riproduci | Lecture
+Previous song | 上一首 | Brano precedente | Morceau précédent
+Next song | 下一首 | Brano successivo | Morceau suivant
+Shuffle, on | 随机播放，开 | Casuale, attivo | Aléatoire, activé
+Shuffle, off | 随机播放，关 | Casuale, spento | Aléatoire, désactivé
+Repeat, this song | 循环，单曲 | Ripeti, questo brano | Répéter, ce morceau
+Repeat, all | 循环，全部 | Ripeti, tutto | Répéter, tout
+Repeat, off | 循环，关 | Ripeti, spento | Répéter, désactivé
+Recycle Bin | 回收站 | Cestino | Corbeille
+Recycle Bin is empty | 回收站是空的 | Il cestino è vuoto | La corbeille est vide
+Recycle Bin  •  1 item, {} | 回收站  •  1 个项目，{} | Cestino  •  1 elemento, {} | Corbeille  •  1 élément, {}
+Recycle Bin  •  {} items, {} | 回收站  •  {} 个项目，{} | Cestino  •  {} elementi, {} | Corbeille  •  {} éléments, {}
+Drop to put it in the folder | 松开以放入文件夹 | Rilascia per metterla nella cartella | Lâchez pour la mettre dans le dossier
+Drop to make a folder | 松开以创建文件夹 | Rilascia per creare una cartella | Lâchez pour créer un dossier
+{}  •  {} windows | {}  •  {} 个窗口 | {}  •  {} finestre | {}  •  {} fenêtres
+{}  •  {} of {} | {}  •  {}/{} | {}  •  {} di {} | {}  •  {} sur {}
+Drop to keep it here | 松开以保留在此处 | Rilascia per tenerlo qui | Lâchez pour le garder ici
+Time’s up | 时间到 | Tempo scaduto | C’est l’heure
+Focus done | 专注结束 | Focus finito | Focus terminé
+Focus done  •  1 message waited | 专注结束  •  有 1 条消息 | Focus finito  •  1 messaggio in attesa | Focus terminé  •  1 message en attente
+Focus done  •  {} messages waited | 专注结束  •  有 {} 条消息 | Focus finito  •  {} messaggi in attesa | Focus terminé  •  {} messages en attente
+That file is gone | 该文件已不存在 | Quel file non c’è più | Ce fichier n’existe plus
+Start | 开始 | Start | Démarrer
+Virtual desktops, {} | 虚拟桌面，{} | Desktop virtuali, {} | Bureaux virtuels, {}
+Folder, {}{} | 文件夹，{}{} | Cartella, {}{} | Dossier, {}{}
+{}, not open | {}，未打开 | {}, non aperta | {}, non ouverte
+{}, {} windows | {}，{} 个窗口 | {}, {} finestre | {}, {} fenêtres
+{} more apps | 还有 {} 个应用 | altre {} app | {} applis de plus
+Keyboard language, {} | 键盘语言，{} | Lingua della tastiera, {} | Langue du clavier, {}
+Quick controls | 快捷设置 | Controlli rapidi | Réglages rapides
+Board, {}, {} | 面板，{}，{} | Bacheca, {}, {} | Tableau, {}, {}
+Show desktop | 显示桌面 | Mostra desktop | Afficher le bureau
+Windows does not let me close that one | Windows 不允许我关闭它 | Windows non mi lascia chiudere questa | Windows ne me laisse pas fermer celle-ci
+Windows does not let me end that one | Windows 不允许我结束它 | Windows non mi lascia terminare questa | Windows ne me laisse pas arrêter celle-ci
+Unpinned {} | 已取消固定 {} | {} non è più fissata | {} n’est plus épinglé
+Pinned {} | 已固定 {} | {} è fissata | {} est épinglé
+Kept {} | 已保留 {} | Tenuto {} | {} est gardé
+Kept {} files | 已保留 {} 个文件 | Tenuti {} file | {} fichiers gardés
+Copied | 已复制 | Copiato | Copié
+Volume {}% | 音量 {}% | Volume {}% | Volume {} %
+Brightness {}% | 亮度 {}% | Luminosità {}% | Luminosité {} %
+Week {} | 第 {} 周 | Settimana {} | Semaine {}
+Plugged in | 已接通电源 | Collegato alla corrente | Sur secteur
+On battery | 使用电池 | A batteria | Sur batterie
+, tomorrow | ，明天 | , domani | , demain
+, yesterday | ，昨天 | , ieri | , hier
+Folder | 文件夹 | Cartella | Dossier
+Closed | 已关闭 | Chiusa | Fermée
+Search “clock London” to pick a place | 搜索“时钟 London”来选择地点 | Cerca “orologio London” per scegliere un posto | Cherchez « horloge London » pour choisir un lieu
+Pictures | 图片 | Immagini | Images
+That picture can’t be read | 无法读取该图片 | Non riesco a leggere quell’immagine | Cette image ne peut pas être lue
+That picture can’t be copied | 无法复制该图片 | Non riesco a copiare quell’immagine | Cette image ne peut pas être copiée
+Added {}  •  {} | 已添加 {}  •  {} | Aggiunto {}  •  {} | {} ajouté  •  {}
+Hide the bar until the mouse is at the edge | 鼠标移到边缘时才显示任务栏 | Nascondi la barra finché il mouse non è al bordo | Masquer la barre tant que la souris n’est pas au bord
+One icon for all windows of an app | 同一应用的窗口合并为一个图标 | Una sola icona per le finestre di un’app | Une seule icône par appli
+Names next to the icons | 在图标旁显示名称 | Nomi accanto alle icone | Noms à côté des icônes
+Button for virtual desktops | 虚拟桌面按钮 | Pulsante per i desktop virtuali | Bouton des bureaux virtuels
+Show seconds | 显示秒 | Mostra i secondi | Afficher les secondes
+Time and dates as in the Windows region settings | 时间和日期遵循 Windows 区域设置 | Ora e date come nelle impostazioni di Windows | Heure et dates selon les réglages de Windows
+Hide the bar only while a window is maximised | 仅在窗口最大化时隐藏任务栏 | Nascondi la barra solo con una finestra ingrandita | Masquer la barre seulement si une fenêtre est agrandie
+Open | 打开 | Apri | Ouvrir
+Open another window | 打开新窗口 | Apri un’altra finestra | Ouvrir une autre fenêtre
+Run as administrator | 以管理员身份运行 | Esegui come amministratore | Exécuter en tant qu’administrateur
+Unpin from the bar | 从任务栏取消固定 | Rimuovi dalla barra | Détacher de la barre
+Pin to the bar | 固定到任务栏 | Fissa alla barra | Épingler à la barre
+Put in a folder with | 放入文件夹，与以下应用一起 | Metti in una cartella con | Mettre dans un dossier avec
+Close all windows | 关闭所有窗口 | Chiudi tutte le finestre | Fermer toutes les fenêtres
+Close window | 关闭窗口 | Chiudi finestra | Fermer la fenêtre
+End task | 结束任务 | Termina attività | Fin de tâche
+Name the folder | 命名文件夹 | Dai un nome alla cartella | Nommer le dossier
+Take out of the folder | 移出文件夹 | Togli dalla cartella | Sortir du dossier
+Remove the folder, keep its apps | 移除文件夹，保留应用 | Elimina la cartella, tieni le app | Retirer le dossier, garder ses applis
+Show in its folder | 在文件夹中显示 | Mostra nella sua cartella | Afficher dans son dossier
+Remove from the pill | 从胶囊中移除 | Rimuovi dalla pillola | Retirer de la pilule
+New desktop | 新建桌面 | Nuovo desktop | Nouveau bureau
+Close this desktop | 关闭此桌面 | Chiudi questo desktop | Fermer ce bureau
+Empty Recycle Bin | 清空回收站 | Svuota il cestino | Vider la corbeille
+Show open apps on every screen | 在每个屏幕显示打开的应用 | Mostra le app aperte su ogni schermo | Afficher les applis ouvertes sur chaque écran
+App icons | 应用图标 | Icone delle app | Icônes des applis
+Clock and tray | 时钟和托盘 | Orologio e icone | Horloge et icônes
+On every screen | 在每个屏幕上 | Su ogni schermo | Sur chaque écran
+Only on screen {}, {} × {}{} | 仅在屏幕 {}，{} × {}{} | Solo sullo schermo {}, {} × {}{} | Seulement sur l’écran {}, {} × {}{}
+, the main one | ，主屏幕 | , quello principale | , le principal
+Position | 位置 | Posizione | Position
+Quit and bring back the Windows taskbar | 退出并恢复 Windows 任务栏 | Esci e ripristina la barra di Windows | Quitter et rétablir la barre de Windows
+Caps Lock is on | 大写锁定已打开 | Blocco maiuscole attivo | Verr. Maj activé
+Caps Lock is off | 大写锁定已关闭 | Blocco maiuscole spento | Verr. Maj désactivé
+All apps | 所有应用 | App | Applis
+Recent files | 最近的文件 | File recenti | Récents
+Lock | 锁定 | Blocca | Verrouiller
+Sleep | 睡眠 | Sospendi | Veille
+Sign out | 注销 | Disconnetti | Se déconnecter
+Restart | 重启 | Riavvia | Redémarrer
+Shut down | 关机 | Arresta | Arrêter
+Press again to {} | 再按一次即可{} | Premi ancora: {} | Appuyez encore : {}
+Enter copies the answer | 按 Enter 复制结果 | Invio copia il risultato | Entrée copie le résultat
+Focus for {} | 专注 {} | Focus per {} | Focus pendant {}
+Messages wait until it is over | 消息会等到结束后再显示 | I messaggi aspettano la fine | Les messages attendent la fin
+Start a timer for {} | 开始 {} 的计时 | Avvia un timer di {} | Lancer un minuteur de {}
+Shows in the pill | 显示在胶囊中 | Si vede nella pillola | Visible dans la pilule
+Stop the timer | 停止计时 | Ferma il timer | Arrêter le minuteur
+App  •  Ctrl+P pins it to the bar | 应用  •  Ctrl+P 固定到任务栏 | App  •  Ctrl+P la fissa alla barra | Appli  •  Ctrl+P l’épingle à la barre
+Ctrl+P pins it to the bar | Ctrl+P 固定到任务栏 | Ctrl+P la fissa alla barra | Ctrl+P l’épingle à la barre
+Gumdrop settings | Gumdrop 设置 | Impostazioni di Gumdrop | Paramètres de Gumdrop
+look theme colours dark light transparent | 外观 主题 颜色 深色 浅色 透明 | aspetto tema colori scuro chiaro trasparente | apparence thème couleurs sombre clair transparent
+How the bar looks and what it shows | 任务栏的外观和显示内容 | L’aspetto della barra e cosa mostra | L’apparence de la barre et ce qu’elle montre
+Open {} | 打开 {} | Apri {} | Ouvrir {}
+Workspace | 工作区 | Spazio di lavoro | Espace de travail
+Add {} | 添加 {} | Aggiungi {} | Ajouter {}
+Search the web for “{}” | 在网上搜索“{}” | Cerca “{}” sul web | Chercher « {} » sur le web
+Google, in your browser | Google，在浏览器中打开 | Google, nel tuo browser | Google, dans votre navigateur
+Picture, {} × {} | 图片，{} × {} | Immagine, {} × {} | Image, {} × {}
+Copied at {} | 复制于 {} | Copiato alle {} | Copié à {}
+Nothing copied yet | 还没有复制任何内容 | Ancora niente di copiato | Rien de copié pour l’instant
+Nothing you copied matches | 没有匹配的复制内容 | Nessuna copia corrisponde | Aucune copie ne correspond
+Enter copies, Ctrl+P pins text | 按 Enter 复制，Ctrl+P 固定文本 | Invio copia, Ctrl+P fissa il testo | Entrée copie, Ctrl+P épingle le texte
+Add to-do: {} | 添加待办：{} | Aggiungi da fare: {} | Ajouter à faire : {}
+Shows on the board. A day or a time after it adds an alert | 显示在面板上。加上日期或时间即可提醒 | Va nella bacheca. Un giorno o un’ora aggiunge un avviso | Visible sur le tableau. Un jour ou une heure ajoute une alerte
+Due {} | 到期 {} | Scade {} | Pour {}
+Turn the weather off | 关闭天气 | Disattiva il meteo | Désactiver la météo
+Show the weather for {} | 显示 {} 的天气 | Mostra il meteo di {} | Afficher la météo de {}
+Sends the city to Open-Meteo.com | 会将城市发送到 Open-Meteo.com | Invia la città a Open-Meteo.com | Envoie la ville à Open-Meteo.com
+Remove all calendars | 移除所有日历 | Rimuovi tutti i calendari | Retirer tous les calendriers
+Add this calendar | 添加此日历 | Aggiungi questo calendario | Ajouter ce calendrier
+Paste a calendar link | 粘贴日历链接 | Incolla il link di un calendario | Collez un lien de calendrier
+It starts with https://. The path of an .ics file works too | 以 https:// 开头，也可以是 .ics 文件的路径 | Inizia con https://. Va bene anche il percorso di un file .ics | Il commence par https://. Le chemin d’un fichier .ics marche aussi
+Add a clock for {} | 添加 {} 的时钟 | Aggiungi un orologio per {} | Ajouter une horloge pour {}
+No place by that name | 没有这个地点 | Nessun posto con quel nome | Aucun lieu de ce nom
+Try the biggest city nearby | 试试附近最大的城市（用英文） | Prova la città più grande vicina, in inglese | Essayez la grande ville la plus proche, en anglais
+No recent files | 没有最近的文件 | Nessun file recente | Aucun fichier récent
+No recent file matches | 没有匹配的最近文件 | Nessun file recente corrisponde | Aucun fichier récent ne correspond
+Windows keeps this list, and can be told not to in its privacy settings | 此列表由 Windows 保存，可在其隐私设置中关闭 | L’elenco è di Windows e si disattiva nelle sue impostazioni di privacy | Windows tient cette liste, à couper dans ses paramètres de confidentialité
+Hide {} in the bar | 在任务栏中隐藏{} | Nascondi {} nella barra | Masquer {} dans la barre
+Show {} in the bar | 在任务栏中显示{} | Mostra {} nella barra | Afficher {} dans la barre
+Next to the clock | 在时钟旁边 | Accanto all’orologio | À côté de l’horloge
+Name the folder after its apps | 用应用名称命名文件夹 | Chiama la cartella come le sue app | Nommer le dossier d’après ses applis
+Name the folder {} | 将文件夹命名为 {} | Chiama la cartella {} | Nommer le dossier {}
+Or type a name | 或输入名称 | Oppure scrivi un nome | Ou tapez un nom
+Replace workspace {} | 替换工作区 {} | Sostituisci lo spazio {} | Remplacer l’espace {}
+Save workspace {} | 保存工作区 {} | Salva lo spazio {} | Enregistrer l’espace {}
+Remembers which windows are open, and where | 记住打开的窗口及其位置 | Ricorda quali finestre sono aperte, e dove | Retient les fenêtres ouvertes et leur place
+Delete workspace {} | 删除工作区 {} | Elimina lo spazio {} | Supprimer l’espace {}
+Windows stay open | 窗口保持打开 | Le finestre restano aperte | Les fenêtres restent ouvertes
+Save the open windows | 保存打开的窗口 | Salva le finestre aperte | Enregistrer les fenêtres ouvertes
+Type a name after “save workspace” | 在“保存工作区”后输入名称 | Scrivi un nome dopo “salva spazio” | Tapez un nom après « enregistrer espace »
+Search apps, files and the web, or type ? for more | 搜索应用、文件和网页，输入 ? 查看更多 | Cerca app, file e web, o scrivi ? per altro | Cherchez applis, fichiers et web, ou tapez ? pour plus
+Every app on this PC, by name | 此电脑上的所有应用，按名称排列 | Tutte le app del PC, per nome | Toutes les applis du PC, par nom
+Files you opened lately | 你最近打开的文件 | I file aperti di recente | Les fichiers ouverts récemment
+Text and pictures you copied before | 你之前复制的文本和图片 | Testi e immagini copiati prima | Textes et images copiés avant
+apps | 应用 | app | applis
+recent | 最近 | recenti | récents
+clip | 剪贴板 | appunti | presse-papiers
+save workspace work | 保存工作区 工作 | salva spazio lavoro | enregistrer espace travail
+Remembers the open windows. Later, “workspace” opens them | 记住打开的窗口，之后用“工作区”打开 | Ricorda le finestre aperte. Poi “spazio” le riapre | Retient les fenêtres ouvertes. Ensuite, « espace » les rouvre
+Gym Fri 7am | 周五早上7点健身 | Palestra ven 7:00 | Sport ven 7h
+Adds an event. The pill tells you 30 minutes before | 添加日程，胶囊会提前 30 分钟提醒 | Aggiunge un evento. La pillola avvisa 30 minuti prima | Ajoute un événement. La pilule prévient 30 minutes avant
+bar processor | 任务栏 处理器 | barra processore | barre processeur
+Keeps a small number next to the clock | 在时钟旁显示一个小数字 | Tiene un piccolo numero accanto all’orologio | Garde un petit chiffre à côté de l’horloge
+todo pay rent friday 9am | 待办 周五上午9点交房租 | da fare pagare l’affitto venerdì 9:00 | à faire payer le loyer vendredi 9h
+Adds a to-do to the board. The pill tells you when it is time | 在面板上添加待办，到时间胶囊会提醒 | Aggiunge una cosa da fare. La pillola avvisa quando è ora | Ajoute une chose à faire. La pilule prévient à l’heure
+timer 10 min | 计时 10 分钟 | timer 10 min | minuteur 10 min
+Counts down in the pill | 在胶囊中倒计时 | Conto alla rovescia nella pillola | Compte à rebours dans la pilule
+weather Rome | 天气 罗马 | meteo Roma | météo Rome
+Shows it on the board | 显示在面板上 | Lo mostra nella bacheca | L’affiche sur le tableau
+clock Tokyo | 时钟 Tokyo | orologio Tokyo | horloge Tokyo
+Adds a clock to the board | 在面板上添加时钟 | Aggiunge un orologio alla bacheca | Ajoute une horloge au tableau
+calendar https://… | 日历 https://… | calendario https://… | calendrier https://…
+Adds any calendar link to the board | 将任意日历链接添加到面板 | Aggiunge un calendario alla bacheca | Ajoute un calendrier au tableau
+Search | 搜索 | Cerca | Rechercher
+Switch window | 切换窗口 | Cambia finestra | Changer de fenêtre
+Previews | 预览 | Anteprime | Aperçus
+Board | 面板 | Bacheca | Tableau
+Apps | 应用 | App | Applis
+Clock | 时钟 | Orologio | Horloge
+# Pages of the Windows settings: the name, then other words people type for it.
+Display | 显示 | Schermo | Affichage
+screen resolution brightness scale monitor | 屏幕 分辨率 亮度 缩放 显示器 | risoluzione luminosità scala monitor | écran résolution luminosité échelle moniteur
+blue light | 蓝光 护眼 | luce blu | lumière bleue nuit
+volume audio speaker microphone | 音量 音频 扬声器 麦克风 | volume altoparlante microfono suono | volume audio haut-parleur micro
+Volume mixer | 音量合成器 | Mixer volume | Mélangeur de volume
+app sound | 应用声音 | audio app | son appli
+alerts focus do not disturb | 提醒 专注 勿扰 | avvisi non disturbare | alertes ne pas déranger
+Power and battery | 电源和电池 | Alimentazione e batteria | Alimentation et batterie
+sleep energy | 睡眠 节能 | sospensione energia | veille énergie
+Storage | 存储 | Archiviazione | Stockage
+disk space drive | 磁盘 空间 硬盘 | disco spazio | disque espace
+Multitasking | 多任务处理 | Multitasking | Multitâche
+snap desktops | 贴靠 桌面 | ancora desktop | ancrage bureaux
+Clipboard | 剪贴板 | Appunti | Presse-papiers
+copy history | 复制 历史 | copia cronologia | copier historique
+About this PC | 关于此电脑 | Informazioni sul PC | À propos de ce PC
+specs name version | 配置 名称 版本 | specifiche nome versione | caractéristiques nom version
+Bluetooth and devices | 蓝牙和其他设备 | Bluetooth e dispositivi | Bluetooth et appareils
+headphones pair | 耳机 配对 | cuffie associa | casque associer
+Printers and scanners | 打印机和扫描仪 | Stampanti e scanner | Imprimantes et scanners
+print | 打印 | stampa | imprimer
+Mouse | 鼠标 | Mouse | Souris
+pointer cursor | 指针 光标 | puntatore cursore | pointeur curseur
+Touchpad | 触摸板 | Touchpad | Pavé tactile
+trackpad gestures | 触控板 手势 | gesti | trackpad gestes
+Typing | 输入 | Digitazione | Saisie
+keyboard autocorrect | 键盘 自动更正 | tastiera correzione | clavier correction
+Network and internet | 网络和 Internet | Rete e Internet | Réseau et Internet
+connection | 连接 | connessione | connexion
+wifi wireless | 无线 wifi | senza fili wireless | sans fil wifi
+cable lan ip | 网线 局域网 ip | cavo lan ip | câble lan ip
+VPN | VPN | VPN | VPN
+network | 网络 | rete | réseau
+Mobile hotspot | 移动热点 | Hotspot mobile | Point d’accès sans fil mobile
+share internet | 共享网络 | condividi internet | partager internet
+Proxy | 代理 | Proxy | Proxy
+wallpaper picture | 壁纸 图片 | immagine desktop | fond d’écran image
+Colours | 颜色 | Colori | Couleurs
+colors dark mode light accent | 深色 浅色 主题色 | scuro chiaro accento | sombre clair accent
+Themes | 主题 | Temi | Thèmes
+look icons | 外观 图标 | aspetto icone | apparence icônes
+Lock screen | 锁屏 | Schermata di blocco | Écran de verrouillage
+personalise | 个性化 | personalizza | personnaliser
+Taskbar | 任务栏 | Barra delle applicazioni | Barre des tâches
+tray | 托盘 | icone | icônes
+Fonts | 字体 | Tipi di carattere | Polices
+text | 文字 | testo font | texte
+Installed apps | 已安装的应用 | App installate | Applications installées
+uninstall remove programs | 卸载 删除 程序 | disinstalla rimuovi programmi | désinstaller supprimer programmes
+Default apps | 默认应用 | App predefinite | Applications par défaut
+browser open with | 浏览器 打开方式 | browser apri con | navigateur ouvrir avec
+Startup apps | 启动应用 | App di avvio | Applications de démarrage
+autostart boot | 自启动 开机 | avvio automatico | démarrage automatique
+Your account | 你的账户 | Il tuo account | Votre compte
+user profile | 用户 个人资料 | utente profilo | utilisateur profil
+Sign-in options | 登录选项 | Opzioni di accesso | Options de connexion
+password pin fingerprint face | 密码 pin 指纹 人脸 | password pin impronta viso | mot de passe pin empreinte visage
+Date and time | 日期和时间 | Data e ora | Date et heure
+clock timezone | 时钟 时区 | orologio fuso orario | horloge fuseau horaire
+Language and region | 语言和区域 | Lingua e area geografica | Langue et région
+keyboard layout | 键盘 布局 | tastiera layout | clavier disposition
+Game Mode | 游戏模式 | Modalità gioco | Mode jeu
+gaming fps | 游戏 帧率 | giochi fps | jeux fps
+Accessibility text size | 辅助功能文本大小 | Dimensione testo | Taille du texte
+bigger font | 大字体 放大 | caratteri grandi accessibilità | police plus grande accessibilité
+Magnifier | 放大镜 | Lente di ingrandimento | Loupe
+zoom | 缩放 | zoom | zoom
+Narrator | 讲述人 | Assistente vocale | Narrateur
+screen reader | 屏幕阅读器 | lettore schermo | lecteur d’écran
+Privacy and security | 隐私和安全性 | Privacy e sicurezza | Confidentialité et sécurité
+permissions | 权限 | autorizzazioni permessi | autorisations
+Camera privacy | 摄像头隐私 | Privacy della fotocamera | Confidentialité de la caméra
+webcam permission | 摄像头 权限 | webcam permesso | webcam autorisation
+Microphone privacy | 麦克风隐私 | Privacy del microfono | Confidentialité du micro
+permission | 权限 | permesso | autorisation
+Windows Update | Windows 更新 | Windows Update | Windows Update
+upgrade patch | 升级 补丁 | aggiornamento | mise à jour
+Recovery | 恢复 | Ripristino | Récupération
+reset restore | 重置 还原 | reimposta | réinitialiser restaurer
+Troubleshoot | 疑难解答 | Risoluzione problemi | Résolution des problèmes
+fix problem | 修复 问题 | ripara errore | réparer problème
+For developers | 开发者选项 | Per sviluppatori | Pour les développeurs
+developer mode | 开发者 模式 | sviluppatore | développeur mode

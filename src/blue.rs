@@ -102,7 +102,7 @@ fn paired() -> Result<Vec<Device>> {
 pub fn news(old: &Paired, new: &Paired) -> Option<(String, &'static str)> {
     if !old.known { return None }
     new.all.iter().filter(|d| !["\u{E962}", "\u{E92E}"].contains(&d.sign) && !(d.on && d.sound)).find(|d| old.all.iter().any(|o| o.id == d.id && o.on != d.on))
-        .map(|d| (format!("{}  \u{2022}  {}", d.name, if d.on { "connected" } else { "disconnected" }), d.sign))
+        .map(|d| (format!("{}  \u{2022}  {}", d.name, crate::words::t(if d.on { "connected" } else { "disconnected" })), d.sign))
 }
 fn sign(kinds: &str, sound: bool) -> &'static str {
     [("Speaker", "\u{E7F5}"), ("Head", "\u{E7F6}"), ("Mouse", "\u{E962}"), ("Keyboard", "\u{E92E}"), ("Game", "\u{E7FC}"), ("Phone", "\u{E8EA}")].iter().find(|k| kinds.contains(k.0)).map_or(if sound { "\u{E7F6}" } else { "\u{E702}" }, |k| k.1)

@@ -1,4 +1,5 @@
 //! The Alt+Tab window: a live card for every open window, narrowed down by typing. The previews above an icon are the same cards.
+use crate::words::t;
 use crate::{draw::*, image::Palette, shell::{self, Window}};
 use std::collections::HashMap;
 use windows::{core::*, Win32::{Foundation::*, Graphics::Dwm::*}};
@@ -67,9 +68,9 @@ impl Switcher {
         c.on(pal);
         c.fill(rect(0., 0., self.grid.w, self.grid.h), 0., pal.back, 1.)?;
         if !self.peek {
-            let said = if self.query.is_empty() { "Type to find a window" } else { &self.query };
+            let said = if self.query.is_empty() { t("Type to find a window") } else { &self.query };
             c.text(said, rect(GAP + 8., 0., self.grid.w - 2. * GAP - 16., TOP), Font { size: 14., ..TEXT }, WHITE, if self.query.is_empty() { 0.55 } else { 1. })?;
-            if self.shown.is_empty() { c.text("No window matches", rect(GAP + 8., TOP, 300., 60.), TEXT, WHITE, 0.8)?; }
+            if self.shown.is_empty() { c.text(t("No window matches"), rect(GAP + 8., TOP, 300., 60.), TEXT, WHITE, 0.8)?; }
         }
         // The frame glides behind the cards, so it shows only in the gaps between them.
         c.glow(1, (self.at < self.shown.len()).then(|| { let r = self.grid.card(self.at); rect(r.left - 3., r.top - 3., r.right - r.left + 6., r.bottom - r.top + 6.) }), 15., pal.accent, 1.)?;

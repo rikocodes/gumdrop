@@ -1,5 +1,5 @@
 //! The settings window. The bar itself shows what a choice does, so nothing here asks for an OK.
-use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings};
+use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings, words::{f, t, LANGUAGES}};
 use windows::{core::Result, Win32::Foundation::HWND};
 
 pub const WIDTH: f32 = 480.;
@@ -8,13 +8,13 @@ const HEAD: f32 = 60.; // the pages, above what scrolls
 const VIEW: f32 = 480.;
 const LEFT: f32 = 172.; // where the controls start, after their names
 const WHITE: [f32; 3] = [1.; 3];
-const PAGES: [&str; 4] = ["Looks", "Pill", "Bar", "Clock, tray"];
+pub const PAGES: [&str; 4] = ["Looks", "Pill", "Bar", "Clock, tray"];
 const SMALL: Font = Font { size: 12., ..TEXT };
 // Names for the things that move.
 pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS: u32 = 5; const ON: u32 = 6; const FILL: u32 = 7; const NEAR: u32 = 8; const SEEN: u32 = 9; const RING: u32 = 10; const PICKED: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit }
+pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -74,43 +74,44 @@ impl Setup {
     pub fn go(&mut self, page: usize) { (self.page, self.top) = (page, 0.); }
     fn rows(&self, s: &Settings) -> Vec<(f32, Row)> {
         let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let choice = |i: usize, note| Row::Flip(Flip::Choice(i), unsafe { crate::CHOICES[i].1.to_string() }.unwrap_or_default(), note, s.has(crate::CHOICES[i].0));
+        let choice = |i: usize, note| Row::Flip(Flip::Choice(i), t(crate::CHOICES[i].1).into(), note, s.has(crate::CHOICES[i].0));
         let l = &s.look;
         let v = match self.page {
             0 => {
-                let mut v = vec![Row::Looks, Row::Pick(Pick::Mode, "Brightness", words(&["Dark", "Light", "Like Windows"]), l.mode as usize),
-                    Row::Pick(Pick::Accent, "Colour", words(&["Wallpaper", "Windows", "My own"]), match l.accent { Accent::Wallpaper => 0, Accent::Windows => 1, Accent::Own(_) => 2 })];
-                if matches!(l.accent, Accent::Own(_)) { v.extend([Row::Slide(Slide::Hue, "My colour"), Row::Slide(Slide::Strength, "How strong")]); }
-                v.extend([Row::Slide(Slide::Tint, "Background tint"), Row::Slide(Slide::Clear, "Frosted glass"), Row::Slide(Slide::Corners, "Round corners"), Row::Flip(Flip::Depth, "Depth and glow".into(), "Deeper shadows, and the colours of the song in the pill", !l.flat)]);
+                let mut v = vec![Row::Looks, Row::Pick(Pick::Mode, t("Brightness"), words(&[t("Dark"), t("Light"), t("Like Windows")]), l.mode as usize),
+                    Row::Pick(Pick::Accent, t("Colour"), words(&[t("Wallpaper"), "Windows", t("My own")]), match l.accent { Accent::Wallpaper => 0, Accent::Windows => 1, Accent::Own(_) => 2 })];
+                if matches!(l.accent, Accent::Own(_)) { v.extend([Row::Slide(Slide::Hue, t("My colour")), Row::Slide(Slide::Strength, t("How strong"))]); }
+                v.extend([Row::Slide(Slide::Tint, t("Background tint")), Row::Slide(Slide::Clear, t("Frosted glass")), Row::Slide(Slide::Corners, t("Round corners")), Row::Flip(Flip::Depth, t("Depth and glow").into(), t("Deeper shadows, and the colours of the song in the pill"), !l.flat)]);
                 v
             }
             1 => {
                 let k = &s.skin;
-                let mut v = vec![Row::Skins, Row::Pick(Pick::Pattern, "Pattern", words(&["None", "Dots", "Threads", "Stripes"]), k.pattern as usize)];
-                if k.pattern != skin::Pattern::None { v.extend([Row::Slide(Slide::Much, "Pattern strength"), Row::Slide(Slide::Zoom, "Pattern size"), Row::Slide(Slide::Speed, "Pattern speed")]); }
-                v.push(Row::Pick(Pick::Colour, "Colour", words(&["Like the bar", "My own"]), k.accent.is_some() as usize));
-                if k.accent.is_some() { v.extend([Row::Slide(Slide::OwnHue, "My colour"), Row::Slide(Slide::OwnStrength, "How strong")]); }
-                v.push(Row::Pick(Pick::Ground, "Background", words(&["Like the bar", "My own"]), k.ground.is_some() as usize));
-                if k.ground.is_some() { v.extend([Row::Slide(Slide::GroundHue, "Background colour"), Row::Slide(Slide::GroundLight, "Brightness")]); }
-                v.push(Row::Pick(Pick::Arrive, "When news arrives", words(&["Light", "Static", "Rings"]), k.arrive as usize));
+                let mut v = vec![Row::Skins, Row::Pick(Pick::Pattern, t("Pattern"), words(&[t("None"), t("Dots"), t("Threads"), t("Stripes")]), k.pattern as usize)];
+                if k.pattern != skin::Pattern::None { v.extend([Row::Slide(Slide::Much, t("Pattern strength")), Row::Slide(Slide::Zoom, t("Pattern size")), Row::Slide(Slide::Speed, t("Pattern speed"))]); }
+                v.push(Row::Pick(Pick::Colour, t("Colour"), words(&[t("Like the bar"), t("My own")]), k.accent.is_some() as usize));
+                if k.accent.is_some() { v.extend([Row::Slide(Slide::OwnHue, t("My colour")), Row::Slide(Slide::OwnStrength, t("How strong"))]); }
+                v.push(Row::Pick(Pick::Ground, t("Background"), words(&[t("Like the bar"), t("My own")]), k.ground.is_some() as usize));
+                if k.ground.is_some() { v.extend([Row::Slide(Slide::GroundHue, t("Background colour")), Row::Slide(Slide::GroundLight, t("Brightness"))]); }
+                v.push(Row::Pick(Pick::Arrive, t("When news arrives"), words(&[t("Light"), t("Static"), t("Rings")]), k.arrive as usize));
                 let some = !k.picture.is_empty();
-                v.push(Row::Pick(Pick::Picture, "My picture", vec![if some { k.picture.clone() } else { "Choose\u{2026}".into() }, "None".into()], !some as usize));
-                if some { v.extend([Row::Slide(Slide::Show, "Picture strength"), Row::Pick(Pick::Fit, "Picture place", words(&["Fill", "Left", "Right"]), k.fit as usize), Row::Slide(Slide::Big, "Picture size"), Row::Slide(Slide::Across, "Left and right"), Row::Slide(Slide::Down, "Up and down"), Row::Slide(Slide::Blur, "Picture blur")]); }
+                v.push(Row::Pick(Pick::Picture, t("My picture"), vec![if some { k.picture.clone() } else { t("Choose\u{2026}").into() }, t("None").into()], !some as usize));
+                if some { v.extend([Row::Slide(Slide::Show, t("Picture strength")), Row::Pick(Pick::Fit, t("Picture place"), words(&[t("Fill"), t("Left"), t("Right")]), k.fit as usize), Row::Slide(Slide::Big, t("Picture size")), Row::Slide(Slide::Across, t("Left and right")), Row::Slide(Slide::Down, t("Up and down")), Row::Slide(Slide::Blur, t("Picture blur"))]); }
                 v
             }
             2 => {
-                let mut v = vec![Row::Pick(Pick::Edge, "Edge of the screen", words(&["Bottom", "Top", "Left", "Right"]), s.edge as usize)];
-                if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, "Screens", std::iter::once("All".into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
-                v.push(Row::Pick(Pick::Size, "Size", crate::SIZES.iter().map(|s| unsafe { s.1.to_string() }.unwrap_or_default()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
+                let mut v = vec![Row::Pick(Pick::Edge, t("Edge of the screen"), words(&[t("Bottom"), t("Top"), t("Left"), t("Right")]), s.edge as usize)];
+                if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, t("Screens"), std::iter::once(t("All").into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
+                v.push(Row::Pick(Pick::Size, t("Size"), crate::SIZES.iter().map(|s| t(s.1).into()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
                 v.extend([0, 6, 1, 2, 3, 7].map(|i| choice(i, "")));
-                if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, "All open apps on every screen".into(), "", s.everywhere)); }
-                v.push(Row::Flip(Flip::Startup, "Start with Windows".into(), "Gumdrop opens by itself when you sign in", self.startup));
+                if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, t("All open apps on every screen").into(), "", s.everywhere)); }
+                v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
+                v.push(Row::Flip(Flip::Startup, t("Start with Windows").into(), t("Gumdrop opens by itself when you sign in"), self.startup));
                 v
             }
             _ => {
-                let mut v = vec![choice(4, ""), choice(5, ""), Row::Head("Show in the bar")];
-                v.extend(board::briefs().map(|(i, b)| Row::Flip(Flip::Brief(i), format!("{}{}", b.0[..1].to_uppercase(), &b.0[1..]), "", s.bar.iter().any(|n| n == b.0))));
-                if !self.programs.is_empty() { v.push(Row::Head("Tray icons that stay in the bar")); }
+                let mut v = vec![choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
+                v.extend(board::briefs().map(|(i, b)| Row::Flip(Flip::Brief(i), t(board::label(b.0)).into(), "", s.bar.iter().any(|n| n == b.0))));
+                if !self.programs.is_empty() { v.push(Row::Head(t("Tray icons that stay in the bar"))); }
                 v.extend(self.programs.iter().enumerate().map(|(i, p)| Row::Flip(Flip::Tray(i), if p.1.is_empty() { p.0.clone() } else { p.1.clone() }, "", s.tray.contains(&p.0))));
                 v
             }
@@ -124,16 +125,16 @@ impl Setup {
     pub fn wheel(&mut self, s: &Settings, up: bool) { self.top = self.top(s) + if up { -60. } else { 60. }; self.top = self.top(s); }
     /// Everything that can be clicked, in order, with what it is called and where it is.
     pub fn parts(&self, s: &Settings) -> Vec<(Hit, String, Rect)> {
-        let said = |on: bool| if on { ", on" } else { ", off" };
-        let mut v: Vec<_> = PAGES.iter().enumerate().map(|(i, p)| (Hit::Pick(Pick::Page, i), format!("{p}, page{}", if i == self.page { ", chosen" } else { "" }), share(pages(), PAGES.len(), i))).collect();
-        v.push((Hit::Close, "Close".into(), close()));
+        let said = |on: bool| if on { t(", on") } else { t(", off") };
+        let mut v: Vec<_> = PAGES.iter().enumerate().map(|(i, p)| (Hit::Pick(Pick::Page, i), format!("{}{}", f("{}, page", &[&t(p)]), if i == self.page { t(", chosen") } else { "" }), share(pages(), PAGES.len(), i))).collect();
+        v.push((Hit::Close, t("Close").into(), close()));
         for (y, row) in self.rows(s) {
             let y = HEAD + y - self.top(s);
             match &row {
                 Row::Head(_) => {}
-                Row::Looks => v.extend(LOOKS.iter().enumerate().map(|(i, (n, l))| (Hit::Look(i), format!("{n}, look{}", if l.same(&s.look) { ", chosen" } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
-                Row::Skins => v.extend(skins(s).iter().enumerate().map(|(i, (n, _, on))| (Hit::Skin(i), format!("{n}, pill style{}", if *on { ", chosen" } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
-                Row::Pick(p, name, all, on) => v.extend(all.iter().enumerate().map(|(i, t)| (Hit::Pick(*p, i), format!("{name}, {t}{}", if i == *on { ", chosen" } else { "" }), share(controls(y), all.len(), i)))),
+                Row::Looks => v.extend(LOOKS.iter().enumerate().map(|(i, (n, l))| (Hit::Look(i), format!("{}{}", f("{}, look", &[&t(n)]), if l.same(&s.look) { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
+                Row::Skins => v.extend(skins(s).iter().enumerate().map(|(i, (n, _, on))| (Hit::Skin(i), format!("{}{}", f("{}, pill style", &[n]), if *on { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
+                Row::Pick(p, name, all, on) => v.extend(all.iter().enumerate().map(|(i, one)| (Hit::Pick(*p, i), format!("{name}, {one}{}", if i == *on { t(", chosen") } else { "" }), share(controls(y), all.len(), i)))),
                 Row::Slide(p, name) => { let k = part(s, *p); v.push((Hit::Slide(*p, k), format!("{name}, {}", says(*p, k)), rect(TRACK.0 - 10., y, TRACK.1 - TRACK.0 + 20., row.tall()))) }
                 Row::Flip(p, name, _, on) => v.push((Hit::Flip(*p), format!("{name}{}", said(*on)), rect(PAD - 8., y, WIDTH - PAD * 2. + 16., row.tall()))),
             }
@@ -162,8 +163,8 @@ impl Setup {
 
     pub fn draw(&self, c: &mut Canvas, s: &Settings, pal: Palette, h: f32) -> Result<()> {
         c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal)?;
-        c.text("Settings", rect(PAD + 4., 15., 80., 30.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
-        self.choices(c, pal, Pick::Page, &PAGES, self.page, pages())?;
+        c.text(t("Settings"), rect(PAD + 4., 15., 80., 30.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        self.choices(c, pal, Pick::Page, &PAGES.map(t), self.page, pages())?;
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Close) as u8 as f32, TOUCH);
         c.fill(close(), 10., WHITE, 0.12 * over)?;
         c.text("\u{E711}", close(), Font { size: 11., icons: true, centre: true, bold: false }, WHITE, 0.7 + 0.3 * over)?;
@@ -221,7 +222,7 @@ impl Setup {
             Row::Head(t) => c.text(t, rect(PAD + 4., y + 8., WIDTH, 24.), Font { bold: true, ..SMALL }, WHITE, 0.65),
             Row::Looks => {
                 let on = LOOKS.iter().position(|l| l.1.same(&s.look));
-                for (i, (t, l)) in LOOKS.iter().enumerate() { self.card(c, pal, y, i, Hit::Look(i), t, on == Some(i), |c, r| sample(c, &Look { accent: s.look.accent, ..*l }, self.wall, self.system, r))?; }
+                for (i, (n, l)) in LOOKS.iter().enumerate() { self.card(c, pal, y, i, Hit::Look(i), t(n), on == Some(i), |c, r| sample(c, &Look { accent: s.look.accent, ..*l }, self.wall, self.system, r))?; }
                 Ok(())
             }
             Row::Skins => {
@@ -266,7 +267,7 @@ fn says(p: Slide, v: f32) -> String { format!("{:.0}%", if p == Slide::Clear { v
 fn skins(s: &Settings) -> Vec<(&'static str, Skin, bool)> {
     let mut v: Vec<_> = skin::ready().into_iter().map(|(n, k)| { let on = k == s.skin; (n, k, on) }).collect();
     let own = !v.iter().any(|k| k.2);
-    if let Some(k) = if own { Some(s.skin.clone()) } else { s.mine.clone() } { v.push(("Yours", k, own)); }
+    if let Some(k) = if own { Some(s.skin.clone()) } else { s.mine.clone() } { v.push((t("Yours"), k, own)); }
     v
 }
 /// The left end of a pill in that style, cut off by the card.

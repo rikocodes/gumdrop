@@ -1,5 +1,6 @@
 //! What the pill shows when you rest on it: what is next, what is left to do, and the files you kept.
-use crate::{board::{due_at_end, Card, DAYS, MONTHS}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::{Settings, Todo}};
+use crate::words::{self, f, t};
+use crate::{board::{due_at_end, Card}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::{Settings, Todo}};
 use std::collections::HashMap;
 use windows::core::Result;
 
@@ -54,10 +55,10 @@ impl Day {
         self.more = shown.iter().filter(|e| on(e, day)).count().saturating_sub(MOST);
         self.events = shown.into_iter().take(MOST).map(|e| {
             let start = e.start.div_euclid(DAY);
-            let name = &DAYS[weekday(start) as usize][..3];
+            let name = words::short_day(weekday(start) as usize);
             let time = clock::at(e.start.rem_euclid(DAY));
-            let when = if day != today { if start < day && e.end < (day + 1) * DAY { format!("to {}", clock::at(e.end.rem_euclid(DAY))) } else if e.all_day || start < day { "All day".into() } else { time } }
-                else { match (e.all_day, start <= today) { (true, true) => "Today".into(), (true, false) => name.into(), _ if e.start <= now => "Now".into(), (_, true) => time, _ => format!("{name} {time}") } };
+            let when = if day != today { if start < day && e.end < (day + 1) * DAY { f("to {}", &[&clock::at(e.end.rem_euclid(DAY))]) } else if e.all_day || start < day { t("All day").into() } else { time } }
+                else { match (e.all_day, start <= today) { (true, true) => t("Today").into(), (true, false) => name.into(), _ if e.start <= now => t("Now").into(), (_, true) => time, _ => format!("{name} {time}") } };
             (when, e.title.clone())
         }).collect();
     }
@@ -138,9 +139,9 @@ impl Day {
         match row {
             Row::Head => {
                 let (minute, (_, m, d)) = (v.now.rem_euclid(DAY), civil(self.today));
-                let hello = match minute / 60 { 5..=11 => "Good morning", 12..=17 => "Good afternoon", _ => "Good evening" };
+                let hello = match minute / 60 { 5..=11 => t("Good morning"), 12..=17 => t("Good afternoon"), _ => t("Good evening") };
                 c.text(hello, rect(r.left + 6., r.top, w - 110., 22.), Font { size: 15., bold: true, ..TEXT }, WHITE, 1.)?;
-                let mut says = format!("{} {d} {}", &DAYS[weekday(self.today) as usize][..3], MONTHS[m as usize - 1]);
+                let mut says = words::full_date(weekday(self.today) as usize, d, m as usize - 1, true, false);
                 if !self.weather.text.is_empty() { says += &format!("  \u{2022}  {}", self.weather.text); }
                 if !v.used.is_empty() { says = v.used.into(); }
                 c.text(&says, rect(r.left + 6., r.top + 20., w - 110., 18.), small, WHITE, 0.65)?;
@@ -148,7 +149,7 @@ impl Day {
                 let long = now.chars().count() > 5; // with AM or PM
                 c.roll(CLOCK, &now, rect(r.right - 104., r.top, 104., 38.), Font { size: if long { 20. } else { 28. }, bold: true, icons: false, centre: true }, WHITE, 1.)
             }
-            Row::Back(0) => Self::tile(c, r, "\u{E916}", "Timer", "min", None, pal.accent),
+            Row::Back(0) => Self::tile(c, r, "\u{E916}", t("Timer"), t("min"), None, pal.accent),
             Row::Back(_) => Ok(()),
             Row::Timer(m) => {
                 let on = c.motion.to(CHIP, m as isize, (v.hover == Some(row)) as u8 as f32, TOUCH);
@@ -157,22 +158,22 @@ impl Day {
             }
             Row::Stop => {
                 let Some((left, k)) = &v.left else { return Ok(()) };
-                Self::tile(c, r, if v.focus { "\u{E708}" } else { "\u{E916}" }, if v.focus { "Focus" } else { "Timer" }, if v.hover == Some(row) { "Stop" } else { "" }, None, pal.accent)?;
+                Self::tile(c, r, if v.focus { "\u{E708}" } else { "\u{E916}" }, if v.focus { t("Focus") } else { t("Timer") }, if v.hover == Some(row) { t("Stop") } else { "" }, None, pal.accent)?;
                 c.ring(r.left + 20., r.top + 36., 7., *k, pal.accent)?;
                 c.text(left, rect(r.left + 36., r.top + 25., w - 44., 22.), Font { bold: true, ..TEXT }, WHITE, 1.)
             }
-            Row::Focus => Self::tile(c, r, "\u{E708}", "Focus", "", Some((SAYS, "Start 25 minutes", 0.95)), pal.accent),
+            Row::Focus => Self::tile(c, r, "\u{E708}", t("Focus"), "", Some((SAYS, t("Start 25 minutes"), 0.95)), pal.accent),
             Row::Notes => {
                 let n = v.notes.len();
-                Self::tile(c, r, if self.list { "\u{E787}" } else { "\u{EA8F}" }, if self.list { "Calendar" } else { "Notifications" }, &if n > 0 && !self.list { n.to_string() } else { String::new() },
-                    Some((SAYS + 1, if self.list { "Back to the week" } else { v.notes.last().map_or("Nothing new", |n| &n.title) }, 0.95)), pal.accent)
+                Self::tile(c, r, if self.list { "\u{E787}" } else { "\u{EA8F}" }, if self.list { t("Calendar") } else { t("Notifications") }, &if n > 0 && !self.list { n.to_string() } else { String::new() },
+                    Some((SAYS + 1, if self.list { t("Back to the week") } else { v.notes.last().map_or(t("Nothing new"), |n| &n.title) }, 0.95)), pal.accent)
             }
-            Row::Layouts => Self::tile(c, r, "\u{E737}", "Workspaces", &if s.spaces.is_empty() { String::new() } else { s.spaces.len().to_string() }, Some((SAYS + 2, if s.spaces.is_empty() { "Save these windows" } else { "Open or save" }, 0.95)), pal.accent),
+            Row::Layouts => Self::tile(c, r, "\u{E737}", t("Workspaces"), &if s.spaces.is_empty() { String::new() } else { s.spaces.len().to_string() }, Some((SAYS + 2, if s.spaces.is_empty() { t("Save these windows") } else { t("Open or save") }, 0.95)), pal.accent),
             Row::WeekDay(day) => {
                 let (mid, on) = ((r.left + r.right) / 2., day == self.today);
                 let k = c.motion.to(CHOSEN, day as isize, (day == self.day) as u8 as f32, GLIDE);
                 if k > 0.02 { c.moved(0.8 + 0.2 * k, (mid, r.top + 25.), (0., 0.), k, |c| c.fill(rect(r.left + 3., r.top + 1., w - 6., WEEK - 2.), 10., WHITE, 0.10))?; }
-                c.text(&DAYS[weekday(day) as usize][..3], rect(r.left, r.top + 3., w, 14.), Font { size: 11., ..centre }, WHITE, 0.55)?;
+                c.text(&words::short_day(weekday(day) as usize), rect(r.left, r.top + 3., w, 14.), Font { size: 11., ..centre }, WHITE, 0.55)?;
                 if on { c.fill(rect(mid - 11., r.top + 18., 22., 22.), 11., pal.accent, 1.)?; }
                 c.text(&civil(day).2.to_string(), rect(r.left, r.top + 18., w, 22.), Font { bold: true, ..centre }, if on { pal.back } else { WHITE }, if day < self.today { 0.5 } else { 1. })?;
                 let n = self.dots[(day - self.week).clamp(0, 6) as usize].min(3);
@@ -185,13 +186,13 @@ impl Day {
                 c.text(when, rect(r.left + 18., r.top, 66., LINE), small, WHITE, 0.7)?;
                 c.text(title, rect(r.left + 86., r.top, w - 92., LINE), TEXT, WHITE, 1.)
             }
-            Row::More => c.text(&format!("{} more", self.more), rect(r.left + 18., r.top, w, 20.), small, WHITE, 0.55),
-            Row::Empty => c.text(if self.list { "No messages" } else { "Nothing planned" }, rect(r.left + 6., r.top, w - 6., r.bottom - r.top), small, WHITE, 0.55),
+            Row::More => c.text(&f("{} more", &[&self.more]), rect(r.left + 18., r.top, w, 20.), small, WHITE, 0.55),
+            Row::Empty => c.text(if self.list { t("No messages") } else { t("Nothing planned") }, rect(r.left + 6., r.top, w - 6., r.bottom - r.top), small, WHITE, 0.55),
             Row::Add => {
                 let on = c.motion.to(TYPE, 0, self.typing.is_some() as u8 as f32, TOUCH);
                 c.fill(r, 9., WHITE, 0.05 + 0.05 * on)?;
                 let typed = self.typing.as_deref().unwrap_or("");
-                if typed.is_empty() { c.text("Add: \u{201C}Dentist 3pm\u{201D}, or something to do", rect(r.left + 12. + 6. * on, r.top, w - 26., 30.), small, WHITE, 0.45)?; }
+                if typed.is_empty() { c.text(t("Add: \u{201C}Dentist 3pm\u{201D}, or something to do"), rect(r.left + 12. + 6. * on, r.top, w - 26., 30.), small, WHITE, 0.45)?; }
                 // A long text keeps its end in view, where you are typing.
                 let end = c.width(typed, TEXT);
                 let shift = (end - (w - 28.)).max(0.);
@@ -211,7 +212,7 @@ impl Day {
                 let k = c.motion.to(CROSS, i as isize, matches!(v.hover, Some(Row::Note(j) | Row::Dismiss(j)) if i == j) as u8 as f32, TOUCH);
                 c.text("\u{E711}", r, Font { size: 10., icons: true, centre: true, bold: false }, WHITE, if v.hover == Some(row) { 1. } else { 0.6 } * k)
             }
-            Row::Clear => c.text("Clear all", r, centre, WHITE, if v.hover == Some(row) { 1. } else { 0.7 }),
+            Row::Clear => c.text(t("Clear all"), r, centre, WHITE, if v.hover == Some(row) { 1. } else { 0.7 }),
             Row::Todo(i) => {
                 let Some(Todo { text: t, done, due }) = s.todos.get(i) else { return Ok(()) };
                 let (n, b) = (i as isize, rect(r.left + 6., r.top + 6., 16., 16.));
@@ -238,7 +239,7 @@ impl Day {
     }
 }
 pub fn name(path: &str) -> &str { path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path) }
-pub fn count(n: usize) -> String { format!("{n} file{} kept", if n == 1 { "" } else { "s" }) }
+pub fn count(n: usize) -> String { if n == 1 { t("1 file kept").into() } else { f("{} files kept", &[&n]) } }
 
 #[cfg(test)]
 mod tests {
@@ -286,6 +287,33 @@ mod tests {
                 }
                 println!("{name}, {part}: {:.2} ms a frame", t.elapsed().as_secs_f32() * 1000. / (to - from) as f32);
             }
+        }
+    }
+    /// Draws the open pill, the board and the search into target\snap. GUMDROP_LANG=1, 2 or 3 does it in Chinese, Italian or French.
+    #[test] #[ignore] fn pictures() {
+        use windows::Win32::Foundation::{HWND, RECT};
+        let mut c = Canvas::new(1800, 1800).unwrap();
+        c.hold = true;
+        let (now, lang) = (days(2026, 12, 25) * DAY + 700, words::lang());
+        let set = Settings { todos: vec![Todo { text: "Buy milk".into(), ..Default::default() }, Todo { text: "Rent".into(), due: Some((now + DAY, false)), ..Default::default() }], ..Default::default() };
+        let all: Vec<Event> = (0..3).map(|i| Event { start: now + i * DAY, end: now + i * DAY + 60, title: "Dentist".into(), all_day: i == 1 }).collect();
+        let mut save = |name: &str, w: f32, h: f32, draw: &mut dyn FnMut(&mut Canvas) -> Result<()>| { c.motion = Default::default(); c.paint(HWND::default(), RECT { left: 0, top: 0, right: (w * 1.5) as i32, bottom: (h * 1.5) as i32 }, crate::SHADE, 1.5, |c| { c.plate(rect(0., 0., w, h), 24., crate::SHADE, Palette::default())?; draw(c) }).unwrap(); c.save(&format!("target\\snap\\{name}-{lang}.bmp")); };
+        let icons = HashMap::new();
+        for list in [false, true] {
+            let mut d = Day::new(&all, &set, now);
+            d.list = list;
+            let (rows, h) = d.rows(Shape { files: 2, ..Default::default() }, 380.);
+            save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, used: "" }, &rows));
+        }
+        let mut b = crate::board::Board::new(HWND::default());
+        b.day = now / DAY;
+        let h = b.height(&set);
+        save("board", crate::board::WIDTH, h, &mut |c| b.draw(c, &set, Palette::default(), h, None));
+        let mut s = crate::search::Search::new(HWND::default(), HWND::default(), 0);
+        for (i, q) in ["", "?", "timer 10 min", "bluetooth", "bar p"].iter().enumerate() {
+            s.ask(q);
+            let h = s.height();
+            save(&format!("search{i}"), crate::search::WIDTH, h, &mut |c| s.draw(c, Palette::default(), h));
         }
     }
     #[test] fn nothing_overlaps() {

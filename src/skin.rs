@@ -1,4 +1,5 @@
 //! The pill's own style: a pattern that moves with the music, its colours, what happens when something arrives, and a picture of your own.
+use crate::words::t;
 use crate::shade::{Pixels, Shape};
 use std::f32::consts::{PI, SQRT_2};
 
@@ -18,9 +19,9 @@ pub const FITS: [(Fit, &str); 3] = [(Fit::Fill, "fill"), (Fit::Left, "left"), (F
 pub struct Skin { pub pattern: Pattern, pub much: u32, pub size: u32, pub speed: u32, pub accent: Option<[u8; 3]>, pub ground: Option<[u32; 2]>, pub arrive: Arrive, pub picture: String, pub show: u32, pub fit: Fit, pub blur: u32, pub big: u32, pub across: u32, pub down: u32 }
 impl Default for Skin { fn default() -> Self { Self { pattern: Pattern::None, much: 80, size: 50, speed: 50, accent: None, ground: None, arrive: Arrive::Light, picture: String::new(), show: 60, fit: Fit::Fill, blur: 0, big: 50, across: 50, down: 50 } } }
 pub fn ready() -> [(&'static str, Skin); 3] {
-    [("Plain", Skin::default()),
-     ("Channel", Skin { pattern: Pattern::Dots, much: 90, accent: Some([255, 214, 10]), ground: Some([240, 15]), arrive: Arrive::Static, ..Skin::default() }),
-     ("Resonance", Skin { pattern: Pattern::Threads, accent: Some([217, 189, 122]), ground: Some([210, 12]), arrive: Arrive::Rings, ..Skin::default() })]
+    [(t("Plain"), Skin::default()),
+     (t("Channel"), Skin { pattern: Pattern::Dots, much: 90, accent: Some([255, 214, 10]), ground: Some([240, 15]), arrive: Arrive::Static, ..Skin::default() }),
+     (t("Resonance"), Skin { pattern: Pattern::Threads, accent: Some([217, 189, 122]), ground: Some([210, 12]), arrive: Arrive::Rings, ..Skin::default() })]
 }
 /// Puts on a ready-made style, or your own for any other number. What you made yourself is kept in `mine`.
 pub fn wear(now: &mut Skin, mine: &mut Option<Skin>, i: usize) {

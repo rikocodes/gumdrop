@@ -1,4 +1,5 @@
 //! Talking to Windows: open windows, their icons, wallpaper, and hiding the built-in taskbar.
+use crate::words::t;
 use crate::image::{self, Image, Palette};
 use std::process::Command;
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::*, Threading::*},
@@ -79,7 +80,7 @@ pub fn winx() -> Vec<Vec<(String, std::path::PathBuf)>> {
     files(&top).iter().rev().map(|g| {
         let mut links: Vec<_> = files(g).into_iter().filter(|f| f.extension().is_some_and(|e| e == "lnk")).collect();
         links.reverse();
-        links.into_iter().map(|l| (format!("{}{}", shown_name(&l), if asks_admin(&l) { " (administrator)" } else { "" }), l)).collect::<Vec<_>>()
+        links.into_iter().map(|l| (format!("{}{}", shown_name(&l), if asks_admin(&l) { t(" (administrator)") } else { "" }), l)).collect::<Vec<_>>()
     }).filter(|g| !g.is_empty()).collect()
 }
 /// A flag in the head of the shortcut file.

@@ -32,6 +32,8 @@ pub struct Settings {
     /// Every open app is on the bar of every screen, not only on its own.
     pub everywhere: bool,
     pub edge: Edge,
+    /// "en", "zh", "it" or "fr". Empty for the language of Windows.
+    pub language: String,
     /// The only screen with a bar, by the name Windows gives it. Empty for all of them.
     pub screen: String,
     /// Programs whose tray icons are always in the bar.
@@ -130,7 +132,7 @@ fn hex(s: &str) -> Option<[u8; 3]> { let n = u32::from_str_radix(s.strip_prefix(
 fn parse(t: &str) -> Result<Settings> {
     let o = JsonObject::Parse(&t.into())?;
     Ok(Settings {
-        city: text(&o, "city"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
+        city: text(&o, "city"), language: text(&o, "language"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
         bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
         skin: o.GetNamedObject(h!("pill")).map(|l| skin(&l)).unwrap_or_default(), mine: o.GetNamedObject(h!("mine")).ok().map(|l| skin(&l)),
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name"), folder: number(a, "folder") as u32 }).collect(),
@@ -171,8 +173,8 @@ impl Settings {
         let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin(k)));
         let l = &self.look;
         let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
-        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}}},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), folders.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, skin(&self.skin), q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"everywhere\": {},\n  \"edge\": {},\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}}},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), folders.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.everywhere, q(self.edge.name()), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, skin(&self.skin), q(&self.city), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
     }
 }
 
@@ -194,7 +196,7 @@ mod tests {
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![Todo { text: "a\nb\\".into(), done: true, due: None }, Todo { text: "Rent".into(), done: false, due: Some((days(2027, 1, 1) * DAY + 540, false)) }, Todo { text: "Cake".into(), done: false, due: Some((days(2027, 1, 2) * DAY, true)) }], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
-            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
+            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);

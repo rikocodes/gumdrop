@@ -1,5 +1,6 @@
 //! An app's own list for its right-click menu: recent files, its groups such as "Most visited", and its tasks.
 //! Windows has no public way to read the list of another app. These are the objects its own taskbar uses, the same way Open-Shell reads them.
+use crate::words::t;
 use std::ffi::c_void;
 use windows::{core::*, Win32::{Foundation::*, Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_IsDestListSeparator, PKEY_Title}, System::Com::*,
     UI::{Shell::{Common::{IObjectArray, IObjectCollection}, PropertiesSystem::IPropertyStore, *}, WindowsAndMessaging::*}}};
@@ -84,7 +85,7 @@ pub fn read(app: &str, window: HWND) -> Vec<Group> {
     unsafe {
         let auto = CoCreateInstance::<_, IUnknown>(&GUID::from_u128(0xf0ae1542_f497_484b_a175_a20db09144ba), None, CLSCTX_ALL).and_then(|u| u.cast::<IAutomaticList>()).ok().filter(|a| a.open(PCWSTR(id.as_ptr()), PCWSTR::null(), PCWSTR::null()).is_ok());
         let files = |kind: i32, title: &str| Group { title: title.into(), items: auto.as_ref().map(|a| all(|iid, out| a.list(kind, MOST, 1, iid, out))).unwrap_or_default() };
-        v.push(files(0, "Pinned"));
+        v.push(files(0, t("Pinned")));
         let custom = CoCreateInstance::<_, IUnknown>(&DestinationList, None, CLSCTX_ALL).and_then(|u| u.cast::<ICustomList>()).ok().filter(|c| c.set_app(PCWSTR(id.as_ptr())).is_ok());
         let mut n = 0;
         if let Some(c) = &custom {
@@ -95,13 +96,13 @@ pub fn read(app: &str, window: HWND) -> Vec<Group> {
                 let own = || all(|iid, out| c.items(i, iid, out));
                 match k.kind {
                     0 => { let mut items = own(); items.truncate(MOST as usize); v.push(Group { title: plain(&taken(PWSTR(k.name))), items }) }
-                    1 => match k.name as usize as u32 { 1 => v.push(files(2, "Often used")), 2 => v.push(files(1, "Recent")), _ => {} },
+                    1 => match k.name as usize as u32 { 1 => v.push(files(2, t("Often used"))), 2 => v.push(files(1, t("Recent"))), _ => {} },
                     2 => tasks.extend(own()),
                     _ => {}
                 }
             }
         }
-        if n == 0 { v.push(files(1, "Recent")); }
+        if n == 0 { v.push(files(1, t("Recent"))); }
     }
     v.push(Group { title: String::new(), items: tasks });
     v.retain(|g| !g.items.is_empty());

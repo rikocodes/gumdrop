@@ -38,6 +38,7 @@ mod store;
 mod switcher;
 mod tray;
 mod wifi;
+mod words;
 
 use draw::*;
 use media::{Cmd, Track};
@@ -46,6 +47,7 @@ use clock::{date, time};
 use store::Edge;
 use motion::{FOLD, GLIDE, GROW, POP, TOUCH};
 use notes::Note;
+use words::{f, h, t};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::{atomic::Ordering::SeqCst, Arc}, time::{Duration, Instant}};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Media::Audio::{eMultimedia, eRender, Endpoints::IAudioMeterInformation, IMMDeviceEnumerator, MMDeviceEnumerator}, System::Diagnostics::Debug::MessageBeep, System::{Com::*, SystemServices::{MK_CONTROL, MK_SHIFT}, DataExchange::*, Ole::{OleInitialize, RevokeDragDrop}, LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
     UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
@@ -55,7 +57,7 @@ const SHADE: f32 = 22.; // and for a window's
 const HEIGHT: f32 = 44.; // an island at rest
 const SIGNED: f32 = 20.; // each sign at the end of the pill
 const GAP: f32 = 6.; // around the islands
-const SIZES: [(u32, PCWSTR); 4] = [(90, w!("Small")), (100, w!("Normal")), (115, w!("Large")), (130, w!("Extra large"))];
+const SIZES: [(u32, &str); 4] = [(90, "Small"), (100, "Normal"), (115, "Large"), (130, "Extra large")];
 const OPEN: (f32, f32) = (380., 136.); // the pill when it is open
 const MID: f32 = HEIGHT / 2.;
 const ICON: f32 = 22.;
@@ -257,11 +259,11 @@ impl App {
     /// The buttons in the open pill, relative to its top left: what they look like, what they are called and whether they are on.
     fn buttons(t: &Track) -> Vec<(Rect, Hit, &'static str, &'static str, bool)> {
         let r = |x| rect(x, SONG + 87., 36., 36.);
-        let (play, name) = if t.playing { ("\u{E769}", "Pause") } else { ("\u{E768}", "Play") };
-        let mut v = vec![(r(191.), Hit::Previous, "\u{E892}", "Previous song", false), (r(233.), Hit::Toggle, play, name, false), (r(275.), Hit::Next, "\u{E893}", "Next song", false)];
-        if let Some(on) = t.shuffle { v.push((r(149.), Hit::Shuffle, "\u{E8B1}", if on { "Shuffle, on" } else { "Shuffle, off" }, on)); }
+        let (play, name) = if t.playing { ("\u{E769}", words::t("Pause")) } else { ("\u{E768}", words::t("Play")) };
+        let mut v = vec![(r(191.), Hit::Previous, "\u{E892}", words::t("Previous song"), false), (r(233.), Hit::Toggle, play, name, false), (r(275.), Hit::Next, "\u{E893}", words::t("Next song"), false)];
+        if let Some(on) = t.shuffle { v.push((r(149.), Hit::Shuffle, "\u{E8B1}", if on { words::t("Shuffle, on") } else { words::t("Shuffle, off") }, on)); }
         if let Some(m) = t.repeat {
-            let (glyph, name) = match m { media::Repeat::Track => ("\u{E8ED}", "Repeat, this song"), media::Repeat::List => ("\u{E8EE}", "Repeat, all"), _ => ("\u{E8EE}", "Repeat, off") };
+            let (glyph, name) = match m { media::Repeat::Track => ("\u{E8ED}", words::t("Repeat, this song")), media::Repeat::List => ("\u{E8EE}", words::t("Repeat, all")), _ => ("\u{E8EE}", words::t("Repeat, off")) };
             v.push((r(317.), Hit::Repeat, glyph, name, m != media::Repeat::None));
         }
         v
@@ -310,7 +312,7 @@ impl App {
     fn base(&self) -> f32 { 4. + SLOT * if self.settings.has("desktops") { 2. } else { 1. } }
     fn bin_room(&self) -> f32 { if self.settings.has("bin") { SLOT } else { 0. } }
     /// What the Recycle Bin holds, in words.
-    fn binned(&self) -> String { match self.bin { (0, _) => "Recycle Bin is empty".into(), (n, size) => format!("Recycle Bin  \u{2022}  {n} item{}, {}", if n == 1 { "" } else { "s" }, shell::bytes(size)) } }
+    fn binned(&self) -> String { match self.bin { (0, _) => t("Recycle Bin is empty").into(), (1, size) => f("Recycle Bin  \u{2022}  1 item, {}", &[&shell::bytes(size)]), (n, size) => f("Recycle Bin  \u{2022}  {} items, {}", &[&n, &shell::bytes(size)]) } }
     /// The icons there is room for, and how many more there are.
     fn shown(&self, b: usize) -> (Vec<Item>, usize) {
         let (mut v, b) = (self.items(b), &self.bars[b]);
@@ -325,29 +327,29 @@ impl App {
     }
     /// What the pill says at rest, and what stands in front of it.
     fn message(&self, bar: usize) -> (String, Lead) {
-        if let Some((d, o)) = self.drag.as_ref().and_then(|d| Some((d, d.onto.as_ref()?))) { if self.find(d.island).is_some_and(|f| f.0 == bar) { return (if o.2 { "Drop to put it in the folder" } else { "Drop to make a folder" }.into(), Lead::Sign("\u{E8B7}")) } }
+        if let Some((d, o)) = self.drag.as_ref().and_then(|d| Some((d, d.onto.as_ref()?))) { if self.find(d.island).is_some_and(|f| f.0 == bar) { return (if o.2 { t("Drop to put it in the folder") } else { t("Drop to make a folder") }.into(), Lead::Sign("\u{E8B7}")) } }
         if let (Some((b, Kind::Apps)), Hit::App(i)) = (self.find(self.hover.0), self.hover.1) {
-            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Folder(f) => self.named(f).map_or(String::new(), |n| format!("{n}  \u{2022}  ")) + &self.inside(&i.apps), Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => format!("{}  \u{2022}  {} windows", self.app_name(&i.app), i.windows.len()), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
+            if b == bar { if let Some(i) = self.items(b).get(i) { return (match i.slot { Slot::Folder(f) => self.named(f).map_or(String::new(), |n| format!("{n}  \u{2022}  ")) + &self.inside(&i.apps), Slot::Pin(p) => self.settings.apps[p].name.clone(), Slot::Win(_) if i.windows.len() > 1 => f("{}  \u{2022}  {} windows", &[&self.app_name(&i.app), &i.windows.len()]), Slot::Win(_) => shell::title(i.windows[0]) }, Lead::Name) } }
         }
-        if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (format!("{}  \u{2022}  {} of {}", self.desks.names[self.desks.at], self.desks.at + 1, self.desks.names.len()), Lead::Name) }
+        if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Desks { return (f("{}  \u{2022}  {} of {}", &[&(self.desks.names[self.desks.at]), &(self.desks.at + 1), &self.desks.names.len()]), Lead::Name) }
         if self.find(self.hover.0) == Some((bar, Kind::Apps)) && self.hover.1 == Hit::Bin { return (self.binned(), Lead::Name) }
         if let (Some((b, Kind::Clock)), Hit::Tray(i)) = (self.find(self.hover.0), self.hover.1) { if let (true, Some(t)) = (b == bar, self.kept.get(i).and_then(|k| k.0.tip.lines().next()).filter(|t| !t.is_empty())) { return (t.into(), Lead::Name) } }
-        if self.drop_here { return ("Drop to keep it here".into(), Lead::Sign("\u{E896}")) }
+        if self.drop_here { return (t("Drop to keep it here").into(), Lead::Sign("\u{E896}")) }
         if let Some((t, sign)) = &self.told { return (t.clone(), Lead::Sign(sign)) }
         if let Some(n) = self.note.and_then(|n| self.notes.get(n)) {
             if let Some(c) = &n.code { return (c.clone(), Lead::Code) }
             return ([&n.title, &n.body].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("  \u{2022}  "), Lead::Sign(if n.sign.is_empty() { "\u{EA8F}" } else { n.sign }))
         }
         if self.rang {
-            if !self.focus { return ("Time\u{2019}s up".into(), Lead::Sign("\u{E916}")) }
-            return (match self.held_back { 0 => "Focus done".into(), 1 => "Focus done  \u{2022}  1 message waited".into(), n => format!("Focus done  \u{2022}  {n} messages waited") }, Lead::Sign("\u{E708}"))
+            if !self.focus { return (t("Time\u{2019}s up").into(), Lead::Sign("\u{E916}")) }
+            return (match self.held_back { 0 => t("Focus done").into(), 1 => t("Focus done  \u{2022}  1 message waited").into(), n => f("Focus done  \u{2022}  {} messages waited", &[&n]) }, Lead::Sign("\u{E708}"))
         }
         let left = self.timer.map(|t| format!("{}  \u{2022}  ", search::clock(self.left(t)))).unwrap_or_default();
         if let Some(t) = self.playing() {
             let song = if t.artist.is_empty() { t.title.clone() } else { format!("{}  \u{2022}  {}", t.title, t.artist) };
             return (left + t.line().0.unwrap_or(&song), Lead::Song)
         }
-        if self.timer.is_some() { return (format!("{left}{}", if self.focus { "Focus" } else { "Timer" }), Lead::Timer) }
+        if self.timer.is_some() { return (format!("{left}{}", if self.focus { t("Focus") } else { t("Timer") }), Lead::Timer) }
         if !self.settings.stash.is_empty() { return (format!("{}  \u{2022}  {}", date(), day::count(self.settings.stash.len())), Lead::Nothing) }
         (date(), Lead::Nothing)
     }
@@ -408,7 +410,7 @@ impl App {
                 let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
                 let island = |name| CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarIsland"), name, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None);
                 let wall = shell::palette(area);
-                let b = Bar { monitor: m, area, scale: dpi as f32 / 96. * self.settings.size() as f32 / 100., palette: self.settings.look.wear(wall, self.system), wall, islands: [island(w!("Apps"))?, island(w!("Now"))?, island(w!("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() } };
+                let b = Bar { monitor: m, area, scale: dpi as f32 / 96. * self.settings.size() as f32 / 100., palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() } };
                 stash::accept(b.islands[1]);
                 if self.beside { self.bars.push(b); continue }
                 // Reserves the strip, so maximised windows stop at the islands.
@@ -810,7 +812,7 @@ impl App {
                                 let t = unsafe { GetLocalTime() };
                                 if let (Lead::Timer, Some(k)) = (lead, ring) { c.ring(MID, top + MID, 9., k, pal.accent)?; }
                                 if lead == Lead::Nothing {
-                                    c.text(&board::DAYS[(t.wDayOfWeek as usize + 6) % 7][..3], rect(0., top + 5., w, 16.), Font { size: 10., centre: true, ..TEXT }, WHITE, 0.65)?;
+                                    c.text(&words::short_day((t.wDayOfWeek as usize + 6) % 7), rect(0., top + 5., w, 16.), Font { size: 10., centre: true, ..TEXT }, WHITE, 0.65)?;
                                     c.text(&t.wDay.to_string(), rect(0., top + 18., w, 20.), Font { size: 15., bold: true, centre: true, icons: false }, WHITE, 0.95)?;
                                 }
                                 if !used.is_empty() { c.fill(rect(w - 12., top + 6., 7., 7.), 3.5, pal.accent, 1.)?; }
@@ -1276,7 +1278,7 @@ impl App {
             Hit::Desktop => shell::toggle_desktop(),
             Hit::Clock | Hit::Number(_) => self.toggle_board(h),
             Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.done ^= true; self.saved(); self.say(); } }
-            Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell("That file is gone".into()); } },
+            Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell(t("That file is gone").into()); } },
             Hit::Row(r) => self.use_row(h, r),
             Hit::Previous => { let _ = self.send.send(Cmd::Previous); }
             Hit::Toggle => { let _ = self.send.send(Cmd::Toggle); }
@@ -1341,13 +1343,13 @@ impl App {
         match kind {
             Kind::Apps => {
                 let ((on, extra), base) = (self.shown(b), self.base());
-                let mut v = vec![(Hit::Start, "Start".to_string(), r(4., SLOT))];
-                if self.settings.has("desktops") { v.push((Hit::Desks, format!("Virtual desktops, {}", self.desks.names[self.desks.at]), r(4. + SLOT, SLOT))); }
+                let mut v = vec![(Hit::Start, t("Start").to_string(), r(4., SLOT))];
+                if self.settings.has("desktops") { v.push((Hit::Desks, f("Virtual desktops, {}", &[&(self.desks.names[self.desks.at])]), r(4. + SLOT, SLOT))); }
                 for (n, i) in on.iter().enumerate() {
-                    let name = match i.windows.len() { _ if !i.apps.is_empty() => format!("Folder, {}{}", if let Slot::Folder(f) = i.slot { self.named(f).map_or(String::new(), |n| format!("{n}: ")) } else { String::new() }, self.inside(&i.apps)), 0 => format!("{}, not open", self.app_name(&i.app)), 1 => format!("{}, {}", shell::title(i.windows[0]), self.app_name(&i.app)), w => format!("{}, {w} windows", self.app_name(&i.app)) };
+                    let name = match i.windows.len() { _ if !i.apps.is_empty() => f("Folder, {}{}", &[&(if let Slot::Folder(f) = i.slot { self.named(f).map_or(String::new(), |n| format!("{n}: ")) } else { String::new() }), &self.inside(&i.apps)]), 0 => f("{}, not open", &[&self.app_name(&i.app)]), 1 => format!("{}, {}", shell::title(i.windows[0]), self.app_name(&i.app)), w => f("{}, {} windows", &[&self.app_name(&i.app), &w]) };
                     v.push((Hit::App(n), name, r(seat(base, &on, n), i.wide())));
                 }
-                if extra > 0 { v.push((Hit::More, format!("{extra} more apps"), r(seat(base, &on, on.len()), SLOT))); }
+                if extra > 0 { v.push((Hit::More, f("{} more apps", &[&extra]), r(seat(base, &on, on.len()), SLOT))); }
                 if self.settings.has("bin") { v.push((Hit::Bin, self.binned(), r(seat(base, &on, on.len()) + if extra > 0 { SLOT } else { 0. }, SLOT))); }
                 v
             }
@@ -1363,10 +1365,10 @@ impl App {
                 for (i, n) in self.numbers.iter().enumerate() { let long = self.spread(h, n); v.push((Hit::Number(i), format!("{} {}", n.show.text, n.show.more), r(at, long))); at += long; }
                 let mut part = |hit, name: String, long: f32| { if long > 0. { v.push((hit, name, r(at, long))); at += long; } };
                 for (i, k) in self.kept.iter().enumerate() { part(Hit::Tray(i), k.0.tip.lines().next().unwrap_or("").into(), KEPT + if i == 0 { 8. } else { 0. }); }
-                part(Hit::Language, format!("Keyboard language, {}", self.language.0), self.language_room());
-                part(Hit::Status, "Quick controls".into(), self.status_width());
-                part(Hit::Clock, format!("Board, {}, {}", time(), date()), self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - self.tray_room() - self.language_room() - self.status_width() - 8.);
-                part(Hit::Desktop, "Show desktop".into(), 8.);
+                part(Hit::Language, f("Keyboard language, {}", &[&self.language.0]), self.language_room());
+                part(Hit::Status, t("Quick controls").into(), self.status_width());
+                part(Hit::Clock, f("Board, {}, {}", &[&time(), &date()]), self.canvas.motion.at_in(h.0 as isize, WIDE, 0) - self.tray_room() - self.language_room() - self.status_width() - 8.);
+                part(Hit::Desktop, t("Show desktop").into(), 8.);
                 v
             }
         }
@@ -1507,7 +1509,7 @@ impl App {
         if let Err(e) = self.canvas.paint(p.window, pixels(area, s, rect(x, y, g.w, g.h)), 0., s, |c| p.draw(c, pal, icons)) { eprintln!("previews: {e}"); }
         if linked { self.peek.link(s); }
     }
-    fn close_window(&mut self, h: HWND) { if !shell::close(h) { self.tell("Windows does not let me close that one".into()); } }
+    fn close_window(&mut self, h: HWND) { if !shell::close(h) { self.tell(t("Windows does not let me close that one").into()); } }
 
     // ---- The open pill ----
     fn use_row(&mut self, h: HWND, row: Row) {
@@ -1516,7 +1518,7 @@ impl App {
             Row::Stop => self.stop_timer(),
             Row::Focus => self.start_focus(Duration::from_secs(FOCUS)),
             Row::Notes => self.day.list ^= true,
-            Row::Layouts => { self.set_open(None); if self.searching.is_none() { self.toggle_search(); } self.search.ask("workspace "); return self.draw_search() }
+            Row::Layouts => { self.set_open(None); if self.searching.is_none() { self.toggle_search(); } self.search.ask(&words::begin("workspace ")); return self.draw_search() }
             Row::WeekDay(d) => { self.day.day = d; let e = self.board_data.lock().unwrap(); self.day.next(e.events(), calendar::now()); }
             Row::Add => { self.day.typing.get_or_insert_default(); focus(h); }
             Row::Note(i) => {
@@ -1570,7 +1572,7 @@ impl App {
         if !gone { apps.push(store::Pin { app: app.into(), name: name.clone(), folder: 0 }); }
         self.saved();
         self.refresh();
-        self.tell(format!("{} {name}", if gone { "Unpinned" } else { "Pinned" }));
+        self.tell(if gone { f("Unpinned {}", &[&name]) } else { f("Pinned {}", &[&name]) });
     }
     /// Puts an app in the folder of a pinned one, or makes a folder of the two.
     fn put_with(&mut self, app: &str, with: &str) {
@@ -1597,7 +1599,7 @@ impl App {
     fn dropping(&mut self, on: bool) { if self.drop_here != on { self.drop_here = on; self.set_open(None); self.say(); } }
     fn keep(&mut self, files: Vec<String>) {
         let Some(first) = files.first() else { return };
-        let said = if files.len() == 1 { format!("Kept {}", day::name(first)) } else { format!("Kept {} files", files.len()) };
+        let said = if files.len() == 1 { f("Kept {}", &[&day::name(first)]) } else { f("Kept {} files", &[&files.len()]) };
         let s = &mut self.settings.stash;
         s.retain(|p| !files.contains(p));
         s.splice(0..0, files);
@@ -1644,7 +1646,7 @@ impl App {
     /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
     fn open_note(&mut self, n: usize) {
         let Some(note) = self.notes.get(n).cloned() else { return };
-        if let Some(c) = note.code { search::run(&search::Action::Copy(c)); return self.tell("Copied".into()) }
+        if let Some(c) = note.code { search::run(&search::Action::Copy(c)); return self.tell(t("Copied").into()) }
         let app = format!("{}|", note.app);
         if note.window != 0 { bring(HWND(note.window as _)) }
         else if !note.app.is_empty() {
@@ -1694,7 +1696,7 @@ impl App {
         let v = ((now * 50.).round() + if up { 1. } else { -1. }).clamp(0., 50.) / 50.;
         self.use_panel(panel::Hit::Volume(v));
         self.draw_all(Kind::Clock);
-        self.tell_with(format!("Volume {}%", (v * 100.).round()), panel::speaker(&self.panel.status));
+        self.tell_with(f("Volume {}%", &[&((v * 100.).round())]), panel::speaker(&self.panel.status));
     }
     fn glyphs(&self) -> Vec<&'static str> {
         let s = &self.panel.status;
@@ -1710,12 +1712,12 @@ impl App {
     fn read_numbers(&mut self) -> bool {
         let f = Font { size: 12., ..TEXT };
         let shown: Vec<(isize, board::Brief)> = { let d = self.board_data.lock().unwrap(); self.settings.bar.iter().filter_map(|n| Some((pin_id(n), match n.as_str() {
-            "date" => board::Brief { sign: "\u{E787}", text: clock::short_date(), more: format!("Week {}", calendar::week(calendar::now().div_euclid(calendar::DAY))), ..Default::default() },
-            "battery" => { let (p, plugged) = status::battery()?; board::Brief { sign: "\u{EBA7}", text: format!("{p}%"), more: if plugged { "Plugged in" } else { "On battery" }.into(), ..Default::default() } }
+            "date" => board::Brief { sign: "\u{E787}", text: clock::short_date(), more: words::f("Week {}", &[&calendar::week(calendar::now().div_euclid(calendar::DAY))]), ..Default::default() },
+            "battery" => { let (p, plugged) = status::battery()?; board::Brief { sign: "\u{EBA7}", text: format!("{p}%"), more: if plugged { t("Plugged in") } else { t("On battery") }.into(), ..Default::default() } }
             "world clock" => {
                 let z = self.settings.clocks.first()?;
                 let (h, m, day) = calendar::time_in(z)?;
-                board::Brief { sign: "\u{E774}", text: clock::at((h * 60 + m) as i64), more: format!("{}{}", board::city(z), match day { 0 => "", d if d > 0 => ", tomorrow", _ => ", yesterday" }), ..Default::default() }
+                board::Brief { sign: "\u{E774}", text: clock::at((h * 60 + m) as i64), more: format!("{}{}", board::city(z), match day { 0 => "", d if d > 0 => t(", tomorrow"), _ => t(", yesterday") }), ..Default::default() }
             }
             n => d.brief(n)?,
         }))).filter(|n| !n.1.text.is_empty()).collect() };
@@ -1772,7 +1774,7 @@ impl App {
         let was = self.panel.folder;
         if self.panel.open.is_some() { self.close_panel(); if was == id { return } }
         self.panel.folder = id;
-        self.panel.title = self.settings.apps.iter().map(|p| p.folder).find(|f| *f > 0 && pin_id(&format!("folder {f}")) == id).and_then(|f| self.named(f)).cloned().unwrap_or("Folder".into());
+        self.panel.title = self.settings.apps.iter().map(|p| p.folder).find(|f| *f > 0 && pin_id(&format!("folder {f}")) == id).and_then(|f| self.named(f)).cloned().unwrap_or(t("Folder").into());
         self.toggle_panel(h, panel::Page::Apps);
     }
     fn shown_icons(&self) -> Vec<tray::Icon> { self.tray.lock().unwrap().iter().filter(|i| i.shown() && !self.kept.iter().any(|k| (k.0.owner, k.0.id) == (i.owner, i.id))).cloned().collect() }
@@ -1805,7 +1807,7 @@ impl App {
             self.load_icon(i.app.clone(), s);
             let (name, picture) = (self.app_name(&i.app), self.icons.get(&i.app).cloned().flatten());
             let one = |id, window, title, note| panel::More { id, window, app: i.app.clone(), name: title, note, on: window == self.active && !window.is_invalid(), picture: picture.clone() };
-            if i.windows.is_empty() { v.push(one(i.id, HWND::default(), name.clone(), "Closed".into())); }
+            if i.windows.is_empty() { v.push(one(i.id, HWND::default(), name.clone(), t("Closed").into())); }
             for w in &i.windows { v.push(one(w.0 as isize, *w, shell::title(*w), name.clone())); }
         }
         self.panel.more = v;
@@ -1912,7 +1914,7 @@ impl App {
         // Another device has its own volume, which nobody changed. With the quick controls open the slider tells.
         let changed = matches!((&self.heard, &heard), (Some(a), Some(b)) if a.0 == b.0 && a != b) && self.panel.open.is_none();
         self.heard = heard;
-        if let (true, Some((_, v, muted))) = (changed, &self.heard) { self.mention(if *muted { "Muted".into() } else { format!("Volume {v}%") }, panel::speaker(&self.panel.status)); }
+        if let (true, Some((_, v, muted))) = (changed, &self.heard) { self.mention(if *muted { t("Muted").into() } else { f("Volume {}%", &[&v]) }, panel::speaker(&self.panel.status)); }
         self.meter = None; // the speakers may be others now
         self.arm_sound();
         self.draw_all(Kind::Clock);
@@ -2029,7 +2031,7 @@ impl App {
     fn toggle_number(&mut self, name: String) {
         let b = &mut self.settings.bar;
         if let Some(i) = b.iter().position(|n| *n == name) { b.remove(i); } else { b.push(name); if b.len() > NUMBERS { b.remove(0); } }
-        if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell("Search \u{201C}clock London\u{201D} to pick a place".into()); }
+        if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell(t("Search \u{201C}clock London\u{201D} to pick a place").into()); }
         self.saved();
     }
     fn saved(&mut self) {
@@ -2113,8 +2115,9 @@ impl App {
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let ask = || -> Result<std::path::PathBuf> {
+                let kind = h("Pictures");
                 let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") }])?;
+                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") }])?;
                 d.Show(Some(HWND(owner as _)))?;
                 let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let path = p.to_string().unwrap_or_default().into();
@@ -2127,10 +2130,10 @@ impl App {
     /// Keeps a copy, so the pill still has its picture when the file is moved.
     fn take_picture(&mut self) {
         let Some(from) = self.picked.lock().unwrap().take() else { return };
-        if image::from_file(&HSTRING::from(from.as_path()), 32).is_err() { return self.tell("That picture can\u{2019}t be read".into()) }
+        if image::from_file(&HSTRING::from(from.as_path()), 32).is_err() { return self.tell(t("That picture can\u{2019}t be read").into()) }
         match store::keep_picture(&from) {
             Ok(name) => { self.settings.skin.picture = name; self.saved(); self.restyle(); }
-            Err(e) => { eprintln!("picture: {e}"); self.tell("That picture can\u{2019}t be copied".into()) }
+            Err(e) => { eprintln!("picture: {e}"); self.tell(t("That picture can\u{2019}t be copied").into()) }
         }
     }
     fn open_setup(&mut self) {
@@ -2189,6 +2192,10 @@ impl App {
             Pick(Pick::Edge, i) => self.stand(store::EDGES[i].0),
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),
+            Pick(Pick::Language, i) => { self.settings.language = words::LANGUAGES[i].0.into(); if words::follow(&self.settings) {
+                self.canvas.forget_fonts();
+                for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
+                let _ = self.build(); self.read_numbers(); } }
             Flip(Flip::Everywhere) => self.everywhere(),
             Flip(Flip::Startup) => { startup::set(!self.setup.startup); self.setup.startup = startup::on(); return self.draw_setup() } // Windows keeps this one
             Flip(Flip::Choice(i)) => self.choose(i),
@@ -2329,7 +2336,7 @@ impl App {
     }
     fn search_go(&mut self) {
         let Some(a) = self.search.found.get(self.search.at).map(|f| f.action.clone()) else { return };
-        if let search::Action::Type(t) = a { self.search.ask(t); return self.draw_search() }
+        if let search::Action::Type(t) = a { self.search.ask(&words::begin(t)); return self.draw_search() }
         // Restarting and turning off cannot be taken back, so they are asked twice.
         if matches!(a, search::Action::Power(search::Power::SignOut | search::Power::Restart | search::Power::Off)) && !self.search.sure { self.search.sure = true; return self.draw_search() }
         self.close_search();
@@ -2355,7 +2362,7 @@ impl App {
             search::Action::Launch(app) => match self.windows.iter().find(|w| spaces::same(&w.app, app)) { Some(w) => bring(w.hwnd), None => spaces::launch(app, SW_SHOWNORMAL) },
             search::Action::Event(title, at, all_day) => {
                 self.add_event(title.clone(), *at, *all_day);
-                self.tell(format!("Added {title}  \u{2022}  {}", ask::when(*at, *all_day)));
+                self.tell(f("Added {}  \u{2022}  {}", &[&title, &ask::when(*at, *all_day)]));
             }
             _ => search::run(&a),
         }
@@ -2469,9 +2476,9 @@ static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } } }
 enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start, Desks(desks::Desks), Bin(bool), Nothing }
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
-fn label(s: &str) -> HSTRING { let t: String = s.chars().take(48).collect(); HSTRING::from(format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" })) }
+fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, PCWSTR); 8] = [("hide", w!("Hide the bar until the mouse is at the edge")), ("group", w!("One icon for all windows of an app")), ("names", w!("Names next to the icons")), ("desktops", w!("Button for virtual desktops")), ("seconds", w!("Show seconds")), ("region", w!("Time and dates as in the Windows region settings")), ("maximised", w!("Hide the bar only while a window is maximised")), ("bin", w!("Recycle Bin"))];
+const CHOICES: [(&str, &str); 8] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin")];
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
@@ -2490,10 +2497,10 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
     let (under, size, bar, on, (edge, only), everywhere) = with(|a| { a.held = None; a.close_peek(); (a.under(h, hit), a.settings.size(), a.settings.bar.clone(), a.settings.on.clone(), (a.edge, a.settings.screen.clone()), (a.bars.len() > 1).then_some(a.settings.everywhere)) }).unwrap_or((Under::Nothing, 0, vec![], vec![], Default::default(), None));
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let add = |m, n: usize, text: PCWSTR| { let _ = AppendMenuW(m, MF_STRING, n, text); };
+        let add = |m, n: usize, text: &str| { let _ = AppendMenuW(m, MF_STRING, n, &HSTRING::from(text)); };
         let line = |m| { let _ = AppendMenuW(m, MF_SEPARATOR, 0, None); };
         let icons = with(|a| a.programs()).unwrap_or_default();
-        let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, CHOICES[i].1); };
+        let choice = |m, i: usize| { let _ = AppendMenuW(m, if on.iter().any(|o| o == CHOICES[i].0) { MF_CHECKED } else { MF_STRING }, CHOICE + i, &words::h(CHOICES[i].1)); };
         let all: Vec<_> = screens().into_iter().map(screen).collect();
         let (mut lists, mut pids, mut links, mut others) = (vec![], vec![], vec![], vec![]);
         match &under {
@@ -2502,87 +2509,87 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 let mut n = LISTED;
                 for g in &lists {
                     let sub = if g.title.is_empty() { m } else { CreatePopupMenu().unwrap_or(m) };
-                    for i in &g.items { add(sub, n, PCWSTR(label(&i.name).as_ptr())); n += 1; }
-                    if sub != m { let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &label(&g.title)); }
+                    for i in &g.items { add(sub, n, &label(&i.name)); n += 1; }
+                    if sub != m { let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &HSTRING::from(label(&g.title))); }
                 }
                 if !lists.is_empty() { line(m); }
-                add(m, 7, if windows.is_empty() { w!("Open") } else { w!("Open another window") });
-                add(m, 8, w!("Run as administrator"));
-                add(m, 3, if i.pin.is_some() { w!("Unpin from the bar") } else { w!("Pin to the bar") });
+                add(m, 7, if windows.is_empty() { words::t("Open") } else { words::t("Open another window") });
+                add(m, 8, words::t("Run as administrator"));
+                add(m, 3, if i.pin.is_some() { words::t("Unpin from the bar") } else { words::t("Pin to the bar") });
                 others = with(|a| a.partners(&i.app)).unwrap_or_default();
                 if let (false, Ok(sub)) = (others.is_empty(), CreatePopupMenu()) {
-                    for (n, o) in others.iter().enumerate() { add(sub, FOLDER + n, PCWSTR(label(&o.1).as_ptr())); }
-                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Put in a folder with"));
+                    for (n, o) in others.iter().enumerate() { add(sub, FOLDER + n, &label(&o.1)); }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &words::h("Put in a folder with"));
                 }
                 if !windows.is_empty() {
                     line(m);
-                    add(m, 9, if windows.len() > 1 { w!("Close all windows") } else { w!("Close window") });
+                    add(m, 9, if windows.len() > 1 { words::t("Close all windows") } else { words::t("Close window") });
                     pids = windows.iter().filter_map(|w| shell::killable(*w)).collect();
                     pids.sort();
                     pids.dedup();
-                    if !pids.is_empty() { add(m, 15, w!("End task")); }
+                    if !pids.is_empty() { add(m, 15, words::t("End task")); }
                 }
             }
             Under::Folder(_, apps) => {
-                add(m, 19, w!("Name the folder"));
+                add(m, 19, words::t("Name the folder"));
                 if let Ok(sub) = CreatePopupMenu() {
-                    for (n, a) in apps.iter().enumerate() { add(sub, FOLDER + n, PCWSTR(label(&with(|s| s.app_name(a)).unwrap_or_default()).as_ptr())); }
-                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, w!("Take out of the folder"));
+                    for (n, a) in apps.iter().enumerate() { add(sub, FOLDER + n, &label(&with(|s| s.app_name(a)).unwrap_or_default())); }
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, &words::h("Take out of the folder"));
                 }
-                add(m, 14, w!("Remove the folder, keep its apps"));
+                add(m, 14, words::t("Remove the folder, keep its apps"));
             }
-            Under::File(_) => { add(m, 4, w!("Show in its folder")); add(m, 5, w!("Remove from the pill")); }
+            Under::File(_) => { add(m, 4, words::t("Show in its folder")); add(m, 5, words::t("Remove from the pill")); }
             Under::Start => {
                 // The list Windows itself shows here, read from the same shortcuts.
                 links = shell::winx();
                 let mut n = LISTED;
-                for (i, g) in links.iter().enumerate() { if i > 0 { line(m); } for l in g { add(m, n, PCWSTR(label(&l.0).as_ptr())); n += 1; } }
+                for (i, g) in links.iter().enumerate() { if i > 0 { line(m); } for l in g { add(m, n, &label(&l.0)); n += 1; } }
             }
             Under::Desks(d) => {
-                for (i, n) in d.names.iter().enumerate() { let _ = AppendMenuW(m, if i == d.at { MF_CHECKED } else { MF_STRING }, LISTED + i, &label(n)); }
+                for (i, n) in d.names.iter().enumerate() { let _ = AppendMenuW(m, if i == d.at { MF_CHECKED } else { MF_STRING }, LISTED + i, &HSTRING::from(label(n))); }
                 line(m);
-                add(m, 16, w!("New desktop"));
-                if d.names.len() > 1 { add(m, 17, w!("Close this desktop")); }
+                add(m, 16, words::t("New desktop"));
+                if d.names.len() > 1 { add(m, 17, words::t("Close this desktop")); }
             }
-            Under::Bin(full) => { let _ = AppendMenuW(m, if *full { MF_STRING } else { MF_GRAYED }, 39, w!("Empty Recycle Bin")); }
+            Under::Bin(full) => { let _ = AppendMenuW(m, if *full { MF_STRING } else { MF_GRAYED }, 39, &words::h("Empty Recycle Bin")); }
             Under::Nothing => {}
         }
         // The bar's own choices step aside for what was clicked.
         let own = if matches!(under, Under::Nothing) { m } else { line(m); let o = CreatePopupMenu().unwrap_or(m); let _ = AppendMenuW(m, MF_POPUP, o.0 as usize, w!("Gumdrop")); o };
         if let Ok(show) = CreatePopupMenu() {
-            for (i, (n, _)) in board::briefs() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, 20 + i, &HSTRING::from(format!("{}{}", n[..1].to_uppercase(), &n[1..]))); }
-            let _ = AppendMenuW(own, MF_POPUP, show.0 as usize, w!("Show in the bar"));
+            for (i, (n, _)) in board::briefs() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, 20 + i, &words::h(board::label(n))); }
+            let _ = AppendMenuW(own, MF_POPUP, show.0 as usize, &words::h("Show in the bar"));
         }
         if let Ok(sizes) = CreatePopupMenu() {
-            for (i, (n, name)) in SIZES.iter().enumerate() { let _ = AppendMenuW(sizes, if *n == size { MF_CHECKED } else { MF_STRING }, 10 + i, *name); }
-            let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, w!("Size"));
+            for (i, (n, name)) in SIZES.iter().enumerate() { let _ = AppendMenuW(sizes, if *n == size { MF_CHECKED } else { MF_STRING }, 10 + i, &words::h(name)); }
+            let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, &words::h("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
             for i in [1, 2, 3, 7] { choice(looks, i); }
-            if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, w!("Show open apps on every screen")); }
-            let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, w!("App icons"));
+            if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, &words::h("Show open apps on every screen")); }
+            let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, &words::h("App icons"));
         }
         if let Ok(right) = CreatePopupMenu() {
             for i in 4..6 { choice(right, i); }
-            if !icons.is_empty() { line(right); let _ = AppendMenuW(right, MF_GRAYED, 0, w!("Tray icons that stay in the bar")); }
-            for (i, (program, tip, on)) in icons.iter().enumerate() { let _ = AppendMenuW(right, if *on { MF_CHECKED } else { MF_STRING }, TRAY + i, &label(if tip.is_empty() { program } else { tip })); }
-            let _ = AppendMenuW(own, MF_POPUP, right.0 as usize, w!("Clock and tray"));
+            if !icons.is_empty() { line(right); let _ = AppendMenuW(right, MF_GRAYED, 0, &words::h("Tray icons that stay in the bar")); }
+            for (i, (program, tip, on)) in icons.iter().enumerate() { let _ = AppendMenuW(right, if *on { MF_CHECKED } else { MF_STRING }, TRAY + i, &HSTRING::from(label(if tip.is_empty() { program } else { tip }))); }
+            let _ = AppendMenuW(own, MF_POPUP, right.0 as usize, &words::h("Clock and tray"));
         }
         if let Ok(place) = CreatePopupMenu() {
-            for (i, name) in [w!("Bottom"), w!("Top"), w!("Left"), w!("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
+            for (i, name) in [&words::h("Bottom"), &words::h("Top"), &words::h("Left"), &words::h("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
             line(place);
             choice(place, 0);
             choice(place, 6);
             if all.len() > 1 {
                 line(place);
                 let one = all.iter().any(|s| s.0 == only);
-                let _ = AppendMenuW(place, if one { MF_STRING } else { MF_CHECKED }, SCREEN, w!("On every screen"));
-                for (i, (n, r)) in all.iter().enumerate() { let _ = AppendMenuW(place, if *n == only { MF_CHECKED } else { MF_STRING }, SCREEN + 1 + i, &HSTRING::from(format!("Only on screen {}, {} \u{d7} {}{}", i + 1, r.right - r.left, r.bottom - r.top, if (r.left, r.top) == (0, 0) { ", the main one" } else { "" }))); }
+                let _ = AppendMenuW(place, if one { MF_STRING } else { MF_CHECKED }, SCREEN, &words::h("On every screen"));
+                for (i, (n, r)) in all.iter().enumerate() { let _ = AppendMenuW(place, if *n == only { MF_CHECKED } else { MF_STRING }, SCREEN + 1 + i, &HSTRING::from(f("Only on screen {}, {} \u{D7} {}{}", &[&(i + 1), &(r.right - r.left), &(r.bottom - r.top), &(if (r.left, r.top) == (0, 0) { ", the main one" } else { "" })]))); }
             }
-            let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, w!("Position"));
+            let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, &words::h("Position"));
         }
-        add(own, 18, w!("Settings"));
-        add(own, 2, w!("Quit and bring back the Windows taskbar"));
+        add(own, 18, words::t("Settings"));
+        add(own, 2, words::t("Quit and bring back the Windows taskbar"));
         let _ = SetForegroundWindow(h); // without this the menu stays open when you click elsewhere
         let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
         let _ = DestroyMenu(m);
@@ -2594,7 +2601,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (3, Under::App(i, _)) => { with(|a| a.toggle_pin(&i.app)); }
             (n @ 7..=8, Under::App(i, _)) => { with(|a| a.start(h, &i, n == 8)); }
             (9, Under::App(_, windows)) => { with(|a| for w in windows { a.close_window(w); }); }
-            (15, _) => if pids.into_iter().map(shell::end).filter(|r| r.is_err()).count() > 0 { with(|a| a.tell("Windows does not let me end that one".into())); },
+            (15, _) => if pids.into_iter().map(shell::end).filter(|r| r.is_err()).count() > 0 { with(|a| a.tell(t("Windows does not let me end that one").into())); },
             (4, Under::File(p)) => { ShellExecuteW(None, None, w!("explorer.exe"), &HSTRING::from(format!("/select,\"{p}\"")), None, SW_SHOWNORMAL); }
             (5, Under::File(p)) => { with(|a| a.unkeep(&p)); }
             (6, _) => { with(App::everywhere); }
@@ -2657,12 +2664,15 @@ unsafe extern "system" fn island(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
 }
 unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_COPYDATA && BESIDE.load(SeqCst) { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == 1 && !c.lpData.is_null() { let d = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize); with(|a| { tray::record(&mut a.tray.lock().unwrap(), d); }); with(App::read_kept); return LRESULT(1) } }
-    if m == WM_COPYDATA { if let Some(n) = agent::heard(l) { with(|a| { let asks = n.title.ends_with("needs you"); a.inbox.lock().unwrap().push(n); a.receive(); if a.note == a.notes.len().checked_sub(1) { a.signal(asks.then_some(AMBER)); } }); } return LRESULT(1) }
+    if m == WM_COPYDATA { if let Some(mut n) = agent::heard(l) { with(|a| { // The agent's own short-lived program writes English.
+        let asks = n.title.ends_with(" needs you");
+        if let Some(name) = n.title.strip_suffix(" needs you") { n.title = f("{} needs you", &[&name]); } else if let Some(name) = n.title.strip_suffix(" is done") { n.title = f("{} is done", &[&name]); }
+        a.inbox.lock().unwrap().push(n); a.receive(); if a.note == a.notes.len().checked_sub(1) { a.signal(asks.then_some(AMBER)); } }); } return LRESULT(1) }
     // The tests send these here, because next to a bar in use there is no tray of our own.
     if BESIDE.load(SeqCst) && tray::sign(m, w.0, l.0) { with(App::read_signs); return LRESULT(0) }
     if m == WM_POWERBROADCAST && w.0 as u32 == PBT_POWERSETTINGCHANGE { let s = &*(l.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING); if s.PowerSetting == windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE { DARK.store(s.Data[0] == 0, SeqCst); }
         // Windows says how bright it is once at the start, which is no news. A monitor on a cable never tells.
-        if s.PowerSetting == windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS { let v = s.Data[0]; with(|a| if a.light.replace(v).is_some_and(|o| o != v) && a.panel.open.is_none() { a.mention(format!("Brightness {v}%"), "\u{E706}") }); }
+        if s.PowerSetting == windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS { let v = s.Data[0]; with(|a| if a.light.replace(v).is_some_and(|o| o != v) && a.panel.open.is_none() { a.mention(f("Brightness {}%", &[&v]), "\u{E706}") }); }
         return LRESULT(1) }
     if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
     // Outside of `with`, because a menu runs until it is closed.
@@ -2715,7 +2725,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_BINNED => if a.bin != (w.0 as i64, l.0 as i64) { a.bin = (w.0 as i64, l.0 as i64); a.draw_all(Kind::Apps); a.say(); },
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
         // Now, and not in the hook, because there the key has not changed anything yet.
-        MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { "Caps Lock is on" } else { "Caps Lock is off" }.into(), "\u{E752}"),
+        MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { t("Caps Lock is on") } else { t("Caps Lock is off") }.into(), "\u{E752}"),
         MSG_KEY if w.0 >= keys::PICK => a.shortcut(w.0, l.0 as usize),
         MSG_KEY if w.0 == keys::LANGUAGE => a.arm_language(),
         MSG_KEY => a.switch(w.0, l.0 as u16),
@@ -2945,16 +2955,17 @@ fn main() -> Result<()> {
         for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box), (w!("BarSettings"), setup_box)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst.into(), hCursor: cursor, style: CS_DBLCLKS, lpszClassName: name, ..Default::default() });
         }
-        let search = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSearch"), w!("Search"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-        let switch = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarSwitcher"), w!("Switch window"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-        let peek = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarPeek"), w!("Previews"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let search = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSearch"), &h("Search"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let switch = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarSwitcher"), &h("Switch window"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let peek = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarPeek"), &h("Previews"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         for h in [switch, peek] { let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as _, 4); }
-        let quick = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarPanel"), w!("Quick controls"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-        let wide = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarBoard"), w!("Board"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-        let options = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSettings"), w!("Gumdrop settings"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let quick = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarPanel"), &h("Quick controls"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let wide = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarBoard"), &h("Board"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let options = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSettings"), &h("Gumdrop settings"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         clock::follow(&settings);
+        words::follow(&settings);
         startup::follow();
         // Tests have settings of their own, and must not depend on what is pinned on this PC.
         if !settings.brought && std::env::var_os("GUMDROP_HOME").is_none() {

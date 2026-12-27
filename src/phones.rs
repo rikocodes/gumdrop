@@ -1,4 +1,5 @@
 //! Says which Bluetooth headphones just connected, and how full their battery is.
+use crate::words::{f, t};
 use crate::notes::Note;
 use std::{sync::Mutex, time::{Duration, Instant}};
 use windows::{core::*, Win32::{Devices::{DeviceAndDriverInstallation::*, FunctionDiscovery::*, Properties::*}, Foundation::*, Media::Audio::*, System::Com::*}};
@@ -63,7 +64,7 @@ pub fn joined(id: &str) -> Option<Note> {
     // The battery is reported a moment after the sound.
     let mut full = None;
     for _ in 0..4 { std::thread::sleep(Duration::from_millis(1200)); full = parts().iter().filter(|p| p.0 == thing).find_map(|p| p.1); if full.is_some() { break } }
-    Some(Note { title: name, body: full.map_or("connected".into(), |b| format!("{b}% battery")), sign: "\u{E7F6}", ..Default::default() })
+    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign: "\u{E7F6}", ..Default::default() })
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Virtual desktops. Windows tells which there are in the registry, but has no public way to move between them,
 //! so that goes through its own shortcuts: Ctrl+Win+Left and Right, D for a new one, F4 to close one.
+use crate::words::f;
 use windows::{core::*, Win32::{Foundation::*, System::Registry::*, UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::PostMessageW}}};
 
 const PLACE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops");
@@ -25,7 +26,7 @@ fn name(id: &[u8]) -> Option<String> {
 fn sort(all: &[u8], now: &[u8], name: impl Fn(&[u8]) -> Option<String>) -> Desks {
     let ids: Vec<&[u8]> = all.chunks_exact(16).collect();
     if ids.is_empty() { return Desks::default() }
-    Desks { at: ids.iter().position(|i| *i == now).unwrap_or(0), names: ids.iter().enumerate().map(|(n, i)| name(i).unwrap_or_else(|| format!("Desktop {}", n + 1))).collect() }
+    Desks { at: ids.iter().position(|i| *i == now).unwrap_or(0), names: ids.iter().enumerate().map(|(n, i)| name(i).unwrap_or_else(|| f("Desktop {}", &[&(n + 1)]))).collect() }
 }
 pub fn read() -> Desks { sort(&bytes(w!("VirtualDesktopIDs")), &bytes(w!("CurrentVirtualDesktop")), name) }
 

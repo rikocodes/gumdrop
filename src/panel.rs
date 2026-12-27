@@ -1,4 +1,5 @@
 //! The quick controls that open from the right-hand island, with pages for Wi-Fi networks, Bluetooth devices, sound with a mixer for the apps, and keyboard languages.
+use crate::words::{f, t};
 use crate::{draw::*, icon as sign, image::Palette, lang::Layout, mixer::Voice, motion::{FOLD, GLIDE, POP, TOUCH}, status::{Net, Status}, tray::Icon, wifi::{self, Lock}};
 use std::collections::HashMap;
 use windows::{core::Result, Win32::Foundation::HWND};
@@ -64,7 +65,7 @@ impl Panel {
         let s = &self.status;
         let key = |t: &str, n: isize| { use std::hash::*; let mut h = std::hash::DefaultHasher::new(); t.hash(&mut h); (h.finish() >> 4) as isize * 4 + n };
         if self.last == Page::Outputs {
-            if s.outputs.is_empty() { return vec![Line { key: 0, sign: "\u{E74F}", name: "No sound device".into(), note: "Connect speakers or headphones".into(), end: "", on: false }] }
+            if s.outputs.is_empty() { return vec![Line { key: 0, sign: "\u{E74F}", name: t("No sound device").into(), note: t("Connect speakers or headphones").into(), end: "", on: false }] }
             return s.outputs.iter().map(|o| Line { key: key(&o.id, 0), sign: o.sign, name: o.name.clone(), note: o.note.clone(), end: if o.on { "\u{E73E}" } else { "" }, on: o.on }).collect()
         }
         if self.last == Page::Languages {
@@ -75,26 +76,26 @@ impl Panel {
         let hover = if let Hit::Line(i) = self.hover { i } else { usize::MAX };
         let say = |key, sign, name: &str, note: &str| vec![Line { key, sign, name: name.into(), note: note.into(), end: "", on: false }];
         if self.last == Page::Devices {
-            if s.bluetooth != Some(true) { return say(5, "\u{E702}", "Bluetooth is off", "Turn it on to see your devices") }
+            if s.bluetooth != Some(true) { return say(5, "\u{E702}", t("Bluetooth is off"), t("Turn it on to see your devices")) }
             let b = &s.paired;
             return b.all.iter().enumerate().map(|(i, d)| Line {
                 key: key(&d.id, 0), sign: d.sign, name: d.name.clone(), on: d.on, end: if d.on { "\u{E73E}" } else { "" },
                 note: match &b.busy {
-                    Some((id, to)) if *id == d.id => if *to { "Connecting" } else { "Disconnecting" }.into(),
-                    _ if b.failed.as_ref() == Some(&d.id) => if d.on { "Could not disconnect" } else { "Could not connect. Is it on and nearby?" }.into(),
-                    _ if d.on && d.sound && hover == i => "Click to disconnect".into(),
-                    _ if d.on => d.battery.map_or("Connected".into(), |b| format!("Connected, {b}% battery")),
-                    _ => if d.sound { "Paired" } else { "Connects by itself when you use it" }.into(),
+                    Some((id, to)) if *id == d.id => if *to { t("Connecting") } else { t("Disconnecting") }.into(),
+                    _ if b.failed.as_ref() == Some(&d.id) => if d.on { t("Could not disconnect") } else { t("Could not connect. Is it on and nearby?") }.into(),
+                    _ if d.on && d.sound && hover == i => t("Click to disconnect").into(),
+                    _ if d.on => d.battery.map_or(t("Connected").into(), |b| f("Connected, {}% battery", &[&b])),
+                    _ => if d.sound { t("Paired") } else { t("Connects by itself when you use it") }.into(),
                 },
-            }).chain(say(6, "\u{E710}", "Pair a new device", if b.known { "Opens Windows settings" } else { "Looking for your devices" })).collect()
+            }).chain(say(6, "\u{E710}", t("Pair a new device"), if b.known { t("Opens Windows settings") } else { t("Looking for your devices") })).collect()
         }
-        if s.wifi != Some(true) { return say(1, "\u{E701}", "Wi-Fi is off", "Turn it on to see networks") }
-        if n.blocked { return say(2, "\u{E81D}", "Windows hides the networks", "Click to allow location for apps") }
-        if n.all.is_empty() { return if n.looking { say(3, "\u{E721}", "Looking for networks", "This takes a few seconds") } else { say(4, "\u{E701}", "No networks found", "Open this page again to look again") } }
+        if s.wifi != Some(true) { return say(1, "\u{E701}", t("Wi-Fi is off"), t("Turn it on to see networks")) }
+        if n.blocked { return say(2, "\u{E81D}", t("Windows hides the networks"), t("Click to allow location for apps")) }
+        if n.all.is_empty() { return if n.looking { say(3, "\u{E721}", t("Looking for networks"), t("This takes a few seconds")) } else { say(4, "\u{E701}", t("No networks found"), t("Open this page again to look again")) } }
         n.all.iter().map(|w| Line {
             key: key(&w.name, w.lock as isize), sign: ["\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"][w.bars.min(3)], name: w.name.clone(), on: w.on,
-            note: if n.joining.as_ref() == Some(&w.name) { "Connecting" } else if n.failed.as_ref() == Some(&w.name) { if w.profile.is_some() { "Could not connect. Click for settings" } else if w.lock == Lock::Password { "Could not connect. Check the password" } else { "Could not connect" } }
-                else if w.on { "Connected" } else if w.profile.is_some() { "Saved" } else { match w.lock { Lock::Open => "Open, others can read along", Lock::Password => "Needs a password", Lock::Other => "Set up in Windows settings" } }.into(),
+            note: if n.joining.as_ref() == Some(&w.name) { t("Connecting") } else if n.failed.as_ref() == Some(&w.name) { if w.profile.is_some() { t("Could not connect. Click for settings") } else if w.lock == Lock::Password { t("Could not connect. Check the password") } else { t("Could not connect") } }
+                else if w.on { t("Connected") } else if w.profile.is_some() { t("Saved") } else { match w.lock { Lock::Open => t("Open, others can read along"), Lock::Password => t("Needs a password"), Lock::Other => t("Set up in Windows settings") } }.into(),
             end: if w.on { "\u{E73E}" } else if w.lock == Lock::Open { "" } else { "\u{E72E}" },
         }).collect()
     }
@@ -180,7 +181,7 @@ impl Panel {
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Back) as u8 as f32, TOUCH);
         c.fill(back(), 12., WHITE, 0.12 * over)?;
         c.text("\u{E72B}", back(), Font { size: 13., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => if self.folder == 0 { "More apps" } else { &self.title }, _ => "Sound" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        c.text(match self.last { Page::Networks => t("Wi-Fi"), Page::Devices => t("Bluetooth"), Page::Languages => t("Keyboard"), Page::Apps => if self.folder == 0 { t("More apps") } else { &self.title }, _ => t("Sound") }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
         if matches!(self.last, Page::Networks | Page::Devices) {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
@@ -216,7 +217,7 @@ impl Panel {
                 })?;
                 if asked == Some(i) { c.moved(1., (0., 0.), (0., 0.), open * 2. - 1., |c| self.draw_field(c, pal, y + LINE))?; } // once the rows below have made room
             }
-            if !self.voices().is_empty() { c.text("Volume of apps", rect(PAD + 8., HEAD + self.voice_top(0) - TITLE + 6. - slid, 200., 20.), Font { size: 12., bold: true, ..TEXT }, WHITE, 0.62)?; }
+            if !self.voices().is_empty() { c.text(t("Volume of apps"), rect(PAD + 8., HEAD + self.voice_top(0) - TITLE + 6. - slid, 200., 20.), Font { size: 12., bold: true, ..TEXT }, WHITE, 0.62)?; }
             for (i, v) in self.voices().iter().enumerate() {
                 let y = self.voice_top(i);
                 let y = HEAD + c.motion.from(ROW, v.key, y + 12., y, GLIDE) - slid;
@@ -245,7 +246,7 @@ impl Panel {
         })?;
         let (a, b) = groove();
         c.text(&v.name, rect(a - 4., y + 4., b - a - 40., 20.), TEXT, WHITE, if v.muted { 0.6 } else { 1. })?;
-        let says = if v.muted { "Muted".into() } else { format!("{:.0}%", v.volume * 100.) };
+        let says = if v.muted { t("Muted").into() } else { format!("{:.0}%", v.volume * 100.) };
         let w = c.width(&says, Font { size: 12., ..TEXT });
         c.text(&says, rect(b + 6. - w, y + 4., w + 6., 20.), Font { size: 12., ..TEXT }, WHITE, 0.62)?;
         let (hover, drag) = (matches!(self.hover, Hit::Level(k, _) if k == v.key), matches!(self.drag, Hit::Level(k, _) if k == v.key));
@@ -260,7 +261,7 @@ impl Panel {
         let room = f.right - f.left - 50.;
         while c.width(&t, TEXT) > room { t.remove(0); } // the end is where you type
         let x = f.left + 12.;
-        if t.is_empty() { c.text("Password", rect(x + 4., y, room, 34.), TEXT, WHITE, 0.45)?; } else { c.text(&t, rect(x, y, room + 4., 34.), TEXT, WHITE, 1.)?; }
+        if t.is_empty() { c.text(crate::words::t("Password"), rect(x + 4., y, room, 34.), TEXT, WHITE, 0.45)?; } else { c.text(&t, rect(x, y, room + 4., 34.), TEXT, WHITE, 1.)?; }
         let end = x + if t.is_empty() { 0. } else { c.width(&t, TEXT) + 1. };
         c.fill(rect(end, y + 9., 1.5, 16.), 0.75, pal.accent, 1.)?;
         let eye = c.motion.to(OVER, 2, if self.hover == Hit::Reveal || self.shown { 1. } else { 0. }, TOUCH);
@@ -282,10 +283,10 @@ impl Panel {
         if s.wifi.is_some() { c.text("\u{E76C}", rect(n.right - 22., n.top, 14., TILE), Font { size: 9., icons: true, centre: true, bold: false }, WHITE, 0.6)?; }
         if s.bluetooth.is_some() { c.text("\u{E76C}", rect(bt.right - 22., bt.top, 14., TILE), Font { size: 9., icons: true, centre: true, bold: false }, WHITE, 0.6)?; }
         match s.bluetooth {
-            Some(on) => tile(c, pal, 1, bt, "\u{E702}", "Bluetooth", if on { "On" } else { "Off" }, on, (self.hover == Hit::Bluetooth, self.down == Hit::Bluetooth))?,
-            None => tile(c, pal, 1, bt, "\u{E702}", "Bluetooth", "Not on this PC", false, (false, false))?,
+            Some(on) => tile(c, pal, 1, bt, "\u{E702}", t("Bluetooth"), if on { t("On") } else { t("Off") }, on, (self.hover == Hit::Bluetooth, self.down == Hit::Bluetooth))?,
+            None => tile(c, pal, 1, bt, "\u{E702}", t("Bluetooth"), t("Not on this PC"), false, (false, false))?,
         }
-        if let Some((r, on)) = self.saver() { tile(c, pal, 2, r, "\u{E863}", "Battery saver", if on { "On, whenever it runs on battery" } else { "Off" }, on, (self.hover == Hit::Saver, self.down == Hit::Saver))?; }
+        if let Some((r, on)) = self.saver() { tile(c, pal, 2, r, "\u{E863}", t("Battery saver"), if on { t("On, whenever it runs on battery") } else { t("Off") }, on, (self.hover == Hit::Saver, self.down == Hit::Saver))?; }
         for (i, (g, name, _)) in PAGES.iter().enumerate() {
             let (r, down) = (self.page(i), self.down == Hit::Page(i));
             let over = c.motion.to(OVER, 10 + i as isize, (self.hover == Hit::Page(i)) as u8 as f32, TOUCH);
@@ -293,7 +294,7 @@ impl Panel {
             c.moved(k, ((r.left + r.right) / 2., (r.top + r.bottom) / 2.), (0., 0.), 1., |c| {
                 c.fill(r, 12., WHITE, 0.065 + 0.05 * over)?;
                 c.text(g, rect(r.left, r.top + 7., r.right - r.left, 22.), Font { size: 15., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-                c.text(name, rect(r.left, r.top + 30., r.right - r.left, 18.), Font { size: 11., centre: true, ..TEXT }, WHITE, 0.7)
+                c.text(t(name), rect(r.left, r.top + 30., r.right - r.left, 18.), Font { size: 11., centre: true, ..TEXT }, WHITE, 0.7)
             })?;
         }
         let (sound, bright, _) = self.rows();
@@ -302,7 +303,7 @@ impl Panel {
             let (r, over) = (arrow(sound), c.motion.to(OVER, 3, (self.hover == Hit::Outputs) as u8 as f32, TOUCH));
             c.fill(r, 12., WHITE, 0.12 * over)?;
             c.text("\u{E76C}", r, Font { size: 11., icons: true, centre: true, bold: false }, WHITE, 0.6 + 0.4 * over)?;
-        } else { c.text("No sound device", rect(PAD + 8., sound, WIDTH, SLIDER), TEXT, WHITE, 0.6)?; }
+        } else { c.text(t("No sound device"), rect(PAD + 8., sound, WIDTH, SLIDER), TEXT, WHITE, 0.6)?; }
         if let Some(b) = s.brightness.get(&self.monitor) { slider(c, pal, 1, bright, "\u{E706}", *b, (false, matches!(self.hover, Hit::Brightness(_)), matches!(self.drag, Hit::Brightness(_))))?; }
         c.glow(HOVER, match self.hover { Hit::Tray(i) if i < self.icons.len() => Some(self.cell(i)), _ => None }, 10., WHITE, 0.12)?;
         for (i, t) in self.icons.iter().enumerate() {
@@ -324,10 +325,10 @@ pub fn speaker(s: &Status) -> &'static str {
 pub fn net_glyph(n: Net) -> &'static str { match n { Net::Wifi => "\u{E701}", Net::Wired => "\u{E839}", Net::Off => "\u{F384}" } }
 fn network(s: &Status) -> (&'static str, &'static str, &str, bool) {
     match (s.net, s.wifi) {
-        (Net::Wired, _) => (net_glyph(Net::Wired), "Ethernet", &s.net_name, true),
-        (_, Some(false)) => ("\u{E701}", "Wi-Fi", "Off", false),
-        (Net::Wifi, _) => ("\u{E701}", "Wi-Fi", &s.net_name, true),
-        (Net::Off, w) => (net_glyph(Net::Off), if w.is_some() { "Wi-Fi" } else { "Network" }, "Not connected", false),
+        (Net::Wired, _) => (net_glyph(Net::Wired), t("Ethernet"), &s.net_name, true),
+        (_, Some(false)) => ("\u{E701}", t("Wi-Fi"), t("Off"), false),
+        (Net::Wifi, _) => ("\u{E701}", t("Wi-Fi"), &s.net_name, true),
+        (Net::Off, w) => (net_glyph(Net::Off), if w.is_some() { t("Wi-Fi") } else { t("Network") }, t("Not connected"), false),
     }
 }
 #[allow(clippy::too_many_arguments)]

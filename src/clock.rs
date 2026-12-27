@@ -1,5 +1,5 @@
 //! How a time and a date are written: Gumdrop's own way, or the way chosen in the region settings of Windows.
-use crate::{board::{DAYS, MONTHS}, store::Settings};
+use crate::{store::Settings, words};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use windows::{core::*, Win32::{Foundation::SYSTEMTIME, Globalization::*, System::SystemInformation::GetLocalTime}};
 
@@ -31,12 +31,13 @@ pub fn at(minutes: i64) -> String {
 pub fn date() -> String {
     let t = unsafe { GetLocalTime() };
     if REGION.load(SeqCst) { return region_date(&t, DATE_LONGDATE, PCWSTR::null()) }
-    format!("{} {} {}", DAYS[(t.wDayOfWeek as usize + 6) % 7], t.wDay, MONTHS[(t.wMonth as usize + 11) % 12])
+    words::full_date((t.wDayOfWeek as usize + 6) % 7, t.wDay, (t.wMonth as usize + 11) % 12, false, false)
 }
 /// Short enough for the small island next to the clock.
 pub fn short_date() -> String {
-    if REGION.load(SeqCst) { return region_date(&unsafe { GetLocalTime() }, Default::default(), w!("ddd d MMM")) }
-    date().split(' ').map(|w| w.chars().take(3).collect::<String>()).collect::<Vec<_>>().join(" ")
+    let t = unsafe { GetLocalTime() };
+    if REGION.load(SeqCst) { return region_date(&t, Default::default(), w!("ddd d MMM")) }
+    words::full_date((t.wDayOfWeek as usize + 6) % 7, t.wDay, (t.wMonth as usize + 11) % 12, true, true)
 }
 
 #[cfg(test)]
