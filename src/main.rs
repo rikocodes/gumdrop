@@ -160,7 +160,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -470,7 +470,8 @@ impl App {
     }
     /// Someone looks at this bar, points at it, or it has something to say.
     fn needed(&self, b: usize) -> bool {
-        self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
+        // The mouse is on the menu then and not on the bar, and a bar that hides takes its menu along.
+        self.busy || self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
             || self.peek.open || self.drag.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
     }
     fn leave_edge(&mut self) {
@@ -2594,9 +2595,10 @@ const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
 fn meanwhile<R>(f: impl FnOnce() -> R) -> R {
-    let control = with(|a| a.control);
+    let control = with(|a| { a.busy = true; a.control });
     unsafe { if control.is_some() { SetTimer(control, TIMER_FRAME, USER_TIMER_MINIMUM, None); } }
     let r = f();
+    with(|a| a.busy = false);
     unsafe { if control.is_some() { let _ = KillTimer(control, TIMER_FRAME); } }
     r
 }
@@ -3127,7 +3129,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, binning: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);

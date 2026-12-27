@@ -1,4 +1,4 @@
-﻿# Checks the pill's date after changing the language, dropping files on the Recycle Bin, and the volume keys. It uses the real mouse and keys and is the only bar, so run it through sandbox.ps1. About a minute.
+﻿# Checks the pill's date after changing the language, dropping files on the Recycle Bin, the volume keys, and the menu of a bar that hides. It uses the real mouse and keys and is the only bar, so run it through sandbox.ps1. About a minute.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 if ([N]::Of(0, 'BarControl', '').Count) { 'another bar is running, not touching it'; exit 1 }
@@ -26,6 +26,7 @@ function Carry($file, $h, $x, $shot) {
   foreach ($i in 1..4) { Point $h ($x + $i % 2) 22 }; Pump 500; $script:said = Says; Area $shot 0 ($b.Height - 70) $b.Width 70
   [K]::Mouse(4); Pump 1500; Stop-Process $p -EA 0; Away
 }
+$back = New-Object System.Windows.Forms.Form -Property @{ Text = 'Back' }
 function Binned { (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object Name }
 try {
   Settings @{ brought = $true; apps = $Own; options = @('region', 'bin') }; Start-Bar; Away; "     in English: $(Says)"
@@ -40,5 +41,17 @@ try {
   Carry "$box\Stays.txt" $apps -44 'not-bin'; Say "over an app: $said" ($said -ne 'Drop to delete'); Say 'the file stays' (Test-Path "$box\Stays.txt")
   Carry "$box\Kept.txt" $pill 60 'pill'; Say "over the pill: $said" ($said -eq 'Drop to keep it here'); Say 'the kept file stays' (Test-Path "$box\Kept.txt")
   foreach ($k in @(0xAF, 'up'), @(0xAE, 'down'), @(0xAD, 'mute'), @(0xAD, 'unmute')) { [K]::Tap($k[0]); Pump 700; $v = Says; Area "volume-$($k[1])" 0 ($b.Height - 260) $b.Width 260; Say "volume $($k[1]): $v" ($v -like 'Volume*%*' -or $v -like '*Muted*') }
+  Stop-Bar; $back.WindowState = 'Maximized'; $back.Show()
+  foreach ($how in 'hide', 'maximised') {
+    Settings @{ brought = $true; apps = $Own; options = @($how) }; Start-Bar; $back.Activate(); Away; Pump 2500; $see = { [N]::IsWindowVisible($apps) }; Say "$how`: away" (-not (& $see))
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($b.Width / 4), ($b.Height - 1); [K]::Mouse(1); Pump 900; Context $apps $First; $m = @(Menus)[0]
+    if ($m) {
+      $r = [N]::Rect($m); foreach ($i in 0..1) { [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ($r.L + 40 + $i), ($r.B - 14); [K]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); Pump 100 }
+      Pump 3000; Area "menu-$how" 0 ($b.Height - 420) 900 420; Say "$how`: the menu and the one in it stay open: $(@(Menus).Count)" (@(Menus).Count -eq 2 -and (& $see))
+      [K]::Tap(27); Pump 200; [K]::Tap(27); Away; Pump 2500; Say "$how`: goes once it is closed" (@(Menus).Count -eq 0 -and -not (& $see))
+    } else { "FAIL $how`: no menu" }
+    Stop-Bar
+  }
+  $back.Close()
   Stop-Bar; Pump 800; [K]::Tap(0xAF); Pump 700; Area 'volume-windows' 0 ($b.Height - 260) $b.Width 260
 } finally { Get-Process From -EA 0 | Where-Object { $_.Path -like "$box*" } | Stop-Process; Stop-Bar; Pump 500; Remove-Item -Recurse $box -EA 0 }
