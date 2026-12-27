@@ -63,13 +63,6 @@ fn read(n: &UserNotification) -> Result<Note> {
     Ok(Note { title, body, code, app, id: n.Id()?, ..Default::default() })
 }
 
-/// Whether do not disturb is on in Windows itself. Windows has no official way to ask, so any trouble counts as off.
-pub fn windows_is_quiet() -> bool {
-    #[link(name = "ntdll")]
-    unsafe extern "system" { fn NtQueryWnfStateData(name: *const u64, kind: *const GUID, scope: *const std::ffi::c_void, stamp: *mut u32, out: *mut u32, size: *mut u32) -> i32; }
-    let (name, mut stamp, mut state, mut size) = (0x0D83_063E_A3BF_1C75_u64, 0, 0, 4);
-    unsafe { NtQueryWnfStateData(&name, std::ptr::null(), std::ptr::null(), &mut stamp, &mut state, &mut size) >= 0 && size == 4 && state > 0 }
-}
 /// Finds a 4 to 8 digit code in text that talks about one. "123 456" and "123-456" count as one code.
 pub fn code(text: &str) -> Option<String> {
     let low = text.to_lowercase();

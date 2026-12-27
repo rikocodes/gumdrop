@@ -8,6 +8,7 @@ pub fn tell(args: &[String]) {
     let Some(name) = args.first() else { return };
     let mut json = args.get(1).cloned().unwrap_or_default();
     if json.is_empty() { let _ = std::io::stdin().take(1 << 20).read_to_string(&mut json); }
+    let json = json.trim_start_matches('\u{FEFF}').to_string(); // some shells put one in front
     if name == "limits" { return crate::limits::keep(&json) }
     let Some((title, body)) = news(name, &json) else { return };
     let t: Vec<u16> = format!("{title}\n{body}").encode_utf16().collect();

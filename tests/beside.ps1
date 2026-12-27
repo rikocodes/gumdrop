@@ -45,11 +45,12 @@ function Island($title, $screen) { [N]::Of($bar.Id, 'BarIsland', $title) | Where
 function Start-Bar { $script:bar = Start-Process $Exe -ArgumentList '--beside' -PassThru; Pump 2200 }
 function Stop-Bar { if (-not $bar.HasExited) { Stop-Process -Id $bar.Id -Force; Pump 300 } }
 function Saved { Get-Content "$box\settings.json" -Raw -Encoding UTF8 | ConvertFrom-Json }
-function Settings($s) { [IO.File]::WriteAllText("$box\settings.json", ($s | ConvertTo-Json -Depth 9)) }
+# The scripts look for English words, whatever language Windows has.
+function Settings($s) { if ($s -is [hashtable] -and -not $s.language) { $s.language = 'en' }; [IO.File]::WriteAllText("$box\settings.json", ($s | ConvertTo-Json -Depth 9)) }
 # The test's own app is pinned, so its icons are always the first ones and a click never lands on an app that is in use.
 $Own = @(@{ app = "|$env:windir\System32\charmap.exe"; name = 'Character Map' })
 $First = 4 + 44 + 22
 # The end of an island: where the count of apps that do not fit is.
 function End-Of($h) { $r = [N]::Rect($h); ($r.R - $r.L) * 96 / [N]::GetDpiForWindow($h) - 4 - 22 }
-$box = Join-Path ([IO.Path]::GetTempPath()) "bar-beside-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:GUMDROP_HOME = $box
+$box = Join-Path ([IO.Path]::GetTempPath()) "bar-beside-$PID"; New-Item -ItemType Directory -Force $box, $Out | Out-Null; $env:GUMDROP_HOME = $box; Settings @{}
 $screens = [System.Windows.Forms.Screen]::AllScreens | Sort-Object { -not $_.Primary } | ForEach-Object Bounds; $b = @($screens)[0]

@@ -2,7 +2,7 @@
 //! What is written is kept in notes.txt beside the settings, a moment after the last key.
 use crate::{store, words::h};
 use std::cell::{Cell, RefCell};
-use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::LibraryLoader::GetModuleHandleW, UI::{Controls::EM_SETLIMITTEXT, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*}}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::LibraryLoader::GetModuleHandleW, UI::{Controls::{SetWindowTheme, EM_SETLIMITTEXT}, HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*}}};
 
 const PAD: i32 = 14;
 const SAVE: usize = 1;
@@ -49,6 +49,7 @@ pub fn open(area: RECT, scale: f32, back: [u8; 3], ink: [u8; 3]) -> Result<HWND>
         let _ = DwmSetWindowAttribute(w, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
         for (what, c) in [(DWMWA_CAPTION_COLOR, back), (DWMWA_TEXT_COLOR, ink)] { let _ = DwmSetWindowAttribute(w, what, &colour(c) as *const _ as _, 4); }
         let e = CreateWindowExW(Default::default(), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WS_VSCROLL | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL) as u32), 0, 0, 0, 0, Some(w), None, Some(inst), None)?;
+        if dark.as_bool() { let _ = SetWindowTheme(e, w!("DarkMode_Explorer"), None); }
         SendMessageW(e, EM_SETLIMITTEXT, Some(WPARAM(0)), None);
         let _ = SetWindowTextW(e, &HSTRING::from(std::fs::read_to_string(path()).unwrap_or_default()));
         OPEN.set(w);

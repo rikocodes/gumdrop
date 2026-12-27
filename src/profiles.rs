@@ -30,8 +30,7 @@ fn read(app: &str, state: &str) -> Vec<Profile> {
         for p in JsonObject::Parse(&HSTRING::from(state))?.GetNamedObject(h!("profile"))?.GetNamedObject(h!("info_cache"))? {
             let folder = p.Key()?.to_string();
             let name = p.Value()?.GetObject()?.GetNamedString(h!("name"))?.to_string();
-            let short: String = folder.chars().filter(char::is_ascii_alphanumeric).collect();
-            v.push(Profile { app: if folder == FIRST { format!("{base}|{exe}") } else { format!("{base}.UserData.{short}|{exe}") }, folder, name });
+            v.push(Profile { app: if folder == FIRST { format!("{base}|{exe}") } else { format!("{base}.UserData.{}|{exe}", short(&folder)) }, folder, name });
         }
         Ok(())
     };
@@ -39,21 +38,28 @@ fn read(app: &str, state: &str) -> Vec<Profile> {
     v.sort_by(|a, b| (a.folder != FIRST, &a.name).cmp(&(b.folder != FIRST, &b.name)));
     v
 }
-fn second(app: &str) -> Option<Profile> { if app.contains(".UserData.") { all(app).into_iter().find(|p| p.app == app) } else { None } }
+fn short(folder: &str) -> String { folder.chars().filter(char::is_ascii_alphanumeric).collect() }
+/// The folder of a second profile, looked up on the disk: a new one is only listed after a while.
+fn second(app: &str) -> Option<String> {
+    let want = app.split_once('|')?.0.split_once(".UserData.")?.1;
+    std::fs::read_dir(home(app)?).ok()?.flatten().filter(|f| f.path().is_dir()).map(|f| f.file_name().to_string_lossy().into_owned()).find(|f| short(f) == want)
+}
 /// What a second profile is called, with its browser.
 pub fn name(app: &str) -> Option<String> {
-    let p = second(app)?;
-    Some(format!("{}, {}", p.name, crate::spaces::name(&all(app).first()?.app)))
+    let folder = second(app)?;
+    let (all, base) = (all(app), format!("{}|{}", app.split(".UserData.").next()?, app.split_once('|')?.1));
+    Some(format!("{}, {}", all.iter().find(|p| p.folder == folder).map_or(&folder, |p| &p.name), crate::spaces::name(&base)))
 }
 /// The icon the browser made for it, with the picture of the profile on it.
 pub fn icon(app: &str) -> Option<PathBuf> {
-    std::fs::read_dir(home(app)?.join(second(app)?.folder)).ok()?.flatten().map(|f| f.path()).find(|f| f.to_string_lossy().ends_with(" Profile.ico"))
+    std::fs::read_dir(home(app)?.join(second(app)?)).ok()?.flatten().map(|f| f.path()).find(|f| f.to_string_lossy().ends_with(" Profile.ico"))
 }
 /// What to start the browser with. The first profile is only asked for by name once another one is pinned; else the browser picks.
 pub fn asks(app: &str) -> Option<String> {
     home(app)?;
     let folder = match second(app) {
-        Some(p) => p.folder,
+        Some(f) => f,
+        None if app.contains(".UserData.") => return None, // its folder is gone
         None if store::load().apps.iter().any(|p| p.app.contains(".UserData.") && home(&p.app) == home(app)) => FIRST.into(),
         None => return None,
     };

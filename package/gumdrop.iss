@@ -35,6 +35,8 @@ Name: "zh"; MessagesFile: "compiler:Default.isl"
 zh.LanguageName=简体中文
 zh.LanguageID=$0804
 zh.LanguageCodePage=936
+zh.DialogFontName=Microsoft YaHei UI
+zh.WelcomeFontName=Microsoft YaHei UI
 
 [Messages]
 SelectTasksLabel2=

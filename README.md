@@ -34,7 +34,8 @@
 It shows what is happening now. Rest on it and it opens.
 
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
-- Timers, notifications and login codes
+- Timers, a stopwatch, notifications and login codes
+- Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
 - Which app is using the microphone or the camera
 - The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go
 - Your week, your next event half an hour before it starts, and your to-dos when they are due
@@ -50,7 +51,7 @@ It shows what is happening now. Rest on it and it opens.
 Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
-- Processor, memory, disk and network
+- Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
 - [Your own widgets](examples/widgets/README.md)
 
 </td>
@@ -68,6 +69,7 @@ Press the Win key and type.
 - Sums, timers and the web
 - To-dos with a time, such as `todo pay rent friday 9am`
 - Text and pictures you copied before, with `clip`
+- Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
 - Type `?` to see every command
 
 </td>
@@ -92,11 +94,12 @@ Open the quick controls and click the arrow beside the volume.
 
 | Part | What you get |
 | :-- | :-- |
-| **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, or to close it. The Recycle Bin can sit at the end. The far corner shows the desktop. |
+| **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |
+| **Languages** | English, Simplified Chinese, Italian and French, for the bar and for what you type in search. It follows Windows, or you choose. |
 
 ### Make it yours
 
@@ -127,10 +130,11 @@ What you make is kept as **Yours** while you try the others.
 The bar itself can change too:
 
 - Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
-- Group the windows of an app, or show names beside the icons
+- Group the windows of an app, show names beside the icons, or let icons grow under the mouse
 - Add a button for virtual desktops, or keep tray icons in the bar
 - Start it with Windows, or not
 - Show seconds, or write times the way your Windows region does
+- Save all your settings to one file, and restore them on this PC or another
 
 ### Shortcuts
 
@@ -187,7 +191,7 @@ To remove it, turn off **Start with Windows**, quit it, run the same line with `
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 
@@ -210,7 +214,7 @@ cargo build --release
 .\target\release\gumdrop.exe
 ```
 
-`package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was. Undo it with `-Remove`.
+`package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was. It also makes Gumdrop its status line when you have none, because only a status line gets to see the limits of your plan. Undo it with `-Remove`.
 
 `cargo test` runs the unit tests. The scripts in `tests` drive the real bar and take pictures of the screen, so look at those pictures before you share them.
 

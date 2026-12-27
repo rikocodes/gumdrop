@@ -1708,7 +1708,7 @@ impl App {
             if n.old { continue }
             if n.code.is_none() && n.sign.is_empty() {
                 if self.focus && !self.rang { self.held_back += 1; continue }
-                if self.settings.has("quiet") || notes::windows_is_quiet() { continue }
+                if self.settings.has("quiet") { continue }
             }
             if !busy { self.show_note(self.notes.len() - 1); }
         }
