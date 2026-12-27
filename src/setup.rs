@@ -1,5 +1,5 @@
 //! The settings window. The bar itself shows what a choice does, so nothing here asks for an OK.
-use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings, words::{f, t, LANGUAGES}};
+use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings, update, words::{f, t, LANGUAGES}};
 use windows::{core::Result, Win32::Foundation::HWND};
 
 pub const WIDTH: f32 = 480.;
@@ -8,21 +8,21 @@ const HEAD: f32 = 60.; // the pages, above what scrolls
 const VIEW: f32 = 480.;
 const LEFT: f32 = 172.; // where the controls start, after their names
 const WHITE: [f32; 3] = [1.; 3];
-pub const PAGES: [&str; 4] = ["Looks", "Pill", "Bar", "Clock, tray"];
+pub const PAGES: [&str; 5] = ["Looks", "Pill", "Bar", "Clock, tray", "About"];
 const SMALL: Font = Font { size: 12., ..TEXT };
 // Names for the things that move.
 pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS: u32 = 5; const ON: u32 = 6; const FILL: u32 = 7; const NEAR: u32 = 8; const SEEN: u32 = 9; const RING: u32 = 10; const PICKED: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language, Copy }
+pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language, Copy, Update, Links, Help }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Choice(usize), Brief(usize), Tray(usize) }
+pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Alone, Choice(usize), Brief(usize), Tray(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
-enum Row { Head(&'static str), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
-impl Row { fn tall(&self) -> f32 { match self { Row::Head(_) => 34., Row::Looks | Row::Skins => 112., Row::Pick(..) => 46., Row::Flip(_, _, note, _) if !note.is_empty() => 52., _ => 42. } } }
+enum Row { Head(&'static str), About(String), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
+impl Row { fn tall(&self) -> f32 { match self { Row::Head(_) => 34., Row::About(_) => 72., Row::Looks | Row::Skins => 112., Row::Pick(..) => 46., Row::Flip(_, _, note, _) if !note.is_empty() => 52., _ => 42. } } }
 
 pub struct Setup {
     pub window: HWND, pub open: Option<usize>, pub at: Option<(i32, i32)>, // its corner on the desktop, once it was moved
@@ -31,10 +31,11 @@ pub struct Setup {
     pub screens: Vec<String>, pub programs: Vec<(String, String, bool)>, pub wall: Palette, pub system: System,
     pub startup: bool, // it opens when you sign in, as Windows had it when this window opened
     pub picture: Option<(ID2D1Bitmap, bool)>, // your own, in the pill
+    pub logo: Option<ID2D1Bitmap>,
 }
 /// The part of a row of choices that belongs to one of them.
 fn share(r: Rect, n: usize, i: usize) -> Rect { let w = (r.right - r.left) / n as f32; rect(r.left + i as f32 * w, r.top, w, r.bottom - r.top) }
-fn pages() -> Rect { rect(PAD + 84., 15., 312., 30.) }
+fn pages() -> Rect { rect(PAD + 84., 15., 328., 30.) }
 fn close() -> Rect { rect(WIDTH - PAD - 30., 15., 30., 30.) }
 fn controls(y: f32) -> Rect { rect(LEFT, y + 8., WIDTH - PAD - LEFT, 30.) }
 const TRACK: (f32, f32) = (LEFT + 8., WIDTH - PAD - 54.);
@@ -69,7 +70,7 @@ pub fn set(set: &mut Settings, s: Slide, v: f32) {
 }
 
 impl Setup {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), startup: false, picture: None } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), startup: false, picture: None, logo: None } }
     pub fn close(&mut self) { *self = Self { page: self.page, picture: self.picture.take(), system: self.system, ..Self::new(self.window) }; }
     pub fn go(&mut self, page: usize) { (self.page, self.top) = (page, 0.); }
     fn rows(&self, s: &Settings) -> Vec<(f32, Row)> {
@@ -109,8 +110,15 @@ impl Setup {
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
                 v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
                 v.push(Row::Flip(Flip::Startup, t("Start with Windows").into(), t("Gumdrop opens by itself when you sign in"), self.startup));
-                v.push(Row::Flip(Flip::Updates, t("Look for updates").into(), t("Asks GitHub a few times a day. You choose when to install"), !s.has(crate::update::OFF)));
+                v.push(Row::Flip(Flip::Updates, t("Look for updates").into(), t("Asks GitHub a few times a day"), !s.has(update::OFF)));
+                if update::installed() && !s.has(update::OFF) { v.push(Row::Flip(Flip::Alone, t("Install updates by itself").into(), t("A day after they come out, while nobody uses the PC"), s.has(update::ALONE))); }
                 v
+            }
+            4 => {
+                let (new, last) = (update::NEW.lock().unwrap().clone(), *update::LAST.lock().unwrap());
+                let state = match (&new, last) { (_, update::Look::Now) => t("Looking for a newer version\u{2026}").into(), (Some(o), _) => f("Gumdrop {} is out", &[&o.version]), (_, update::Look::Done) => t("This is the newest version").into(), (_, update::Look::Failed) => t("GitHub did not answer").into(), _ => t("Not looked for a newer version yet").into() };
+                vec![Row::About(state), Row::Pick(Pick::Update, t("Updates"), words(&[if new.is_none() { t("Check now") } else if update::installed() { t("Install now") } else { t("See it on GitHub") }]), usize::MAX),
+                    Row::Pick(Pick::Links, t("More"), words(&[t("What\u{2019}s new"), "GitHub"]), usize::MAX), Row::Pick(Pick::Help, t("Help"), words(&[t("Report a problem"), t("Licence")]), usize::MAX)]
             }
             _ => {
                 let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
@@ -136,6 +144,7 @@ impl Setup {
             let y = HEAD + y - self.top(s);
             match &row {
                 Row::Head(_) => {}
+                Row::About(state) => v.push((Hit::None, format!("Gumdrop {}, {state}", update::VERSION), rect(PAD - 8., y, WIDTH - PAD * 2. + 16., row.tall()))), // nothing to click, but a screen reader finds it
                 Row::Looks => v.extend(LOOKS.iter().enumerate().map(|(i, (n, l))| (Hit::Look(i), format!("{}{}", f("{}, look", &[&t(n)]), if l.same(&s.look) { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
                 Row::Skins => v.extend(skins(s).iter().enumerate().map(|(i, (n, _, on))| (Hit::Skin(i), format!("{}{}", f("{}, pill style", &[n]), if *on { t(", chosen") } else { "" }), { let c = card(y, i); rect(c.left, c.top, c.right - c.left, 92.) }))),
                 Row::Pick(p, name, all, on) => v.extend(all.iter().enumerate().map(|(i, one)| (Hit::Pick(*p, i), format!("{name}, {one}{}", if i == *on { t(", chosen") } else { "" }), share(controls(y), all.len(), i)))),
@@ -224,6 +233,11 @@ impl Setup {
         let name = |c: &mut Canvas, t: &str, h: f32| c.text(t, rect(PAD + 4., y, LEFT - PAD - 8., h), TEXT, WHITE, 0.95);
         match row {
             Row::Head(t) => c.text(t, rect(PAD + 4., y + 8., WIDTH, 24.), Font { bold: true, ..SMALL }, WHITE, 0.65),
+            Row::About(state) => {
+                if let Some(b) = &self.logo { c.picture(b, rect(PAD + 4., y + 10., 48., 48.), 0., 1.)?; }
+                c.text(&format!("Gumdrop {}", update::VERSION), rect(PAD + 66., y + 10., WIDTH - PAD * 2. - 70., 26.), Font { size: 16., bold: true, ..TEXT }, WHITE, 1.)?;
+                c.text(state, rect(PAD + 66., y + 35., WIDTH - PAD * 2. - 70., 20.), SMALL, WHITE, 0.65)
+            }
             Row::Looks => {
                 let on = LOOKS.iter().position(|l| l.1.same(&s.look));
                 for (i, (n, l)) in LOOKS.iter().enumerate() { self.card(c, pal, y, i, Hit::Look(i), t(n), on == Some(i), |c, r| sample(c, &Look { accent: s.look.accent, ..*l }, self.wall, self.system, r))?; }
@@ -254,7 +268,7 @@ impl Setup {
                 c.text(&says(part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Alone => 5, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);

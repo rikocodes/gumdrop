@@ -18,22 +18,7 @@ function Install($file, $tasks) { (Start-Process $file "/VERYSILENT /SUPPRESSMSG
 function Uninstall { Start-Process "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait; [void](Wait-For 10 { -not (Test-Path $exe) }) }
 function Trusted { @(Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=Gumdrop').Count }
 
-# A GitHub of our own on this machine, with a certificate that only this sandbox trusts.
-$c = New-SelfSignedCertificate -DnsName 'api.github.com', 'github.com' -CertStoreLocation Cert:\LocalMachine\My
-$root = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'; $root.Open('ReadWrite'); $root.Add($c); $root.Close()
-Add-Content "$env:windir\System32\drivers\etc\hosts" "`n127.0.0.1 api.github.com github.com"
-[void](netsh http add sslcert ipport=0.0.0.0:443 certhash=$($c.Thumbprint) appid='{6F0B1C0E-6E0B-4C55-9D0C-3A3B8F6C2D71}')
-function Release($sum) { @{ tag_name = "v$Version"; assets = @(@{ name = 'gumdrop-setup.exe'; digest = "sha256:$sum"; browser_download_url = "https://github.com/rikocodes/gumdrop/releases/download/v$Version/gumdrop-setup.exe" }) } | ConvertTo-Json -Depth 5 | Set-Content "$env:TEMP\release.json" }
-Set-Content "$env:TEMP\server.ps1" @"
-`$l = New-Object Net.HttpListener; `$l.Prefixes.Add('https://+:443/'); `$l.Start()
-while (`$true) {
-  `$q = `$l.GetContext(); Add-Content '$env:TEMP\asked.txt' `$q.Request.Url
-  `$b = [IO.File]::ReadAllBytes(`$(if (`$q.Request.Url.AbsolutePath -like '/repos/*') { '$env:TEMP\release.json' } else { '$New' }))
-  `$q.Response.ContentLength64 = `$b.Length; `$q.Response.OutputStream.Write(`$b, 0, `$b.Length); `$q.Response.Close()
-}
-"@
-$server = Start-Process powershell "-ExecutionPolicy Bypass -File $env:TEMP\server.ps1" -WindowStyle Hidden -PassThru
-function Asked($like) { @(Get-Content "$env:TEMP\asked.txt" -EA 0 | Where-Object { $_ -like $like }).Count }
+. "$PSScriptRoot\github.ps1"
 # What a screen reader can read in the pill.
 function Pill-Says($like) { $h = [W]::FindWindowW('BarIsland', 'Now'); if ($h -eq [IntPtr]::Zero) { return $false }; @([System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $like }).Count -gt 0 }
 function Press-Pill([switch]$Right) {

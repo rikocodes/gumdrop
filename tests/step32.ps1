@@ -41,10 +41,12 @@ if ($Before) {
   $new = Apps $Exe '' 'after-update'; Say "after an update: $($new.Count) of $want" ($new.Count -eq $want)
 }
 $new = Apps $Exe '{"language": "en"}' 'first-start'; Say "at the first start: $($new.Count) of $want" ($new.Count -eq $want)
+function Alone { @(([IO.File]::ReadAllText($file) | ConvertFrom-Json).options) -contains 'auto updates' }
+Say 'new users get updates by themselves' (Alone)
 Say 'in the order of Windows' (($new.name | Where-Object { $_ -like 'Pin *' }) -join ',' -eq (($names | ForEach-Object { "Pin $_" }) -join ','))
 # Somebody took one off that every version had found, and one of the others was missed. Only that one comes back.
 $left = @($new | Where-Object { $_.name -ne "Pin $($names[0])" -and $_.name -ne "Pin $($names[1])" })
 $again = Apps $Exe (@{ language = 'en'; brought = $true; apps = $left } | ConvertTo-Json -Depth 5) 'taken-off'
-Say 'one taken off by hand stays off' ($again.name -notcontains "Pin $($names[0])"); Say 'the missed one arrives' ($again.name -contains "Pin $($names[1])")
+Say 'others only when they choose to' (-not (Alone)); Say 'one taken off by hand stays off' ($again.name -notcontains "Pin $($names[0])"); Say 'the missed one arrives' ($again.name -contains "Pin $($names[1])")
 $again = Apps $Exe (@{ language = 'en'; brought = $true; mended = $true; apps = $left } | ConvertTo-Json -Depth 5) 'later'
 Say 'and that happens once' ($again.Count -eq $left.Count)

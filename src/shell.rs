@@ -179,6 +179,9 @@ pub fn hide_taskbar() {
     for b in taskbars() { unsafe { let _ = ShowWindow(b, SW_HIDE); } }
 }
 /// How the taskbar was before we hid it.
+/// The PC is locked, shows a screen saver or belongs to someone else for now.
+pub fn locked() -> bool { unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_NOT_PRESENT) } }
+
 static BEFORE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Windows remembers this setting, and the watchdog does not live to undo it when the PC shuts down.
 /// Without this the taskbar hides itself after the next sign-in, also when we do not start.
