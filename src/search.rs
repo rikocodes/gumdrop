@@ -18,7 +18,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Open(String), Copy(String), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
-    Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
+    Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -35,7 +35,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(String, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub sure: bool, // sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(String, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -45,7 +45,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, sure: false };
         s.load_apps();
         s
     }
@@ -192,6 +192,8 @@ impl Search {
             if v.is_empty() { v.push(row(if f.is_empty() { "No recent files" } else { "No recent file matches" }.into(), "Windows keeps this list, and can be told not to in its privacy settings", Action::Nothing, "\u{E81C}")); }
         } else if let Some(f) = after(&q, "bar").filter(|f| board::briefs().any(|b| b.1.0.starts_with(&f.to_lowercase()))) {
             v.extend(board::briefs().map(|b| b.1).filter(|b| b.0.starts_with(&f.to_lowercase())).map(|(n, g)| { let on = self.bar.iter().any(|b| b == n); row(format!("{} the {n} in the bar", if on { "Hide" } else { "Show" }), "Next to the clock", Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+        } else if let Some(n) = after(&q, "name folder").filter(|_| self.folder > 0) {
+            v.push(row(if n.is_empty() { "Name the folder after its apps".into() } else { format!("Name the folder {n}") }, if n.is_empty() { "Or type a name" } else { "" }, Action::NameFolder(self.folder, n.into()), "\u{E8B7}"));
         } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
             let old = self.spaces.iter().any(|s| s.eq_ignore_ascii_case(n));
             v.push(row(format!("{} workspace {n}", if old { "Replace" } else { "Save" }), "Remembers which windows are open, and where", Action::SaveSpace(n.into()), "\u{E74E}"));

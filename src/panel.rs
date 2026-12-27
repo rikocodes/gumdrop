@@ -33,7 +33,7 @@ pub struct Panel {
     pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub drag: Hit, pub down: Hit, pub status: Status, pub icons: Vec<Icon>, pub monitor: isize,
     pub page: Page, last: Page, top: f32, // the list slides away while the main page is back already
     pub ask: Option<String>, pub typed: String, pub shown: bool, // the network that wants a password
-    pub languages: Vec<Layout>, pub language: isize, pub more: Vec<More>, pub folder: isize, pub front: HWND, // the window that had the keyboard before this one
+    pub languages: Vec<Layout>, pub language: isize, pub more: Vec<More>, pub folder: isize, pub title: String, pub front: HWND, // the window that had the keyboard before this one
     pub faces: HashMap<isize, ID2D1Bitmap>, // the icons of the apps in the mixer
     pictures: HashMap<usize, ID2D1Bitmap>, // by address of the icon's image
 }
@@ -45,7 +45,7 @@ fn switch() -> Rect { rect(WIDTH - PAD - 48., PAD + 6., 40., 22.) }
 fn back() -> Rect { rect(PAD - 2., PAD, 34., 34.) }
 
 impl Panel {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, more: vec![], folder: 0, front: HWND::default(), faces: HashMap::new(), pictures: HashMap::new() } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, languages: vec![], language: 0, more: vec![], title: String::new(), folder: 0, front: HWND::default(), faces: HashMap::new(), pictures: HashMap::new() } }
     pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.faces.clear(); self.more.clear(); self.folder = 0; self.go(Page::Main); }
     pub fn go(&mut self, p: Page) { self.page = p; if p != Page::Main { self.last = p; self.top = 0.; } self.ask(None); self.hover = Hit::None; }
     pub fn ask(&mut self, name: Option<String>) {
@@ -180,7 +180,7 @@ impl Panel {
         let over = c.motion.to(OVER, 0, (self.hover == Hit::Back) as u8 as f32, TOUCH);
         c.fill(back(), 12., WHITE, 0.12 * over)?;
         c.text("\u{E72B}", back(), Font { size: 13., icons: true, centre: true, bold: false }, WHITE, 0.9)?;
-        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => if self.folder == 0 { "More apps" } else { "Folder" }, _ => "Sound" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
+        c.text(match self.last { Page::Networks => "Wi-Fi", Page::Devices => "Bluetooth", Page::Languages => "Keyboard", Page::Apps => if self.folder == 0 { "More apps" } else { &self.title }, _ => "Sound" }, rect(PAD + 40., PAD, 180., 34.), Font { size: 14., bold: true, ..TEXT }, WHITE, 1.)?;
         if matches!(self.last, Page::Networks | Page::Devices) {
             let (r, on) = (switch(), if self.last == Page::Networks { self.status.wifi } else { self.status.bluetooth } == Some(true));
             let k = c.motion.to(SWITCH, 0, on as u8 as f32, GLIDE);
