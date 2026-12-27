@@ -1,4 +1,4 @@
-# Runs tests in Windows Sandbox: sandbox.ps1 -Exe X -Run "step17;step20;light -Song". Its window is minimised, because one in front hands every move of the mouse inside it on to the real mouse. log.txt lands in -Out, the pictures in a folder there for each test. -Mic lends it the microphone, -Keep leaves it open. It cannot say how fast the bar is on the real PC, and has one screen. The exit code is the number of failures.
+﻿# Runs tests in Windows Sandbox: sandbox.ps1 -Exe X -Run "step17;step20;light -Song". Its window is minimised, because one in front hands every move of the mouse inside it on to the real mouse. log.txt lands in -Out, the pictures in a folder there for each test. -Mic lends it the microphone, -Keep leaves it open. It cannot say how fast the bar is on the real PC, and has one screen. The exit code is the number of failures.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\sandbox", [string]$Run = 'step20', [int]$Minutes = 20, [switch]$Mic, [switch]$Keep)
 if ((wsb list --raw | ConvertFrom-Json).WindowsSandboxEnvironments.Count) { 'a sandbox is open already, and there can be only one'; exit 1 }
 Add-Type @'
@@ -26,7 +26,7 @@ $took = [Diagnostics.Stopwatch]::StartNew()
 foreach ($try in 1..3) {
   $id = (wsb start --raw -c $config | ConvertFrom-Json).Id; if (-not $id) { 'the sandbox does not start'; exit 1 }
   Start-Process wsb "connect --id $id" -WindowStyle Hidden; $t = [Diagnostics.Stopwatch]::StartNew(); $in = $false
-  while (-not $in -and $t.Elapsed.TotalSeconds -lt 45) { $d = [Host]::Down(); if ($d[0] -and $d[0] -eq $d[1]) { $null = wsb exec --id $id -r ExistingLogin -c 'cmd /c exit 0'; $in = $LASTEXITCODE -eq 0 }; Start-Sleep -Milliseconds 50 }
+  while (-not $in -and $t.Elapsed.TotalSeconds -lt 45) { $d = [Host]::Down(); if ($d[0] -and $d[0] -eq $d[1]) { wsb exec --id $id -r ExistingLogin -c 'cmd /c exit 0' *> $null; $in = $LASTEXITCODE -eq 0 }; Start-Sleep -Milliseconds 50 }
   if ($in) { break }; wsb stop --id $id
 }
 if (-not $in) { 'the sandbox never signed in'; exit 1 }
