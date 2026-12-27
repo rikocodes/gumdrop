@@ -90,15 +90,16 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         // The numbers in the bar are slower than on the board: often enough for a glance.
         let numbers = seen && set.bar.iter().any(|b| BRIEF[..4].iter().any(|n| n.0 == b));
         let bar = if numbers { Some(Duration::from_secs(5)) } else if seen && !set.bar.is_empty() { Some(MINUTE) } else { None };
+        // To the minute, but never asleep for long: the clock can change.
+        let until = |minutes: i64| {
+            let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 % 60);
+            Duration::from_secs((minutes.min(15) * 60 - past).max(1) as u64)
+        };
         let meeting = if set.calendars.is_empty() && set.events.is_empty() { None } else {
             let next = out.lock().unwrap().events.iter().filter(|e| !e.all_day && !told.contains(&(e.start, e.title.clone()))).map(|e| e.start - EARLY - calendar::now()).find(|m| *m > -EARLY);
-            Some(MINUTE * next.unwrap_or(15).clamp(0, 15) as u32 + Duration::from_secs(1))
+            Some(until(next.unwrap_or(15)))
         };
-        let todo = set.todos.iter().filter_map(|t| Some((t.alarm()?, t.text.clone()))).filter(|t| !told.contains(t)).map(|t| t.0 - calendar::now()).filter(|m| *m > -DAY).min().map(|m| {
-            // To the minute, but never asleep for long: the clock can change.
-            let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 % 60);
-            Duration::from_secs((m.min(15) * 60 - past).max(1) as u64)
-        });
+        let todo = set.todos.iter().filter_map(|t| Some((t.alarm()?, t.text.clone()))).filter(|t| !told.contains(t)).map(|t| t.0 - calendar::now()).filter(|m| *m > -DAY).min().map(until);
         let wait = if open { Some(Duration::from_secs(2)) } else { bar.into_iter().chain(meeting).chain(todo).min() };
         let (mut look, mut news) = (false, false);
         let got = match wait { Some(w) => match rx.recv_timeout(w) { Ok(c) => Some(c), Err(RecvTimeoutError::Timeout) => None, Err(_) => return }, None => match rx.recv() { Ok(c) => Some(c), Err(_) => return } };

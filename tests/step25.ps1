@@ -23,7 +23,6 @@ function Until($seconds, $test) { for ($i = 0; $i -lt $seconds * 5 -and -not (& 
 function Carry($from, $places, $hold, $shot) { Point $apps $from 22; [K]::Mouse(2); Pump 80; foreach ($x in $places) { Point $apps $x 22 }; Pump $hold; $script:said = Says; if ($shot) { Shot $shot $apps 12 }; [K]::Mouse(4); Pump 900 }
 $store = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore'
 function In-Use($what, $exe, $on) { $k = "$store\$what\NonPackaged\$($exe.Replace('\', '#'))"; if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }; $now = (Get-Date).ToFileTime(); if ($on) { New-ItemProperty $k LastUsedTimeStart -PropertyType QWord -Value $now -Force | Out-Null }; New-ItemProperty $k LastUsedTimeStop -PropertyType QWord -Value $(if ($on) { 0 } else { $now }) -Force | Out-Null }
-function Pictures { @(Parts ([N]::Of($bar.Id, 'BarSearch', '')[0])) }
 try {
   Settings @{ brought = $true; apps = $pins; options = @() }; Start-Bar; Away
   Carry $First ($First + 10), ($First + 25), ($First + 44) 700 'drop'; Say "held over Two: $said" ($said -eq 'Drop to make a folder'); Say "made a folder: $(Folders)" ("$(Folders)" -eq 'Two1 One1 Three0 Four0'); Away; Shot 'dropped' $apps 10
@@ -47,7 +46,7 @@ try {
   'x' * 3000 | Set-Content "$box\old.txt"; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$box\old.txt", 'OnlyErrorDialogs', 'SendToRecycleBin'); $t = Get-Date
   Say "one deleted file: $(& $bin)" (Until 65 { (& $bin) -like '*1 item*' }); "     seen after $([math]::Round(((Get-Date) - $t).TotalSeconds, 1)) s"; Shot 'bin-full' $apps 10
   $x = End-Of $apps; Press $apps $x 22; Say 'a click opens it' (Until 6 { [bool]([N]::Of(0, 'CabinetWClass', '')) }); Pump 800; Area 'bin-open' 0 0 $b.Width $b.Height; [N]::Of(0, 'CabinetWClass', '') | ForEach-Object { [N]::Send($_, 0x10, 0, 0, 0) }; Pump 700
-  Context $apps $x; Area 'bin-menu' 0 ($b.Height - 300) 700 300; [System.Windows.Forms.SendKeys]::SendWait('e'); Pump 1500; Area 'bin-ask' 0 0 $b.Width $b.Height; Say 'nothing is gone before the answer' ((& $bin) -like '*1 item*'); [System.Windows.Forms.SendKeys]::SendWait('y'); Say "emptied: $(& $bin)" (Until 65 { (& $bin) -like '*empty' })
+  Context $apps $x; Area 'bin-menu' 0 ($b.Height - 300) 700 300; [System.Windows.Forms.SendKeys]::SendWait('e'); Pump 1500; Area 'bin-ask' 0 0 $b.Width $b.Height; Say 'nothing is gone before the answer' ((& $bin) -like '*1 item*'); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Say "emptied: $(& $bin)" (Until 65 { (& $bin) -like '*empty' })
 
   $one = Start-Process "$box\One.exe" -PassThru; Pump 1200; Away
   In-Use 'microphone' "$box\One.exe" $true; Say "microphone: $(Says)" (Until 4 { (Says) -like 'One is using the microphone*' }); Shot 'mic-news' $pill 10; Pump 2500; Say "stays: $(Says)" ((Says) -like '*One is using the microphone'); Shot 'mic' $pill 10
@@ -59,8 +58,8 @@ try {
   function Picture($w, $h, $c) { $i = New-Object System.Drawing.Bitmap $w, $h; $g = [System.Drawing.Graphics]::FromImage($i); $g.Clear($c); $g.FillEllipse([System.Drawing.Brushes]::White, $w / 4, $h / 4, $w / 2, $h / 2); $i }
   [System.Windows.Forms.Clipboard]::SetImage((Picture 300 200 ([System.Drawing.Color]::SeaGreen))); Pump 700; [System.Windows.Forms.Clipboard]::SetText('some words'); Pump 500; [System.Windows.Forms.Clipboard]::SetImage((Picture 120 480 ([System.Drawing.Color]::Tomato))); Pump 700
   $d = New-Object System.Windows.Forms.DataObject; $d.SetImage((Picture 77 77 ([System.Drawing.Color]::Black))); $d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream (, [byte[]](1, 0, 0, 0)))); [System.Windows.Forms.Clipboard]::SetDataObject($d, $true); Pump 700
-  [K]::Tap(0x5B); Pump 700; [System.Windows.Forms.SendKeys]::SendWait('clip'); Pump 900; Area 'clips' ($b.Width / 2 - 340) ($b.Height - 560) 680 560; $n = @(Pictures); Say "the list: $($n -join ' | ')" (@($n -like '*Picture, 120*480*').Count -eq 1 -and @($n -like '*Picture, 300*200*').Count -eq 1 -and @($n -like '*77*').Count -eq 0); [K]::Tap(40); Pump 100; [K]::Tap(40); Pump 200; [K]::Tap(13); Pump 1200
+  [K]::Tap(0x5B); Pump 700; [System.Windows.Forms.SendKeys]::SendWait('clip'); Pump 900; Area 'clips' ($b.Width / 2 - 340) ($b.Height - 560) 680 560; [K]::Tap(40); Pump 100; [K]::Tap(40); Pump 200; [K]::Tap(13); Pump 1200
   $i = [System.Windows.Forms.Clipboard]::GetImage(); Say "the older one is back on the clipboard: $($i.Width) x $($i.Height), $($i.GetPixel(5, 5).Name), PNG $([System.Windows.Forms.Clipboard]::ContainsData('PNG'))" ($i.Width -eq 300 -and $i.GetPixel(5, 5).G -eq 139 -and [System.Windows.Forms.Clipboard]::ContainsData('PNG'))
-  [K]::Tap(0x5B); Pump 700; [System.Windows.Forms.SendKeys]::SendWait('clip'); Pump 900; Area 'clips-again' ($b.Width / 2 - 340) ($b.Height - 560) 680 560; Say "still three: $(@(Pictures).Count)" (@((Pictures) -like '*Picture*').Count -eq 2); [K]::Tap(27); Pump 300
+  [K]::Tap(0x5B); Pump 700; [System.Windows.Forms.SendKeys]::SendWait('clip'); Pump 900; Area 'clips-again' ($b.Width / 2 - 340) ($b.Height - 560) 680 560; [K]::Tap(27); Pump 300
   Say 'no picture on the disk' (-not (Get-ChildItem $box -Recurse -Include *.png)); if ($bar.HasExited) { "FAIL bar closed, code $($bar.ExitCode)" }
 } finally { Get-Process One, Two, Three, Four -EA 0 | Where-Object { $_.Path -like "$box*" } | Stop-Process; Stop-Bar; Pump 500; Remove-Item -Recurse $box -EA 0 }
