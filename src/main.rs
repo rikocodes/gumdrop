@@ -2324,6 +2324,7 @@ impl App {
             Pick(Pick::Picture, _) => self.settings.skin.picture.clear(),
             Pick(Pick::Fit, i) => self.settings.skin.fit = skin::FITS[i].0,
             Flip(Flip::Depth) => look.flat ^= true,
+            Flip(Flip::Blur) => look.blur ^= true,
             Pick(Pick::Edge, i) => self.stand(store::EDGES[i].0),
             Pick(Pick::Screen, i) => { let n = i.checked_sub(1).and_then(|i| self.setup.screens.get(i).cloned()); self.only_on(n.unwrap_or_default()) }
             Pick(Pick::Size, i) => self.resize(SIZES[i].0),

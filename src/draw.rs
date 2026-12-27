@@ -10,7 +10,7 @@ pub struct Canvas {
     pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, ground: Option<Ground>, stood: Vec<(HWND, Key)>, up: Option<(Rc<Image>, ID2D1Bitmap)>, rims: Vec<(Rect, f32, [[f32; 3]; 2])>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
     pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
-    pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, // what white stands for on the plate that is being drawn, and how round and see-through the look is, from 0 to 1
+    pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, blur: bool, bare: f32, // what white stands for on the plate that is being drawn, how round and see-through the look is, from 0 to 1, whether that is frosted, and how much words need a shadow because of it
     frost: Frost, pub panes: Vec<Pane>, // where the last picture has glass
 }
 /// What the shaders add to a finished picture: a pattern, clouds of colour with their strength, how far an arrival has come and what it looks like, and sound bars at a place. In units.
@@ -21,7 +21,7 @@ struct Unlit { window: HWND, at: RECT, outline: Shape, spare: Shape, scale: f32,
 struct Layers { window: HWND, at: RECT, key: Key, under: Vec<u8>, moving: Option<(skin::Weave, Vec<u8>)> }
 /// What a plate looks like. Another one has to be drawn.
 #[derive(Clone, PartialEq)]
-struct Key { size: (i32, i32), scale: f32, place: [f32; 4], radius: f32, look: (f32, f32, bool), pal: Palette, skin: skin::Skin, picture: usize, of: (u32, u32) }
+struct Key { size: (i32, i32), scale: f32, place: [f32; 4], radius: f32, look: (f32, f32, bool, bool), pal: Palette, skin: skin::Skin, picture: usize, of: (u32, u32) }
 /// What the words that are being drawn will lie on: something kept, or something new that is kept from now on.
 enum Ground { Kept(Option<Rc<Image>>), New { key: Key, under: Vec<u8>, moving: Option<(Rc<Image>, bool)> } }
 #[derive(Clone, Copy, PartialEq)]
@@ -45,7 +45,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., blur: true, bare: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -67,7 +67,11 @@ impl Canvas {
         self.motion.window = h.0 as isize;
         self.last = (r, scale);
         self.round = self.motion.to(ROUND, 0, self.look.corners as f32 / 100., GLIDE).clamp(0., 1.);
-        self.clear = self.motion.to(CLEAR, 0, self.look.clear as f32 / 100., GLIDE).clamp(0., 1.);
+        // Only the bar itself can be all clear. Windows that open hold more words, so they stay frosted and never lose their ground.
+        let bar = edge == crate::LIP;
+        self.clear = self.motion.to(CLEAR, 0, self.look.clear.min(if bar { 100 } else { look::CLEAR }) as f32 / 100., GLIDE).clamp(0., 1.);
+        self.blur = self.look.blur || !bar;
+        self.bare = if self.blur { self.thin() } else { (self.clear / 0.4).min(1.) };
         let size = SIZE { cx: r.right - r.left, cy: r.bottom - r.top };
         self.resize(self.size.cx.max(size.cx), self.size.cy.max(size.cy))?;
         unsafe {
@@ -100,6 +104,12 @@ impl Canvas {
                     self.layers.push(l);
                 }
             }
+            // Over a picture the words have a shadow of their own.
+            if self.bare > 0.01 && !self.shadow {
+                let (panes, pale, k) = (self.panes.clone(), self.ink != WHITE, self.bare);
+                let mut p = self.pixels(r);
+                for a in panes { shade::halo(&mut p, Shape { l: a.x, t: a.y, r: a.x + a.w, b: a.y + a.h, radius: a.radius }, scale, k, pale); }
+            }
             self.shine(h, r, scale, e as f32, after);
             if self.hold { return Ok(()) }
             // A window with live thumbnails cannot be see-through, so it gets a plain copy.
@@ -112,10 +122,12 @@ impl Canvas {
             }
             self.show(h, r)?;
             let fade = self.fade;
-            self.frost.set(h, &self.panes.iter().map(|p| Pane { a: p.a * fade, ..*p }).collect::<Vec<_>>());
+            self.frost.set(h, &self.panes.iter().filter(|_| self.blur).map(|p| Pane { a: p.a * fade, ..*p }).collect::<Vec<_>>());
             Ok(())
         }
     }
+    /// How far past the point where a plate still carries its words, from 0 to 1.
+    fn thin(&self) -> f32 { let most = look::CLEAR as f32 / 100.; ((self.clear - most) / (1. - most)).max(0.) }
     /// The blur behind a plate. It ends just inside the rim, so none of it sticks out.
     fn pane(&mut self, r: Rect, radius: f32) {
         let ((zoom, x, y), s) = (self.view, self.last.1);
@@ -191,7 +203,7 @@ impl Canvas {
     /// A plate that words and buttons lie on, with your picture on it: a `frame` when it moves. While it stands still it is drawn only once.
     pub fn ground(&mut self, r: Rect, radius: f32, edge: f32, pal: Palette, picture: Option<&(ID2D1Bitmap, bool)>, frame: Option<Rc<Image>>, skin: &skin::Skin) -> Result<()> {
         let (window, (at, scale)) = (HWND(self.motion.window as _), self.last);
-        let key = Key { size: (at.right - at.left, at.bottom - at.top), scale, place: [r.left, r.top, r.right, r.bottom], radius, look: (self.round, self.clear, self.look.flat), pal, skin: skin.clone(),
+        let key = Key { size: (at.right - at.left, at.bottom - at.top), scale, place: [r.left, r.top, r.right, r.bottom], radius, look: (self.round, self.clear, self.look.flat, self.blur), pal, skin: skin.clone(),
             picture: if frame.is_some() { 1 } else { picture.map_or(0, |p| p.0.as_raw() as usize) }, of: frame.as_ref().map_or((0, 0), |f| (f.w, f.h)) };
         if self.layers.iter().any(|l| l.window == window && l.key == key) {
             // As if the plate had been drawn.
@@ -363,7 +375,7 @@ impl Canvas {
     pub fn text(&mut self, s: &str, r: Rect, f: Font, c: [f32; 3], a: f32) -> Result<()> {
         // On a picture the words are less grey and get a thin shadow, so they stay readable without darkening the picture much.
         let on = self.shadow && c == WHITE;
-        let a = if on { a.max(0.).sqrt() } else { a };
+        let a = if on { a.max(0.).sqrt() } else if c == WHITE { mix(a, a.max(0.).powf(0.25), self.bare) } else { a };
         let (t, b) = (self.format(f)?, self.brush(c, a)?);
         let s: Vec<u16> = s.encode_utf16().collect();
         if on {
@@ -423,7 +435,9 @@ impl Canvas {
     pub fn plate(&mut self, r: Rect, radius: f32, edge: f32, pal: Palette) -> Result<()> {
         self.on(pal);
         let (radius, light, flat) = (radius * self.round, self.ink != WHITE, self.look.flat);
-        let dark = if flat || light { 0.18 } else { 0.30 };
+        // Clear glass without frost loses its shadow and rim too, until only what lies on it is left.
+        let edges = if self.blur { 1. } else { 1. - self.thin() };
+        let dark = if flat || light { 0.18 } else { 0.30 } * edges;
         let round = |r: Rect, k: f32| D2D1_ROUNDED_RECT { rect: Rect { left: r.left - k, top: r.top - k, right: r.right + k, bottom: r.bottom + k }, radiusX: radius + k, radiusY: radius + k };
         let drop = edge * 0.2;
         let below = Rect { top: r.top + drop, bottom: r.bottom + drop, ..r };
@@ -437,7 +451,7 @@ impl Canvas {
             let line = |a: &ID2D1GradientStopCollection| self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: point(0., r.top), endPoint: point(0., r.bottom) }, None, a);
             self.rt.FillRoundedRectangle(&round(r, 0.), &line(&self.stops(&[(0., pal.back.map(|c| c + if flat || light { 0. } else { 0.045 }), 1. - self.clear), (1., pal.back, 1. - self.clear)])?)?);
             let rim = round(r, -0.5);
-            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.25 * self.clear), (0.5, WHITE, 0.07 + 0.15 * self.clear), (1., WHITE, 0.05 + 0.15 * self.clear)] })?)?, 1., None);
+            self.rt.DrawRoundedRectangle(&rim, &line(&self.stops(&if light { [(0., [0.; 3], 0.06), (0.5, [0.; 3], 0.08), (1., [0.; 3], 0.14)] } else { [(0., WHITE, 0.20 + 0.25 * self.clear), (0.5, WHITE, 0.07 + 0.15 * self.clear), (1., WHITE, 0.05 + 0.15 * self.clear)] }.map(|(at, c, a)| (at, c, a * edges)))?)?, 1., None);
         }
         Ok(())
     }

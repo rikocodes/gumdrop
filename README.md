@@ -112,7 +112,7 @@ Right-click the bar and choose **Settings**, or type "Gumdrop settings" in searc
 - Start from a ready-made look: Gumdrop, Glass, Paper, Ink or Candy
 - Go dark, light, or the same as Windows
 - Take the colour from your wallpaper, from Windows, or pick your own
-- Choose how much frosted glass and how round the corners are
+- Choose how see-through the bar is, up to nothing but its icons and words, with or without frosted glass, and how round the corners are
 
 <p align="center">
   <img src="docs/styles.png" alt="The Pill page of the settings, beside three pills playing a song: one with dots, one with threads and one with stripes">

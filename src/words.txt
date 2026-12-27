@@ -149,8 +149,10 @@ My own | 自定义 | Mio | Perso
 My colour | 我的颜色 | Il mio colore | Ma couleur
 How strong | 强度 | Intensità | Intensité
 Background tint | 背景色调 | Tinta dello sfondo | Teinte du fond
+Transparency | 透明度 | Trasparenza | Transparence
 Frosted glass | 磨砂玻璃 | Vetro smerigliato | Verre dépoli
 Round corners | 圆角 | Angoli tondi | Coins arrondis
+Blurs what is behind the bar. Windows that open always are | 模糊任务栏后面的内容。打开的窗口始终模糊 | Sfoca ciò che sta dietro la barra. Le finestre aperte lo sono sempre | Floute ce qui est derrière la barre. Les fenêtres ouvertes le sont toujours
 Depth and glow | 立体感与光晕 | Profondità e bagliore | Relief et lueur
 Deeper shadows, and the colours of the song in the pill | 更深的阴影，胶囊显示歌曲的颜色 | Ombre più profonde e i colori del brano nella pillola | Ombres plus fortes, et les couleurs du morceau dans la pilule
 Pattern | 图案 | Motivo | Motif
