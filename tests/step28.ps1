@@ -38,7 +38,7 @@ function Case($name, $size, $more = @(), $edge = 'bottom', $language = 'en', $fe
   # The mouse goes along both islands, so everything that grows or speaks has its turn.
   foreach ($i in $a, $c) { $n = 14; foreach ($j in 0..$n) { if ($side) { Point (($i.L + $i.R) / 2) ($i.T + 8 + ($i.B - $i.T - 16) * $j / $n) } else { Point ($i.L + 8 + ($i.R - $i.L - 16) * $j / $n) (($i.T + $i.B) / 2) }; Pump 170; $now = (Gaps $side | Measure-Object -Minimum).Minimum; if ($now -lt $worst) { $worst = $now; if ($now -lt 5) { Area "$name-worst" 0 0 $b.Width $b.Height } } } }
   Say "$name, $units units: $($g -join ' and ') beside the pill, $worst at the least under the mouse" ($worst -ge 5)
-  if (-not $side) { $p = Isle 1; Point (($p.L + $p.R) / 2) (($p.T + $p.B) / 2); Pump 1100; $p = Isle 1; $g = @([Math]::Round(($p.L - (Isle 0).R) / $a.K), [Math]::Round(((Isle 2).L - $p.R) / $a.K)); Area "$name-open" 0 0 $b.Width $b.Height; Say "  open, $($g -join ' and ') beside it" ($p.B - $p.T -gt 200 -and ($g | Measure-Object -Minimum).Minimum -ge 5) }
+  if (-not $side) { Point ($b.Width / 2) 200; Pump 500; $p = Isle 1; Point (($p.L + $p.R) / 2) (($p.T + $p.B) / 2); Pump 1100; $p = Isle 1; $g = @([Math]::Round(($p.L - (Isle 0).R) / $a.K), [Math]::Round(((Isle 2).L - $p.R) / $a.K)); Area "$name-open" 0 0 $b.Width $b.Height; Say "  open, $($g -join ' and ') beside it" ($p.B - $p.T -gt 150 * $a.K -and ($g | Measure-Object -Minimum).Minimum -ge 5) }
   Stop-Bar
 }
 try {
