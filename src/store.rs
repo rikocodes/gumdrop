@@ -17,7 +17,7 @@ impl Edge {
 }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Settings {
-    pub city: String, pub calendars: Vec<String>, pub clocks: Vec<String>, pub todos: Vec<(String, bool)>,
+    pub city: String, pub calendars: Vec<String>, pub clocks: Vec<String>, pub todos: Vec<Todo>,
     pub pins: Vec<String>, pub spaces: Vec<Space>,
     /// Apps pinned to the bar, cards kept in the bar, events typed in search, files dropped on the pill.
     pub apps: Vec<Pin>, pub bar: Vec<String>, pub events: Vec<Typed>, pub stash: Vec<String>,
@@ -53,6 +53,13 @@ impl Typed {
         let day = days(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY;
         Some(match (n(11, 13), n(14, 16)) { (Some(h), Some(m)) => Self { title, at: day + h * 60 + m, all_day: false }, _ => Self { title, at: day, all_day: true } })
     }
+}
+/// `due` is a time like the one of an event, and whether it means the whole day.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Todo { pub text: String, pub done: bool, pub due: Option<(i64, bool)> }
+impl Todo {
+    /// When it asks for attention: on time, or at 9 in the morning of its day.
+    pub fn alarm(&self) -> Option<i64> { self.due.filter(|_| !self.done).map(|(at, all_day)| at + if all_day { 9 * 60 } else { 0 }) }
 }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Space { pub name: String, pub windows: Vec<Placed> }
@@ -126,7 +133,7 @@ fn parse(t: &str) -> Result<Settings> {
         skin: o.GetNamedObject(h!("pill")).map(|l| skin(&l)).unwrap_or_default(), mine: o.GetNamedObject(h!("mine")).ok().map(|l| skin(&l)),
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name"), folder: number(a, "folder") as u32 }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
-        todos: objects(&o, "todos").iter().map(|t| (text(t, "text"), t.GetNamedBoolean(h!("done")).unwrap_or(false))).collect(),
+        todos: objects(&o, "todos").iter().map(|t| Todo { text: text(t, "text"), done: t.GetNamedBoolean(h!("done")).unwrap_or(false), due: Typed::read(String::new(), &text(t, "due")).map(|d| (d.at, d.all_day)) }).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
             let n: Vec<i32> = list(w, "at").iter().filter_map(|v| Some(v.GetNumber().ok()? as i32)).collect();
             Placed { app: text(w, "app"), title: text(w, "title"), show: number(w, "show") as u32, at: n.try_into().unwrap_or_default() }
@@ -148,7 +155,7 @@ impl Settings {
     fn json(&self) -> String {
         let q = |s: &str| JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into());
         let all = |v: &[String]| v.iter().map(|s| format!("\n    {}", q(s))).collect::<Vec<_>>().join(",");
-        let todos: Vec<_> = self.todos.iter().map(|t| format!("\n    {{\"text\": {}, \"done\": {}}}", q(&t.0), t.1)).collect();
+        let todos: Vec<_> = self.todos.iter().map(|t| format!("\n    {{\"text\": {}, \"done\": {}{}}}", q(&t.text), t.done, t.due.map_or(String::new(), |(at, all_day)| format!(", \"due\": {}", q(&Typed { at, all_day, ..Default::default() }.when()))))).collect();
         let spaces: Vec<_> = self.spaces.iter().map(|s| {
             let w: Vec<_> = s.windows.iter().map(|w| format!("\n      {{\"app\": {}, \"title\": {}, \"show\": {}, \"at\": {:?}}}", q(&w.app), q(&w.title), w.show, w.at)).collect();
             format!("\n    {{\"name\": {}, \"windows\": [{}]}}", q(&s.name), w.join(","))
@@ -181,7 +188,7 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test] fn round_trip() {
-        let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![("a\nb\\".into(), true)], pins: vec!["é\u{1F600}".into()],
+        let s = Settings { city: "Forlì \"x\"".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![Todo { text: "a\nb\\".into(), done: true, due: None }, Todo { text: "Rent".into(), done: false, due: Some((days(2027, 1, 1) * DAY + 540, false)) }, Todo { text: "Cake".into(), done: false, due: Some((days(2027, 1, 2) * DAY, true)) }], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, everywhere: true, edge: Edge::Left, screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
@@ -191,6 +198,7 @@ mod tests {
         assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));
         assert_eq!(parse(r##"{"look": {"mode": "loud", "accent": "#12", "clear": 900, "corners": -5}}"##).unwrap().look, Look { clear: look::CLEAR, corners: 0, ..Default::default() });
         assert_eq!(parse(r##"{"pill": {"pattern": "loud", "much": 900, "speed": -5, "accent": "red", "ground": [720], "fit": 3}}"##).unwrap().skin, Skin { much: 100, speed: 0, ..Default::default() });
+        assert_eq!(parse(r#"{"todos": [{"text": "a", "done": false, "due": "soon"}]}"#).unwrap().todos, [Todo { text: "a".into(), ..Default::default() }]);
         assert!(parse("{\"city\":").is_err());
     }
 }

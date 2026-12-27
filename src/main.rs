@@ -1172,7 +1172,7 @@ impl App {
             Hit::Status => self.toggle_panel(h, panel::Page::Main),
             Hit::Desktop => shell::toggle_desktop(),
             Hit::Clock | Hit::Number(_) => self.toggle_board(h),
-            Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.1 ^= true; self.saved(); self.say(); } }
+            Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.done ^= true; self.saved(); self.say(); } }
             Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell("That file is gone".into()); } },
             Hit::Row(r) => self.use_row(h, r),
             Hit::Previous => { let _ = self.send.send(Cmd::Previous); }
@@ -1432,13 +1432,15 @@ impl App {
             13 => {
                 let (t, now) = (std::mem::take(t).trim().to_string(), calendar::now());
                 if t.is_empty() { return }
-                match ask::event(&t, now) {
+                // "todo pay rent 9am" is a to-do with a time, and without the word it is an event.
+                let own = search::after(&t, "todo").filter(|t| !t.is_empty());
+                match ask::event(own.unwrap_or(&t), now) {
                     Some((title, mut at, all_day)) => {
                         // Without a day of its own it belongs to the day that is picked.
                         if self.day.day != now.div_euclid(calendar::DAY) && matches!(at.div_euclid(calendar::DAY) - now.div_euclid(calendar::DAY), 0 | 1) && !all_day { at = self.day.day * calendar::DAY + at.rem_euclid(calendar::DAY); }
-                        self.add_event(title, at, all_day);
+                        if own.is_some() { self.settings.todos.push(store::Todo { text: title, done: false, due: Some((at, all_day)) }); self.saved(); } else { self.add_event(title, at, all_day); }
                     }
-                    None => { self.settings.todos.push((t, false)); self.saved(); }
+                    None => { self.settings.todos.push(store::Todo { text: own.unwrap_or(&t).into(), ..Default::default() }); self.saved(); }
                 }
                 self.day.left(&self.settings);
             }
@@ -1898,7 +1900,7 @@ impl App {
             Clock(i) if right => { self.settings.clocks.remove(i); self.saved(); }
             Event(i) if right => { self.settings.events.remove(i); self.saved(); }
             _ if right => return,
-            Todo(i) => { self.settings.todos[i].1 ^= true; self.saved(); }
+            Todo(i) => { self.settings.todos[i].done ^= true; self.saved(); }
             Keep(p) => { let Some(n) = self.board.name(p) else { return }; self.toggle_number(n) }
             Month(n) => self.board.month(n),
             Day(d) => self.board.day = d,
@@ -2203,7 +2205,7 @@ impl App {
             search::Action::Timer(d) => self.start_timer(*d),
             search::Action::Focus(d) => self.start_focus(*d),
             search::Action::StopTimer => self.stop_timer(),
-            search::Action::Todo(t) => { self.settings.todos.push((t.clone(), false)); self.saved(); }
+            search::Action::Todo(t) => { self.settings.todos.push(t.clone()); self.saved(); }
             search::Action::Weather(c) => { self.settings.city = c.clone(); self.saved(); }
             search::Action::Calendar(l) => { let c = &mut self.settings.calendars; if l.is_empty() { c.clear() } else if !c.contains(l) { c.push(l.clone()) } self.saved(); }
             search::Action::Clock(z) => { let c = &mut self.settings.clocks; if !c.contains(z) { c.insert(0, z.clone()); c.truncate(3); } self.saved(); }

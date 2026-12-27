@@ -94,7 +94,12 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             let next = out.lock().unwrap().events.iter().filter(|e| !e.all_day && !told.contains(&(e.start, e.title.clone()))).map(|e| e.start - EARLY - calendar::now()).find(|m| *m > -EARLY);
             Some(MINUTE * next.unwrap_or(15).clamp(0, 15) as u32 + Duration::from_secs(1))
         };
-        let wait = if open { Some(Duration::from_secs(2)) } else { bar.into_iter().chain(meeting).min() };
+        let todo = set.todos.iter().filter_map(|t| Some((t.alarm()?, t.text.clone()))).filter(|t| !told.contains(t)).map(|t| t.0 - calendar::now()).filter(|m| *m > -DAY).min().map(|m| {
+            // To the minute, but never asleep for long: the clock can change.
+            let past = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 % 60);
+            Duration::from_secs((m.min(15) * 60 - past).max(1) as u64)
+        });
+        let wait = if open { Some(Duration::from_secs(2)) } else { bar.into_iter().chain(meeting).chain(todo).min() };
         let (mut look, mut news) = (false, false);
         let got = match wait { Some(w) => match rx.recv_timeout(w) { Ok(c) => Some(c), Err(RecvTimeoutError::Timeout) => None, Err(_) => return }, None => match rx.recv() { Ok(c) => Some(c), Err(_) => return } };
         let tick = got.is_none();
@@ -107,6 +112,8 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
                 if s.city != set.city { last.remove("weather"); out.lock().unwrap().weather = Card::default(); }
                 if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
                 if s.events != set.events { read_on = 0; }
+                // One that is added after its time has nothing to announce.
+                told.extend(s.todos.iter().filter(|t| !set.todos.contains(t)).filter_map(|t| Some((t.alarm().filter(|a| *a <= calendar::now())?, t.text.clone()))));
                 set = s;
             }
             Some(Cmd::Weather(c)) => out.lock().unwrap().weather = c,
@@ -148,8 +155,17 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         let now = calendar::now();
         let soon: Vec<Event> = out.lock().unwrap().events.iter().filter(|e| !e.all_day && (0..=EARLY).contains(&(e.start - now))).cloned().collect();
         for e in soon { if told.insert((e.start, e.title.clone())) { tell(Note { title: e.title.clone(), body: format!("starts at {}", hour(e.start)), sign: "\u{E787}", ..Default::default() }); } }
+        for t in &set.todos { if let Some(a) = t.alarm().filter(|a| (now - DAY + 1..=now).contains(a)) { if told.insert((a, t.text.clone())) { tell(Note { title: t.text.clone(), body: if t.due.is_some_and(|d| d.1) { "is for today".into() } else { "is due now".into() }, sign: "\u{E73A}", ..Default::default() }); } } }
         told.retain(|t| t.0 > now - DAY);
     }
+}
+/// Draws when a to-do is due at the end of its row. How much of the row that takes.
+pub fn due_at_end(c: &mut Canvas, due: Option<(i64, bool)>, done: bool, b: &Rect) -> Result<f32> {
+    let Some((at, all_day)) = due.filter(|_| !done) else { return Ok(0.) };
+    let ((t, late), small) = (crate::ask::due(at, all_day, calendar::now()), Font { size: 12., ..TEXT });
+    let w = c.width(&t, small) + 4.;
+    c.text(&t, rect(b.right - 6. - w, b.top, w, b.bottom - b.top), small, if late { [1., 0.62, 0.2] } else { WHITE }, if late { 1. } else { 0.65 })?;
+    Ok(w + 10.)
 }
 fn hour(t: i64) -> String { crate::clock::at(t.rem_euclid(DAY)) }
 
@@ -429,7 +445,7 @@ impl Board {
                     let hint = if more > 0 { format!("{more} more") } else if matches!(self.hover, Hit::Todo(_)) { "Right-click removes".into() } else { String::new() };
                     c.text(&hint, rect(r.right - 132., r.top + 8., 124., 20.), small, WHITE, 0.6)?;
                     c.glow(ROW, match self.hover { Hit::Todo(i) if i < s.todos.len() => Some(Self::row(&r, i)), _ => None }, 8., WHITE, 0.08)?;
-                    for (i, (t, done)) in s.todos.iter().take(TODOS).enumerate() {
+                    for (i, store::Todo { text: t, done, due }) in s.todos.iter().take(TODOS).enumerate() {
                         let b = Self::row(&r, i);
                         // The tick springs in, then a line runs through the words.
                         let k = c.motion.to(TICK, t.as_ptr() as isize, *done as u8 as f32, if *done { POP } else { TOUCH });
@@ -437,8 +453,9 @@ impl Board {
                         c.fill(rect(b.left + 8., b.top + 6., 16., 16.), 5., WHITE, 0.16)?;
                         if k > 0.02 { c.moved(k, mid, (0., 0.), 1., |c| { c.fill(rect(b.left + 8., b.top + 6., 16., 16.), 5., pal.accent, 1.)?; c.text("\u{E73E}", rect(b.left + 8., b.top + 6., 16., 16.), icons(10.), pal.back, 1.) })?; }
                         let line = c.motion.to(STRIKE, t.as_ptr() as isize, *done as u8 as f32, FOLD);
-                        c.text(t, rect(b.left + 34., b.top, b.right - b.left - 40., 28.), TEXT, WHITE, 1. - 0.55 * line)?;
-                        if line > 0.01 { let w = c.width(t, TEXT).min(b.right - b.left - 40.); c.fill(rect(b.left + 34., b.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
+                        let room = b.right - b.left - 40. - due_at_end(c, *due, *done, &b)?;
+                        c.text(t, rect(b.left + 34., b.top, room, 28.), TEXT, WHITE, 1. - 0.55 * line)?;
+                        if line > 0.01 { let w = c.width(t, TEXT).min(room); c.fill(rect(b.left + 34., b.top + 14., w * line, 1.), 0.5, WHITE, 0.45)?; }
                     }
                 }
                 Part::Month => {
@@ -516,7 +533,7 @@ mod tests {
         assert_eq!(civil(b.day), (2026, 2, 28));
         b.month(-14);
         assert_eq!(civil(b.day), (2024, 12, 28));
-        let s = Settings { todos: vec![("a".into(), false)], ..Default::default() };
+        let s = Settings { todos: vec![store::Todo { text: "a".into(), ..Default::default() }], ..Default::default() };
         let (parts, _) = b.parts(&s);
         let r = parts.iter().find(|p| p.0 == Part::Month).unwrap().1;
         let (first, at) = b.grid(&r);

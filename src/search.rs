@@ -1,5 +1,5 @@
 //! The search box: apps, files, settings, sums and timers. Before you type it is the start panel: pinned apps, every app, and turning the PC off.
-use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::Pin};
+use crate::{ask, board, calendar, clip, draw::*, image::{Image, Palette}, motion::{GLIDE, TOUCH}, shell, store::{self, Pin}};
 use std::{collections::HashMap, sync::{mpsc::*, Arc, Mutex}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspendState, Shutdown::LockWorkStation, Variant::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
@@ -18,7 +18,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Open(String), Copy(String), Timer(Duration), Focus(Duration), StopTimer, Type(&'static str), Nothing,
-    Todo(String), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
+    Todo(store::Todo), Weather(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String),
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -165,7 +165,8 @@ impl Search {
             v.extend(self.clips.iter().filter(|c| c.0.to_lowercase().contains(&f)).map(|(t, pin)| row(t.split_whitespace().take(40).collect::<Vec<_>>().join(" "), if *pin { "Pinned" } else { "" }, Action::Copy(t.clone()), if *pin { "\u{E840}" } else { "\u{E8C8}" })));
             if v.is_empty() { v.push(row(if f.is_empty() { "Nothing copied yet" } else { "No copied text matches" }.into(), "Enter copies, Ctrl+P pins", Action::Nothing, "\u{E8C8}")); }
         } else if let Some(t) = after(&q, "todo").filter(|t| !t.is_empty()) {
-            v.push(row(format!("Add to-do: {t}"), "Shows on the board", Action::Todo(t.into()), "\u{E73A}"));
+            let t = ask::todo(t, calendar::now());
+            v.push(row(format!("Add to-do: {}", t.text), &t.due.map_or("Shows on the board. A day or a time after it adds an alert".into(), |(at, all_day)| format!("Due {}", ask::when(at, all_day))), Action::Todo(t), "\u{E73A}"));
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
             if c.eq_ignore_ascii_case("off") { v.push(row("Turn the weather off".into(), "", Action::Weather(String::new()), "\u{E753}")); }
             else { v.push(row(format!("Show the weather for {c}"), "Sends the city to Open-Meteo.com", Action::Weather(c.into()), "\u{E753}")); }
@@ -269,7 +270,7 @@ impl Search {
     }
 }
 /// What follows a command word, or None when `q` is not that command.
-fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
+pub fn after<'a>(q: &'a str, word: &str) -> Option<&'a str> {
     let (a, b) = q.split_at_checked(word.len())?;
     (a.eq_ignore_ascii_case(word) && (b.is_empty() || b.starts_with(' '))).then(|| b.trim())
 }
@@ -278,7 +279,7 @@ const HELP: &[(&str, &str, &str, &str)] = &[
     ("recent", "Files you opened lately", "recent ", "\u{E81C}"),
     ("clip", "Text you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
-    ("todo buy milk", "Adds a to-do to the board", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
 ];
 /// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.
