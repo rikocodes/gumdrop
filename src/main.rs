@@ -906,6 +906,7 @@ impl App {
                     let mut x = 0.;
                     for (i, n) in numbers.iter().enumerate() {
                         let (wide, b) = (c.motion.at(SPREAD, n.id).max(0.), &n.show);
+                        if wide < 0.5 { continue } // no room for it
                         let (there, over) = ((wide / n.width()).min(1.), c.motion.to(MORE, n.id, (hit == Hit::Number(i)) as u8 as f32, TOUCH));
                         let k = press(c, n.id, pressed == Hit::Number(i));
                         let left = x;
@@ -922,7 +923,7 @@ impl App {
                             else if !b.past.is_empty() {
                                 // A calm processor would be a flat line, so the bars are measured against the highest of them.
                                 let top = b.past.iter().fold(0.25, |a: f32, v| a.max(*v));
-                                for (j, v) in b.past.iter().enumerate() { let v = grow(c, PAST, j as isize, *v / top).clamp(0., 1.) * 16. + 2.; c.fill(rect(at + j as f32 * 3.5, MID + 9. - v, 2.5, v), 1.25, tint, 0.35 + 0.6 * j as f32 / board::PAST as f32)?; } }
+                                for (j, v) in b.past.iter().enumerate() { let v = grow(c, PAST, n.id.wrapping_add(j as isize), *v / top).clamp(0., 1.) * 16. + 2.; c.fill(rect(at + j as f32 * 3.5, MID + 9. - v, 2.5, v), 1.25, tint, 0.35 + 0.6 * j as f32 / board::PAST as f32)?; } }
                             else if !b.sign.is_empty() { c.text(b.sign, rect(at, 0., 16., HEIGHT), Font { size: 13., icons: true, centre: true, bold: false }, tint, 0.95)?; }
                             // Numbers change all day, so they do not roll.
                             c.text(&b.text, rect(at + n.lead, 0., n.text + 4., HEIGHT), Font { size: 12., ..TEXT }, WHITE, 0.92)?;
