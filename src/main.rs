@@ -110,6 +110,7 @@ const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
 const TIMER_AWAKE: usize = 30;
 const TIMER_CALLED: usize = 32;
+const TIMER_SCREENS: usize = 33; // whether the bars still fit the screens
 const TIMER_SHUT: usize = 31; // whether a window that went away was really closed
 const BRIEF: Duration = Duration::from_secs(5); // a window that was there for less was not one you worked in
 const MSG_SHOT: u32 = WM_APP + 16; // a copied picture is ready
@@ -282,6 +283,7 @@ fn screen(m: HMONITOR) -> (String, RECT) {
     unsafe { let _ = GetMonitorInfoW(m, &mut i as *mut _ as _); }
     (String::from_utf16_lossy(&i.szDevice).trim_end_matches('\0').into(), i.monitorInfo.rcMonitor)
 }
+fn dpi(m: HMONITOR) -> u32 { let (mut x, mut y) = (96, 96); unsafe { let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y); } x }
 fn screens() -> Vec<HMONITOR> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL { (*(l.0 as *mut Vec<HMONITOR>)).push(m); TRUE }
     let mut v: Vec<HMONITOR> = vec![];
@@ -489,9 +491,20 @@ impl App {
         ((room + match lead { Lead::Song => 340., Lead::Code => 230., Lead::Nothing | Lead::Name => (self.canvas.width(&s, TEXT) + 36.).clamp(120., 420.), _ => (self.canvas.width(&s, TEXT) + if matches!(lead, Lead::Sign(_)) && self.playing().is_some() { 82. } else { 58. }).clamp(120., 440.) }).min(most), HEIGHT)
     }
 
+    /// The screens that should have a bar. When the chosen one is not connected, the others have it.
+    fn chosen(&self) -> Vec<HMONITOR> {
+        let all = screens();
+        let one: Vec<_> = all.iter().copied().filter(|m| screen(*m).0 == self.settings.screen).collect();
+        if one.is_empty() { all } else { one }
+    }
+    /// The screens are not where they were when the bars were built.
+    fn outdated(&self) -> bool {
+        let now = self.chosen();
+        now.len() != self.bars.len() || now.iter().any(|m| { let a = screen(*m).1; !self.bars.iter().any(|b| b.monitor == *m && b.area == a && b.scale == scale(a, dpi(*m), self.settings.size())) })
+    }
     /// Builds the islands for every monitor. Also used when monitors change.
     fn build(&mut self) -> Result<()> {
-        let mut monitors = screens();
+        let monitors = self.chosen();
         unsafe {
             for b in self.bars.drain(..) {
                 SHAppBarMessage(ABM_REMOVE, &mut appbar(b.islands[0]));
@@ -500,15 +513,11 @@ impl App {
             }
             self.canvas.forget();
             let inst = GetModuleHandleW(None)?;
-            let all = monitors.len();
-            // When the chosen screen is not connected, the others have the bar.
-            if monitors.iter().any(|m| screen(*m).0 == self.settings.screen) { monitors.retain(|m| screen(*m).0 == self.settings.screen); }
-            self.alone = monitors.len() < all;
+            self.alone = monitors.len() < screens().len();
             let hides = self.hides();
             for m in monitors {
                 let (name, area) = screen(m);
-                let (mut dpi, mut y) = (96, 96);
-                let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
+                let dpi = dpi(m);
                 let island = |title| CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarIsland"), title, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None);
                 let wall = shell::palette(area);
                 let b = Bar { monitor: m, area, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2], name: if (area.left, area.top) == (0, 0) { String::new() } else { name } };
@@ -3241,11 +3250,15 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         return LRESULT(1) }
     if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
     if m == MSG_QUIT { let _ = EndMenu(); PostQuitMessage(0); return LRESULT(0) } // an open menu would keep it running
+    // Outside of `with`, which skips this message when it comes while the bars are being built. The timer looks again once the screens have settled.
+    if m == WM_DISPLAYCHANGE { SetTimer(Some(h), TIMER_SCREENS, 2000, None); }
     // Outside of `with`, because a menu runs until it is closed.
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| { let m = a.asks_menu(w.0, l.0 as usize)?; a.call(a.find(m.0)?.0); Some(m) }).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
             TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); }
+            // Goes on until they fit, so a build that failed is tried again.
+            TIMER_SCREENS => if a.outdated() { let _ = a.build(); } else { let _ = KillTimer(Some(h), TIMER_SCREENS); },
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
