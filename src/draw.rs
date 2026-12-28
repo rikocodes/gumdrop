@@ -1,13 +1,13 @@
 //! One shared canvas for every island. It is drawn only when something changed, then handed to Windows.
 use crate::{frost::{Frost, Pane}, image::{Image, Palette}, look::{self, Look}, motion::{mix, Motion, TOUCH, GLIDE}, shade::{self, Field, Pixels, Shape}, skin::{self, Arrive, Motif}};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Direct2D::{Common::*, *}, DirectWrite::*, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Gdi::*}, UI::WindowsAndMessaging::*}};
 pub use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 pub use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F as Rect;
 
 pub struct Canvas {
     dc: HDC, bitmap: HBITMAP, size: SIZE,
-    pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>,
+    pub rt: ID2D1DCRenderTarget, write: IDWriteFactory, fonts: Vec<(Font, IDWriteTextFormat)>, laid: HashMap<String, Vec<(Font, f32, f32, IDWriteTextLayout)>>, wide: HashMap<String, Vec<(Font, f32)>>, // words as they were laid out before, because that costs more than drawing them
     bits: *mut u8, pub after: Option<Light>, unlit: Vec<Unlit>, layers: Vec<Layers>, ground: Option<Ground>, stood: Vec<(HWND, Key)>, up: Option<(Rc<Image>, ID2D1Bitmap)>, rims: Vec<(Rect, f32, [[f32; 3]; 2])>, view: (f32, f32, f32), alpha: f32, // zoom, x and y, and how solid things are drawn
     pub motion: Motion, pub hold: bool, pub shadow: bool, pub fade: f32, pub last: (RECT, f32), // `hold` draws without showing
     pub look: Look, ink: [f32; 3], pub round: f32, pub clear: f32, blur: f32, bare: f32, pub open: f32, // what white stands for on the plate that is being drawn, how round and see-through the look is, from 0 to 1, how frosted that is, how much words need a shadow because of it, and how far the pill is open
@@ -45,7 +45,7 @@ impl Canvas {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, ..Default::default() })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., blur: 1., bare: 0., open: 0., frost: Default::default(), panes: vec![] })
+            Ok(Self { dc, bitmap, size: SIZE { cx: w, cy: h }, rt, write: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fonts: vec![], laid: HashMap::new(), wide: HashMap::new(), bits, after: None, unlit: vec![], layers: vec![], ground: None, stood: vec![], up: None, rims: vec![], view: (1., 0., 0.), alpha: 1., motion: Default::default(), hold: false, shadow: false, fade: 1., last: Default::default(), look: Default::default(), ink: WHITE, round: 1., clear: 0., blur: 1., bare: 0., open: 0., frost: Default::default(), panes: vec![] })
         }
     }
     /// Changes how big the canvas is. It grows by itself when a window needs more room.
@@ -357,7 +357,7 @@ impl Canvas {
         Ok(())
     }
     /// They depend on the language.
-    pub fn forget_fonts(&mut self) { self.fonts.clear(); }
+    pub fn forget_fonts(&mut self) { self.fonts.clear(); self.laid.clear(); self.wide.clear(); }
     fn format(&mut self, f: Font) -> Result<IDWriteTextFormat> {
         if let Some((_, t)) = self.fonts.iter().find(|x| x.0 == f) { return Ok(t.clone()) }
         unsafe {
@@ -372,28 +372,38 @@ impl Canvas {
             Ok(t)
         }
     }
+    /// Words in a room of this size. The same ones are laid out only once.
+    fn lay(&mut self, s: &str, f: Font, w: f32, h: f32) -> Result<IDWriteTextLayout> {
+        if let Some(l) = self.laid.get(s).and_then(|v| v.iter().find(|l| (l.0, l.1, l.2) == (f, w, h))) { return Ok(l.3.clone()) }
+        let t = self.format(f)?;
+        let l = unsafe { self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<u16>>(), &t, w, h)? };
+        // Words that change or grow leave old ones behind.
+        if self.laid.values().map(Vec::len).sum::<usize>() >= 300 { self.laid.clear(); }
+        self.laid.entry(s.into()).or_default().push((f, w, h, l.clone()));
+        Ok(l)
+    }
     pub fn text(&mut self, s: &str, r: Rect, f: Font, c: [f32; 3], a: f32) -> Result<()> {
         // On a picture the words are less grey and get a thin shadow, so they stay readable without darkening the picture much.
         let on = self.shadow && c == WHITE;
         let a = if on { a.max(0.).sqrt() } else if c == WHITE { mix(a, a.max(0.).powf(0.25), self.bare) } else { a };
-        let (t, b) = (self.format(f)?, self.brush(c, a)?);
-        let s: Vec<u16> = s.encode_utf16().collect();
+        let (l, b) = (self.lay(s, f, (r.right - r.left).max(0.), (r.bottom - r.top).max(0.))?, self.brush(c, a)?);
         if on {
             let v = if self.ink == WHITE { 0. } else { 1. };
             let under = unsafe { self.rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: v, g: v, b: v, a: a * self.alpha * 0.8 }, None)? };
-            unsafe { self.rt.DrawText(&s, &t, &Rect { top: r.top + 1., bottom: r.bottom + 1., ..r }, &under, D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL); }
+            unsafe { self.rt.DrawTextLayout(point(r.left, r.top + 1.), &l, &under, D2D1_DRAW_TEXT_OPTIONS_CLIP); }
         }
-        unsafe { self.rt.DrawText(&s, &t, &r, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL); }
+        unsafe { self.rt.DrawTextLayout(point(r.left, r.top), &l, &b, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT); }
         Ok(())
     }
     pub fn width(&mut self, s: &str, f: Font) -> f32 {
-        let s: Vec<u16> = s.encode_utf16().collect();
+        if let Some(w) = self.wide.get(s).and_then(|v| v.iter().find(|w| w.0 == f)) { return w.1 }
         let Ok(t) = self.format(f) else { return 0. };
-        unsafe {
-            let mut m = DWRITE_TEXT_METRICS::default();
-            if let Ok(l) = self.write.CreateTextLayout(&s, &t, 2000., 100.) { let _ = l.GetMetrics(&mut m); }
-            m.widthIncludingTrailingWhitespace.ceil()
-        }
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { if let Ok(l) = self.write.CreateTextLayout(&s.encode_utf16().collect::<Vec<u16>>(), &t, 2000., 100.) { let _ = l.GetMetrics(&mut m); } }
+        let w = m.widthIncludingTrailingWhitespace.ceil();
+        if self.wide.len() >= 500 { self.wide.clear(); }
+        self.wide.entry(s.into()).or_default().push((f, w));
+        w
     }
 
     fn look(&mut self, v: (f32, f32, f32)) { self.view = v; unsafe { self.rt.SetTransform(&windows_numerics(v.0, v.1, v.2)); } }
