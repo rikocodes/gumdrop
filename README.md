@@ -65,7 +65,7 @@ Click the clock for the rest of your day.
 
 ### Search
 
-Press the Win key and type.
+Press the Win key and type. Over a fullscreen game or video it brings the whole bar back too, until you are done.
 
 - Apps, files and settings
 - Sums, timers and the web

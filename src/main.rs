@@ -109,6 +109,7 @@ const TIMER_UPDATE: usize = 18;
 const TIMER_JOIN: usize = 16;
 const TIMER_BIN: usize = 17;
 const TIMER_AWAKE: usize = 30;
+const TIMER_CALLED: usize = 32;
 const TIMER_SHUT: usize = 31; // whether a window that went away was really closed
 const BRIEF: Duration = Duration::from_secs(5); // a window that was there for less was not one you worked in
 const MSG_SHOT: u32 = WM_APP + 16; // a copied picture is ready
@@ -173,7 +174,7 @@ struct App {
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
     search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, up: bool, rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
-    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, reopen: Option<String>, seen: HashMap<isize, Instant>, shut: Vec<(HWND, String)>, /* the closed app that the pill offers, since when each window is there, and the ones that just went away */ card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
+    inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, reopen: Option<String>, seen: HashMap<isize, Instant>, shut: Vec<(HWND, String)>, called: Option<usize>, /* the closed app that the pill offers, since when each window is there, the ones that just went away, and the bar that the Windows key brought over a fullscreen window */ card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, slide: Option<Slide>, seek: Option<f32>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
@@ -545,8 +546,27 @@ impl App {
     /// Someone looks at this bar, points at it, or it has something to say.
     fn needed(&self, b: usize) -> bool {
         // The mouse is on the menu then and not on the bar, and a bar that hides takes its menu along.
-        self.busy || self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
-            || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
+        self.in_use(b) || self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.told.is_some() || self.note.is_some() || self.rang
+    }
+    /// Something of this bar is open, or has the keyboard.
+    fn in_use(&self, b: usize) -> bool {
+        self.busy || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some() || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here
+            || self.day.typing.is_some() || self.keyed.is_some_and(|k| self.bars[b].islands.contains(&k.0))
+    }
+    /// The Windows key brings a bar over a fullscreen window too, until nothing of it is in use.
+    fn call(&mut self, b: usize) {
+        self.come(b);
+        if !self.bars[b].covered { return }
+        self.called = Some(b);
+        self.refresh();
+        self.lift(b); // a game can be always on top as well
+        unsafe { SetTimer(Some(self.control), TIMER_CALLED, 100, None); }
+    }
+    fn dismiss(&mut self) {
+        if self.called.is_some_and(|b| b < self.bars.len() && self.in_use(b)) { return }
+        self.called = None;
+        unsafe { let _ = KillTimer(Some(self.control), TIMER_CALLED); }
+        self.refresh();
     }
     fn leave_edge(&mut self) {
         let clear: Vec<usize> = (0..self.bars.len()).filter(|b| self.clear(*b)).collect();
@@ -578,9 +598,11 @@ impl App {
     fn rise(&self) {
         let front = unsafe { GetForegroundWindow() };
         if !on_top(front) { return }
-        for b in self.bars.iter().filter(|b| !fills(front, &b.area)) {
-            for h in [b.brink].into_iter().chain(b.islands).filter(|h| !h.is_invalid()) { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
-        }
+        for b in (0..self.bars.len()).filter(|b| !fills(front, &self.bars[*b].area)) { self.lift(b); }
+    }
+    fn lift(&self, b: usize) {
+        let b = &self.bars[b];
+        for h in [b.brink].into_iter().chain(b.islands).filter(|h| !h.is_invalid()) { unsafe { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     }
     /// Gives the time since the last call to the app that was in front, and goes on with the one of `front`.
     fn count_time(&mut self, front: HWND) {
@@ -598,7 +620,7 @@ impl App {
         for i in 0..self.bars.len() {
             // Game mode: the frontmost window on this monitor fills it completely. Small windows that always stay on top do not count.
             let covered = now.iter().filter(|w| w.monitor == self.bars[i].monitor && unsafe { !IsIconic(w.hwnd).as_bool() })
-                .map(|w| (fills(w.hwnd, &self.bars[i].area), on_top(w.hwnd))).find(|(full, top)| *full || !top).is_some_and(|w| w.0);
+                .map(|w| (fills(w.hwnd, &self.bars[i].area), on_top(w.hwnd))).find(|(full, top)| *full || !top).is_some_and(|w| w.0) && self.called != Some(i);
             if covered != self.bars[i].covered { self.bars[i].covered = covered; let _ = self.feed.send(board::Cmd::Seen(self.bars.iter().any(|b| !b.covered))); self.arm_tick(); self.arm_sound(); self.show(i); self.draw(i, Kind::Pill); self.draw(i, Kind::Clock); }
         }
         self.take_volume();
@@ -1604,7 +1626,7 @@ impl App {
     fn shortcut(&mut self, what: usize, c: usize) {
         if self.bars.is_empty() { return }
         let islands = self.bars[self.here()].islands;
-        self.come(self.here());
+        if what == keys::PICK { self.come(self.here()); } else { self.call(self.here()); } // a number goes straight to its window
         allow();
         match what {
             keys::PICK => {
@@ -2670,8 +2692,8 @@ impl App {
     fn toggle_search(&mut self) {
         if self.searching.is_some() { self.close_search(); return }
         if self.bars.is_empty() { return }
+        self.call(self.here());
         self.searching = Some(self.here());
-        self.come(self.here());
         self.search.clips = self.clips();
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
         self.search.bar = self.settings.bar.clone();
@@ -3089,7 +3111,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == WM_ENDSESSION && w.0 != 0 && !BESIDE.load(SeqCst) { shell::give_back_at_shutdown(); return LRESULT(0) }
     if m == MSG_QUIT { let _ = EndMenu(); PostQuitMessage(0); return LRESULT(0) } // an open menu would keep it running
     // Outside of `with`, because a menu runs until it is closed.
-    if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
+    if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| { let m = a.asks_menu(w.0, l.0 as usize)?; a.call(a.here()); Some(m) }).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
             TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); }
@@ -3112,6 +3134,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
             TIMER_SHUT => a.offer(),
+            TIMER_CALLED => a.dismiss(),
             TIMER_AWAKE => a.keep_awake(None),
             TIMER_REEL => a.next_frame(),
             TIMER_JOIN => a.rested(),
@@ -3421,7 +3444,7 @@ fn main() -> Result<()> {
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, slide: None, seek: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
-            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
+            language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], called: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
