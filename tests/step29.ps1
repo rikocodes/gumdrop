@@ -1,4 +1,4 @@
-﻿# Checks that the bar stays in sight when a window that is always on top comes forward over it, and stays below one that fills the screen, like a screenshot tool. About 20 seconds.
+﻿# Checks that the bar stays in sight when a window that is always on top comes forward over it, and stays below one that fills the screen, like a screenshot tool. Run it first: after a test that uses the real mouse, Windows does not let its windows come forward. About 20 seconds.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 $top = { param($high, $colour) New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; StartPosition = 'Manual'; ShowInTaskbar = $false; TopMost = $true; BackColor = $colour; Bounds = (New-Object System.Drawing.Rectangle $b.X, $b.Y, $b.Width, $high) } }
