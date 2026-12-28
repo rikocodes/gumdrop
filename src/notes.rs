@@ -2,7 +2,7 @@
 //! before the bar started is read again from Windows, and what Windows drops is dropped here.
 //! Windows lets a listener see only the words of a notification, so there is no way to press its buttons or to answer it.
 use std::sync::{Arc, Mutex};
-use windows::{core::*, UI::Notifications::{Management::*, *}, Win32::{Foundation::*, System::Com::*, UI::WindowsAndMessaging::PostMessageW}};
+use windows::{core::*, UI::Notifications::{Management::*, *}, Win32::{Foundation::*, System::{Com::*, Registry::*}, UI::WindowsAndMessaging::PostMessageW}};
 
 /// `window` is where a click goes, or 0. `sign` is drawn in front, or a bell when it is empty.
 /// `id` is Windows' number for it, or 0 when it is our own. `app` is who sent it, and `old` ones were there before the bar.
@@ -21,6 +21,26 @@ pub fn dismiss(id: Option<u32>) {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
         let _ = UserNotificationListener::Current().and_then(|l| match id { Some(id) => l.RemoveNotification(id), None => l.ClearNotifications() });
     });
+}
+
+const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+/// Turns off the banner and the sound that Windows itself has for an app, as its own Settings do, and gives back what was there. The message still reaches the list.
+pub fn still(app: &str) -> (Option<u32>, Option<String>) {
+    let at = HSTRING::from(format!("{APPS}\\{app}"));
+    let (mut banner, mut n, mut sound, mut m) = (0u32, 4u32, [0u16; 512], 1024u32);
+    unsafe {
+        let was = (RegGetValueW(HKEY_CURRENT_USER, &at, w!("ShowBanner"), RRF_RT_REG_DWORD, None, Some(&mut banner as *mut _ as _), Some(&mut n)).is_ok().then_some(banner),
+            RegGetValueW(HKEY_CURRENT_USER, &at, w!("SoundFile"), RRF_RT_REG_SZ, None, Some(sound.as_mut_ptr() as _), Some(&mut m)).is_ok().then(|| String::from_utf16_lossy(&sound[..(m as usize / 2).saturating_sub(1)])));
+        put(&at, (Some(0), Some("")));
+        was
+    }
+}
+/// Gives Windows back what `still` found.
+pub fn speak(app: &str, was: &(Option<u32>, Option<String>)) { unsafe { put(&HSTRING::from(format!("{APPS}\\{app}")), (was.0, was.1.as_deref())) } }
+unsafe fn put(at: &HSTRING, (banner, sound): (Option<u32>, Option<&str>)) {
+    if crate::BESIDE.load(std::sync::atomic::Ordering::SeqCst) { return } // a bar under test leaves Windows alone
+    match banner { Some(b) => { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, at, w!("ShowBanner"), REG_DWORD.0, Some(&b as *const _ as _), 4); } None => { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, at, w!("ShowBanner")); } }
+    match sound { Some(s) => { let s = HSTRING::from(s); let _ = RegSetKeyValueW(HKEY_CURRENT_USER, at, w!("SoundFile"), REG_SZ.0, Some(s.as_ptr() as _), (s.len() as u32 + 1) * 2); } None => { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, at, w!("SoundFile")); } }
 }
 
 /// New notes land in the inbox, then `msg` is posted. Needs the app to be registered with Windows (see package\register.ps1).

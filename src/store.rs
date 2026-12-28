@@ -50,10 +50,14 @@ pub struct Settings {
     pub tray: Vec<String>,
     /// Choices that are off until you turn them on, by name. See `CHOICES` in main.rs.
     pub on: Vec<String>,
+    pub silent: Vec<Silent>,
     pub look: Look,
     /// The style of the pill, and the last one you made yourself.
     pub skin: Skin, pub mine: Option<Skin>,
 }
+/// An app whose notifications wait in the list without a word, until this minute on the local clock, or for good with 0. `was` is what Windows had set for its own banner and sound, to put back.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Silent { pub app: String, pub name: String, pub until: i64, pub was: (Option<u32>, Option<String>) }
 /// Pins with the same `folder` share one place in the bar, where the first of them is. 0 is none.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Pin { pub app: String, pub name: String, pub folder: u32 }
@@ -253,6 +257,7 @@ fn parse(t: &str) -> Result<Settings> {
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name"), folder: number(a, "folder") as u32 }).collect(),
         folders: objects(&o, "folders").iter().map(|f| (number(f, "id") as u32, text(f, "name"))).collect(),
         faces: objects(&o, "icons").iter().map(|f| (text(f, "app"), text(f, "picture"))).collect(),
+        silent: objects(&o, "silent").iter().map(|s| Silent { app: text(s, "app"), name: text(s, "name"), until: number(s, "until") as i64, was: (s.GetNamedNumber(h!("banner")).ok().map(|n| n as u32), s.GetNamedString(h!("sound")).ok().map(|t| t.to_string())) }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         todos: objects(&o, "todos").iter().map(|t| Todo { text: text(t, "text"), done: t.GetNamedBoolean(h!("done")).unwrap_or(false), due: Typed::read(String::new(), &text(t, "due")).map(|d| (d.at, d.all_day)) }).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
@@ -311,10 +316,11 @@ impl Settings {
         let folders: Vec<_> = self.folders.iter().map(|f| format!("\n    {{\"id\": {}, \"name\": {}}}", f.0, q(&f.1))).collect();
         let faces: Vec<_> = self.faces.iter().map(|f| format!("\n    {{\"app\": {}, \"picture\": {}}}", q(&f.0), q(&f.1))).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
+        let silent: Vec<_> = self.silent.iter().map(|s| format!("\n    {{\"app\": {}, \"name\": {}, \"until\": {}{}{}}}", q(&s.app), q(&s.name), s.until, s.was.0.map_or(String::new(), |b| format!(", \"banner\": {b}")), s.was.1.as_ref().map_or(String::new(), |t| format!(", \"sound\": {}", q(t))))).collect();
         let layouts: Vec<_> = self.layouts.iter().map(|(s, l)| format!("\n    {{\"screen\": {}, {}}}", q(s), layout_json(l))).collect();
         let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k)));
-        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"silent\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), silent.join(","), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
     }
 }
 
@@ -382,6 +388,7 @@ mod tests {
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], faces: vec![(r"|C:\b.exe".into(), "a b.png".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, mended: true, everywhere: true, tried: "0.9.0".into(), edge: Edge::Left, layout: Layout { places: [(1, 0), (0, 6_250), (2, places::END)], off: [false, false, true] }, layouts: vec![(r"\\.\DISPLAY2".into(), Layout { off: [true, false, true], ..Default::default() })], language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: crate::look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true, blur: false },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
+            silent: vec![Silent { app: r"a\b.exe".into(), name: "A \"b\"".into(), until: 29_000_000, was: (Some(1), Some("ms-winsoundevent:x".into())) }, Silent { app: "c!App".into(), name: "C".into(), ..Default::default() }],
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());

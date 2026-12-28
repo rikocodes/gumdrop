@@ -1864,12 +1864,36 @@ impl App {
             (Hit::Bin, _) => Under::Bin(self.bin.0 > 0),
             (Hit::Desks, _) => Under::Desks(self.desks.clone()),
             (Hit::App(n), Some((b, _))) => self.items(b).get(n).map_or(Under::Nothing, |i| if i.apps.is_empty() { Under::App(i.clone(), self.windows_of(i).iter().map(|w| w.hwnd).collect()) } else { Under::Folder(if let Slot::Folder(f) = i.slot { f } else { 0 }, i.apps.clone()) }),
+            (Hit::Row(Row::Note(i) | Row::Dismiss(i)), _) => self.sender(i),
+            // The message that the pill shows now.
+            (Hit::None, Some((_, Kind::Pill))) if self.open != Some(h) => self.note.map_or(Under::Nothing, |i| self.sender(i)),
             (Hit::Row(Row::File(i)), _) => self.settings.stash.get(i).map_or(Under::Nothing, |p| Under::File(p.clone())),
             _ => Under::Nothing,
         }
     }
 
     // ---- Messages ----
+    /// The app behind a message, when Windows named one. Our own messages have none, and neither have those of a coding agent.
+    fn sender(&self, i: usize) -> Under { self.notes.get(i).filter(|n| n.id != 0 && !n.app.is_empty()).map_or(Under::Nothing, |n| Under::Note(n.app.clone(), self.user(&n.app))) }
+    fn silent(&self, app: &str) -> bool { self.settings.silent.iter().any(|s| s.app.eq_ignore_ascii_case(app) && (s.until == 0 || s.until > calendar::now())) }
+    /// Its messages go to the list without a word, for this many minutes, or for good with 0.
+    fn silence(&mut self, app: String, name: String, minutes: i64) {
+        let until = if minutes == 0 { 0 } else { calendar::now() + minutes };
+        match self.settings.silent.iter_mut().find(|s| s.app.eq_ignore_ascii_case(&app)) { Some(s) => s.until = until, None => { let was = notes::still(&app); self.settings.silent.push(store::Silent { app, name: name.clone(), until, was }); } }
+        self.saved();
+        self.tell_with(if until == 0 { f("{} is silent now", &[&name]) } else { f("{} is silent until {}", &[&name, &clock::at(until.rem_euclid(calendar::DAY))]) }, "\u{E7ED}");
+        self.draw_setup_open();
+    }
+    /// Lets these apps speak again.
+    fn unsilence(&mut self, which: impl Fn(&store::Silent) -> bool) {
+        let (go, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.settings.silent).into_iter().partition(which);
+        self.settings.silent = stay;
+        if go.is_empty() { return }
+        for s in &go { notes::speak(&s.app, &s.was); }
+        self.saved();
+        self.draw_setup_open();
+    }
+    fn draw_setup_open(&mut self) { if self.setup.open.is_some() { self.draw_setup(); } }
     /// A short answer to something you just did.
     fn tell(&mut self, s: String) { self.tell_with(s, "\u{E73E}"); }
     fn tell_with(&mut self, s: String, sign: &'static str) { self.come_all(); self.note = None; self.card = None; self.reopen = None; self.told = Some((s, sign)); self.arm_note(1800); self.say(); }
@@ -1976,6 +2000,7 @@ impl App {
             let n = &self.notes[self.notes.len() - 1];
             if n.old { continue }
             if n.code.is_none() && n.sign.is_empty() {
+                if self.silent(&n.app) { continue }
                 if self.focus && !self.rang { self.held_back += 1; continue }
                 if self.settings.has("quiet") { continue }
             }
@@ -2535,7 +2560,7 @@ impl App {
     }
     /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
     fn wear(&mut self, new: store::Settings) {
-        self.settings = store::Settings { saver: self.settings.saver, tried: std::mem::take(&mut self.settings.tried), brought: true, mended: true, ..new };
+        self.settings = store::Settings { saver: self.settings.saver, tried: std::mem::take(&mut self.settings.tried), brought: true, mended: true, silent: std::mem::take(&mut self.settings.silent), ..new };
         self.edge = self.settings.edge;
         self.icons.clear();
         self.saved();
@@ -2628,6 +2653,7 @@ impl App {
             Flip(Flip::Updates) => self.settings.toggle(update::OFF),
             Flip(Flip::Alone) => self.settings.toggle(update::ALONE),
             Flip(Flip::Choice(i)) => self.choose(i),
+            Flip(Flip::Silent(i)) => { if let Some(app) = self.settings.silent.get(i).map(|s| s.app.clone()) { self.unsilence(|s| s.app == app); } return }
             Flip(Flip::Island(k)) => if let Some(b) = self.setup.open.filter(|b| *b < self.bars.len()) { self.show_island(b, k) },
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
@@ -2925,7 +2951,7 @@ static BESIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Asks for a message when the mouse leaves. A test only sends messages, and the real mouse is somewhere else then.
 fn tell_leave(h: HWND) { if !BESIDE.load(SeqCst) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }); } } }
-enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start, Desks(desks::Desks), Bin(bool), Nothing }
+enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start, Desks(desks::Desks), Bin(bool), Note(String, String), Nothing }
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
@@ -2935,6 +2961,7 @@ const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
 const PROFILE: usize = 3000; // and up: the profiles of a browser
+const SILENT: usize = 1500; // the silenced apps
 const TRAY: usize = 1000; // the tray icons
 const SCREEN: usize = 70; // every screen, then each of them
 /// Runs something that has its own message loop, such as an open menu. Ours stands still then, so a timer draws the frames meanwhile.
@@ -3017,6 +3044,10 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 if d.names.len() > 1 { add(m, 17, words::t("Close this desktop")); }
             }
             Under::Bin(full) => { let _ = AppendMenuW(m, if *full { MF_STRING } else { MF_GRAYED }, 39, &words::h("Empty Recycle Bin")); }
+            Under::Note(app, name) => {
+                if !with(|a| a.silent(app)).unwrap_or(false) { add(m, 94, &label(&f("Silence {} for an hour", &[name]))); add(m, 95, &label(&f("Silence {} for good", &[name]))); }
+                else { add(m, 96, &label(&f("Let {} speak again", &[name]))); }
+            }
             Under::Nothing => {}
         }
         // The bar's own choices step aside for what was clicked.
@@ -3061,6 +3092,11 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, &words::h("Position"));
         }
         choice(own, 8);
+        let silent = with(|a| a.settings.silent.clone()).unwrap_or_default();
+        if let (false, Ok(sub)) = (silent.is_empty(), CreatePopupMenu()) {
+            for (i, s) in silent.iter().enumerate() { let _ = AppendMenuW(sub, MF_CHECKED, SILENT + i, &HSTRING::from(label(&setup::silence(s)))); }
+            let _ = AppendMenuW(own, MF_POPUP, sub.0 as usize, &words::h("Silenced apps"));
+        }
         add(own, 38, words::t("Notes"));
         if let Some(o) = &*update::NEW.lock().unwrap() { let _ = AppendMenuW(own, MF_STRING, 59, &HSTRING::from(f("Update to Gumdrop {}", &[&o.version]))); }
         add(own, 18, words::t("Settings"));
@@ -3073,6 +3109,9 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (n, Under::App(i, _)) if n as usize >= FOLDER => { if let Some(o) = others.get(n as usize - FOLDER) { with(|a| a.put_with(&i.app, &o.0)); } }
             (n, Under::Folder(_, apps)) if n as usize >= FOLDER => { if let Some(o) = apps.get(n as usize - FOLDER) { with(|a| a.part(std::slice::from_ref(o))); } }
             (19, Under::Folder(f, _)) => { with(|a| a.name_folder(f)); }
+            (n @ 94..=95, Under::Note(app, name)) => { with(|a| a.silence(app, name, if n == 94 { 60 } else { 0 })); }
+            (96, Under::Note(app, _)) => { with(|a| a.unsilence(|s| s.app.eq_ignore_ascii_case(&app))); }
+            (n, _) if (SILENT..SILENT + silent.len()).contains(&(n as usize)) => { let app = &silent[n as usize - SILENT].app; with(|a| a.unsilence(|s| s.app == *app)); }
             (14, Under::Folder(_, apps)) => { with(|a| a.part(&apps)); }
             (3, Under::App(i, _)) => { with(|a| a.toggle_pin(&i.app)); }
             (n @ 7..=8, Under::App(i, _)) => { with(|a| a.start(h, &i, n == 8)); }
@@ -3160,6 +3199,13 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == WM_COPYDATA { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == LOOK && !c.lpData.is_null() {
         let p: Vec<u16> = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
         with(|a| a.read_look(String::from_utf16_lossy(&p).into())); return LRESULT(1) } }
+    // And a message from an app: its id, the title and the text.
+    if m == WM_COPYDATA && BESIDE.load(SeqCst) { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == 3 && !c.lpData.is_null() {
+        let s = String::from_utf8_lossy(std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize)).into_owned();
+        let mut w = s.split('|').map(String::from);
+        let (app, title, body) = (w.next().unwrap_or_default(), w.next().unwrap_or_default(), w.next().unwrap_or_default());
+        with(|a| { let id = 1 + a.notes.len() as u32; let code = notes::code(&format!("{title} {body}")); a.inbox.lock().unwrap().push(Note { app, title, body, code, id, ..Default::default() }); a.receive(); });
+        return LRESULT(1) } }
     if m == WM_COPYDATA { if let Some(mut n) = agent::heard(l) { with(|a| { // The agent's own short-lived program writes English.
         let asks = n.title.ends_with(" needs you");
         if let Some(name) = n.title.strip_suffix(" needs you") { n.title = f("{} needs you", &[&name]); } else if let Some(name) = n.title.strip_suffix(" is done") { n.title = f("{} is done", &[&name]); }
@@ -3176,7 +3222,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| a.asks_menu(w.0, l.0 as usize)).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); }
+            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); }
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
             TIMER_HOVER => { let _ = KillTimer(Some(h), TIMER_HOVER); if a.quiet() && a.find(a.hover.0).is_some_and(|f| f.1 == Kind::Pill) { a.set_open(Some(a.hover.0)); } }
             TIMER_TICK => a.tick(),
@@ -3533,7 +3579,7 @@ fn main() -> Result<()> {
         shell::watch_bin(hub, MSG_BIN);
         let to = hub.0 as usize;
         listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
-        with(|a| { a.read_bin(); a.update_alone(); if let Some(p) = look { a.read_look(p.into()); } });
+        with(|a| { a.read_bin(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); if let Some(p) = look { a.read_look(p.into()); } });
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); SetTimer(Some(hub), TIMER_UPDATE, 60_000, None); } // not at once, so signing in stays quick
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);

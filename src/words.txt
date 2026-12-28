@@ -587,7 +587,6 @@ Stops the PC from sleeping. The screen may turn off | 阻止电脑睡眠，屏�
 # What each screen shows, and sharing a look
 Show on this screen | 在此屏幕上显示 | Mostra su questo schermo | Afficher sur cet écran
 Use this layout on every screen | 在所有屏幕上使用此布局 | Usa questa disposizione su ogni schermo | Utiliser cette disposition sur chaque écran
-Everything else | 其他 | Tutto il resto | Tout le reste
 Share your look | 分享你的外观 | Condividi il tuo stile | Partager votre style
 Save… | 保存… | Salva… | Enregistrer…
 Open… | 打开… | Apri… | Ouvrir…
@@ -597,3 +596,11 @@ My look | 我的外观 | Il mio stile | Mon style
 The look could not be saved | 无法保存外观 | Lo stile non è stato salvato | Le style n’a pas pu être enregistré
 That is not a look of Gumdrop | 这不是 Gumdrop 外观文件 | Non è uno stile di Gumdrop | Ce n’est pas un style de Gumdrop
 New look  •  The settings can undo it | 新外观  •  可在设置中撤销 | Nuovo stile  •  Puoi annullarlo nelle impostazioni | Nouveau style  •  Annulable dans les réglages
+# Silencing one app
+Silence {} for an hour | 将 {} 静音一小时 | Silenzia {} per un’ora | Mettre {} en sourdine pendant une heure
+Silence {} for good | 将 {} 一直静音 | Silenzia {} per sempre | Mettre {} en sourdine pour toujours
+Let {} speak again | 取消 {} 的静音 | Riattiva {} | Réactiver {}
+Silenced apps | 已静音的应用 | App silenziate | Applis en sourdine
+{} is silent now | {} 已静音 | {} ora è silenziosa | {} est en sourdine
+{} is silent until {} | {} 静音至 {} | {} è silenziosa fino alle {} | {} est en sourdine jusqu’à {}
+{}, until {} | {}，至 {} | {}, fino alle {} | {}, jusqu’à {}

@@ -1,5 +1,5 @@
 //! The settings window. The bar itself shows what a choice does, so nothing here asks for an OK.
-use crate::{board, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::Settings, update, words::{f, t, LANGUAGES}};
+use crate::{board, calendar::DAY, clock, draw::*, image::{hsv, rgb, Image, Palette}, look::{self, Accent, Look, System, LOOKS}, motion::{FOLD, GLIDE, POP, TOUCH}, panel::{line, toggle}, skin::{self, Skin}, store::{Settings, Silent}, update, words::{f, t, LANGUAGES}};
 use windows::{core::Result, Win32::Foundation::HWND};
 
 pub const WIDTH: f32 = 480.;
@@ -20,7 +20,7 @@ pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground,
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Alone, Choice(usize), Brief(usize), Tray(usize), Island(usize) }
+pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Alone, Choice(usize), Brief(usize), Tray(usize), Island(usize), Silent(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
 enum Row { Head(&'static str), About(String), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
@@ -113,16 +113,15 @@ impl Setup {
                 if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, t("Screens"), std::iter::once(t("All").into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
                 v.push(Row::Pick(Pick::Size, t("Size"), crate::SIZES.iter().map(|s| t(s.1).into()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
                 v.extend([0, 6, 1, 2, 9, 3, 7].map(|i| choice(i, "")));
-                let off = s.layout_on(&self.name).off;
-                v.push(Row::Head(t("Show on this screen")));
-                v.extend((0..3).map(|k| Row::Flip(Flip::Island(k), t(ISLANDS[k]).into(), "", !off[k])));
-                v.push(Row::Head(t("Everything else")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, t("All open apps on every screen").into(), "", s.everywhere)); }
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
                 v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
                 v.push(Row::Flip(Flip::Startup, t("Start with Windows").into(), t("Gumdrop opens by itself when you sign in"), self.startup));
                 v.push(Row::Flip(Flip::Updates, t("Look for updates").into(), t("Asks GitHub a few times a day"), !s.has(update::OFF)));
                 if update::installed() && !s.has(update::OFF) { v.push(Row::Flip(Flip::Alone, t("Install updates by itself").into(), t("A day after they come out, while nobody uses the PC"), s.has(update::ALONE))); }
+                let off = s.layout_on(&self.name).off;
+                v.push(Row::Head(t("Show on this screen")));
+                v.extend((0..3).map(|k| Row::Flip(Flip::Island(k), t(ISLANDS[k]).into(), "", !off[k])));
                 v
             }
             4 => {
@@ -132,7 +131,10 @@ impl Setup {
                     Row::Pick(Pick::Links, t("More"), words(&[t("What\u{2019}s new"), "GitHub"]), usize::MAX), Row::Pick(Pick::Help, t("Help"), words(&[t("Report a problem"), t("Licence")]), usize::MAX)]
             }
             _ => {
-                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(4, ""), choice(5, ""), Row::Head(t("Show in the bar"))];
+                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(4, ""), choice(5, "")];
+                if !s.silent.is_empty() { v.push(Row::Head(t("Silenced apps"))); }
+                v.extend(s.silent.iter().enumerate().map(|(i, a)| Row::Flip(Flip::Silent(i), silence(a), "", true)));
+                v.push(Row::Head(t("Show in the bar")));
                 v.extend(board::briefs().map(|(i, b)| Row::Flip(Flip::Brief(i), t(board::label(b.0)).into(), "", s.bar.iter().any(|n| n == b.0))));
                 if !self.programs.is_empty() { v.push(Row::Head(t("Tray icons that stay in the bar"))); }
                 v.extend(self.programs.iter().enumerate().map(|(i, p)| Row::Flip(Flip::Tray(i), if p.1.is_empty() { p.0.clone() } else { p.1.clone() }, "", s.tray.contains(&p.0))));
@@ -279,7 +281,7 @@ impl Setup {
                 c.text(&says(part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Alone => 5, Flip::Island(i) => 6 + i, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Alone => 5, Flip::Island(i) => 6 + i, Flip::Silent(i) => 200 + i, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);
@@ -291,6 +293,8 @@ impl Setup {
         }
     }
 }
+/// A silenced app, and until when.
+pub fn silence(a: &Silent) -> String { if a.until == 0 { a.name.clone() } else { f("{}, until {}", &[&a.name, &clock::at(a.until.rem_euclid(DAY))]) } }
 fn says(v: f32) -> String { format!("{:.0}%", v * 100.) }
 /// The styles to choose from, and whether each is the one that is on. Your own is there once you changed something.
 fn skins(s: &Settings) -> Vec<(&'static str, Skin, bool)> {
