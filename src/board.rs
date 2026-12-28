@@ -59,7 +59,7 @@ impl Data {
             // The one closest to its end, and all of them under the mouse.
             "AI limits" => match self.limits.iter().max_by(|a, b| a.used.total_cmp(&b.used)) {
                 None => Brief { text: "\u{2014}".into(), more: t("No limits seen yet").into(), ..Default::default() },
-                Some(l) => Brief { text: format!("{:.0}%", l.used), widest: "99%", part: Some((l.used / 100.).min(1.) as f32), more: self.limits.iter().enumerate().map(|(i, l)| format!("{}{} {:.0}%", if i == 0 || self.limits[i - 1].who != l.who { format!("{} ", l.who) } else { String::new() }, crate::limits::span(l.minutes), l.used)).collect::<Vec<_>>().join("  "), ..Default::default() },
+                Some(l) => Brief { text: format!("{:.0}%", l.used), widest: "99%", part: Some((l.used / 100.).min(1.) as f32), more: crate::limits::told(&self.limits, calendar::now()), ..Default::default() },
             },
             "memory" => part(self.memory),
             "disk" => part(self.disk),
