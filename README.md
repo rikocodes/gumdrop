@@ -36,6 +36,7 @@ It shows what is happening now. Rest on it and it opens.
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
 - Timers, a stopwatch, notifications and login codes
 - Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
+- One app you have heard enough from: right-click its notification to silence it for an hour or for good
 - Which app is using the microphone or the camera, and a button that mutes the microphone in every app
 - The app you just closed. Click to open it again, without the work you did not save
 - The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go. The volume keys show it here instead of in Windows' own box
@@ -135,11 +136,13 @@ The bar itself can change too:
 
 - Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
+- Leave out the apps, the pill or the clock, and give each screen its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse
 - Add a button for virtual desktops, or keep tray icons in the bar
 - Start it with Windows, or not
 - Show seconds, or write times the way your Windows region does
 - Save all your settings to one file, and restore them on this PC or another
+- Share your look as a small file. A friend opens it, and one click takes it back
 
 ### Shortcuts
 
