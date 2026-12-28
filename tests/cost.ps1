@@ -1,4 +1,4 @@
-# What the bar costs a second at rest and while the mouse moves over each part, as processor time, on a second bar that only gets messages. Under a minute. Compare two builds in one sandbox, and more than once.
+# What the bar costs a second at rest and while the mouse moves over each part, as processor time, on a second bar that only gets messages. Under a minute. It fails when the bar never rests. Compare two builds in one sandbox, and more than once.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap", [int]$Size = 150)
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 Add-Type 'using System;using System.Runtime.InteropServices;public class G{[DllImport("kernel32.dll")]static extern bool QueryProcessCycleTime(IntPtr p,out ulong c);public static ulong Of(IntPtr p){ulong c;QueryProcessCycleTime(p,out c);return c;}}'
@@ -14,7 +14,7 @@ $pins = 'charmap', 'cmd', 'notepad', 'write', 'mspaint', 'regedit', 'taskmgr', '
 try {
   Settings @{ brought = $true; mended = $true; size = $Size; apps = $pins; bar = @('processor', 'memory', 'network', 'date'); todos = @(@{ text = 'Buy milk'; done = $false }, @{ text = 'Call mum'; done = $false }) }
   Start-Bar; [void]$bar.Handle; Pump 4000; $apps = Island 'Apps' $b; $pill = Island 'Now' $b; $clock = Island 'Clock' $b
-  Cost 'at rest' 6000
+  $rest = Cost 'at rest' 6000; $rest; "$(if ([double]($rest -replace '.*: ([\d.]+) ms.*', '$1') -lt 30) { 'ok  ' } else { 'FAIL' }) it rests, also with a graph that has no room"
   $w = (End-Of $apps); Cost 'mouse along the apps' 4000 { param($n) Slide $apps $n 10 $w 22 }; Leave $apps; Pump 600
   $w = (End-Of $clock); Cost 'mouse along the clock' 4000 { param($n) Slide $clock $n 10 $w 22 }; Leave $clock; Pump 600
   Move-To $pill 60 20; Pump 1500; Shot 'open' $pill 10; Cost 'pill open, mouse still' 4000
