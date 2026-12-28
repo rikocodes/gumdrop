@@ -36,7 +36,7 @@ It shows what is happening now. Rest on it and it opens.
 - The song, its lyrics, shuffle, repeat, and a line you drag to any point
 - Timers, a stopwatch, notifications and login codes
 - Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
-- One app you have heard enough from: right-click its notification to silence it for an hour or for good
+- One app you have heard enough from: right-click its notification to silence it for an hour or for good. Its login codes still come through, and **Settings**, **Clock, tray** lets it speak again
 - Which app is using the microphone or the camera, and a button that mutes the microphone in every app
 - The app you just closed. Click to open it again, without the work you did not save
 - The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go. The volume keys show it here instead of in Windows' own box
@@ -106,6 +106,10 @@ Open the quick controls and click the arrow beside the volume.
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |
 | **Languages** | English, Simplified Chinese, Italian and French, for the bar and for what you type in search. It follows Windows, or you choose. |
 
+<p align="center">
+  <img src="docs/earbuds.png" width="560" alt="The pill when earbuds connect: a 3D pair of earbuds, their name and a battery of 64%">
+</p>
+
 ### Make it yours
 
 <p align="center">
@@ -136,13 +140,13 @@ The bar itself can change too:
 
 - Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
-- Leave out the apps, the pill or the clock, and give each screen its own set and places
+- Leave out the apps, the pill or the clock: right-click the bar and choose **Show on this screen**. Each screen keeps its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse
 - Add a button for virtual desktops, or keep tray icons in the bar
 - Start it with Windows, or not
 - Show seconds, or write times the way your Windows region does
 - Save all your settings to one file, and restore them on this PC or another
-- Share your look as a small file. A friend opens it, and one click takes it back
+- Share your colours, pill style and layout as one small file, with **Share your look** in **Settings**, **Looks**. A friend opens it, and **Undo** brings their own look back
 
 ### Shortcuts
 
@@ -162,6 +166,7 @@ The bar itself can change too:
 >
 > - An app's recent files and the switching of virtual desktops use ways that Windows does not document, so an update can break them.
 > - The glass turns solid when **Transparency effects** is off in Windows.
+> - The bar cannot appear over a game that runs as administrator.
 > - Notifications can be opened and dismissed, but not answered. A click opens the app, not the exact message.
 
 ## Install
@@ -201,7 +206,7 @@ To remove it, turn off **Start with Windows**, quit it, run the same line with `
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself, also not when it mutes the microphone. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code, the Claude desktop app and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself, also not when it mutes the microphone. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. A shared look holds only your colours, pill style, layout and the pill's picture. The limits of your AI plans are read from what Claude Code, the Claude desktop app and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. Silencing an app also turns off its banner and sound in Windows, and letting it speak again puts both back. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 

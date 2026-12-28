@@ -1,5 +1,5 @@
-﻿# Runs tests in Windows Sandbox: sandbox.ps1 -Exe X -Run "step17;step20;light -Song". Its window is minimised, because one in front hands every move of the mouse inside it on to the real mouse. log.txt lands in -Out, the pictures in a folder there for each test. -Mic lends it the microphone, -Keep leaves it open. It cannot say how fast the bar is on the real PC, and has one screen. The exit code is the number of failures.
-param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\sandbox", [string]$Run = 'step20', [int]$Minutes = 20, [switch]$Mic, [switch]$Keep)
+﻿# Runs tests in Windows Sandbox: sandbox.ps1 -Exe X -Run "step17;step20;light -Song". Its window is minimised, because one in front hands every move of the mouse inside it on to the real mouse. log.txt lands in -Out, the pictures in a folder there for each test. -Mic lends it the microphone, -Net the internet, -Keep leaves it open. It cannot say how fast the bar is on the real PC, and has one screen. The exit code is the number of failures.
+param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\sandbox", [string]$Run = 'step20', [int]$Minutes = 20, [switch]$Mic, [switch]$Net, [switch]$Keep)
 if ((wsb list --raw | ConvertFrom-Json).WindowsSandboxEnvironments.Count) { 'a sandbox is open already, and there can be only one'; exit 1 }
 Add-Type @'
 using System; using System.Diagnostics; using System.Runtime.InteropServices;
@@ -20,7 +20,7 @@ $lines = $Run.Split(';').Trim() | ForEach-Object { $n, $rest = $_ -split ' ', 2;
 $moving = "Add-Type 'using System;using System.Runtime.InteropServices;public class M{[DllImport(""user32.dll"")]public static extern bool SystemParametersInfo(uint a,uint b,IntPtr c,uint d);}'; 'animations on: ' + [M]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 0) > C:\out\log.txt"
 Set-Content "$Out\go.ps1" (@('Copy-Item C:\out\bin C:\bar -Recurse; New-Item -ItemType Directory C:\target, $env:APPDATA\Gumdrop -Force; Set-Content $env:APPDATA\Gumdrop\settings.json ''{"language": "en"}''', $moving) + $lines + "'done' > C:\out\done.txt")
 $map = { param($from, $to, $read) "<MappedFolder><HostFolder>$from</HostFolder><SandboxFolder>$to</SandboxFolder><ReadOnly>$read</ReadOnly></MappedFolder>" }
-$config = "<Configuration><Networking>Disable</Networking><ClipboardRedirection>Disable</ClipboardRedirection><AudioInput>$(if ($Mic) { 'Enable' } else { 'Disable' })</AudioInput><MappedFolders>$(& $map $PSScriptRoot 'C:\tests' 'true')$(& $map $Out 'C:\out' 'false')</MappedFolders></Configuration>"
+$config = "<Configuration><Networking>$(if ($Net) { 'Enable' } else { 'Disable' })</Networking><ClipboardRedirection>Disable</ClipboardRedirection><AudioInput>$(if ($Mic) { 'Enable' } else { 'Disable' })</AudioInput><MappedFolders>$(& $map $PSScriptRoot 'C:\tests' 'true')$(& $map $Out 'C:\out' 'false')</MappedFolders></Configuration>"
 $took = [Diagnostics.Stopwatch]::StartNew()
 # Now and then a sandbox never signs in, and then another one does.
 foreach ($try in 1..3) {
