@@ -1,5 +1,5 @@
 //! What the app remembers, in one readable file: %APPDATA%\Gumdrop\settings.json.
-use crate::{calendar::{civil, days, DAY}, places, look::{Accent, Look, MODES}, skin::{Skin, ARRIVALS, FITS, PATTERNS}};
+use crate::{calendar::{civil, days, DAY}, places::{self, Layout}, look::{Accent, Look, MODES}, skin::{Skin, ARRIVALS, FITS, PATTERNS}};
 use std::path::{Path, PathBuf};
 use windows::{core::*, Data::Json::*};
 
@@ -15,10 +15,6 @@ impl Edge {
     /// The way out of the screen.
     pub fn out(self) -> (f32, f32) { [(0., 1.), (0., -1.), (-1., 0.), (1., 0.)][self as usize] }
 }
-/// Starts with every island in the place it always had.
-#[derive(Clone, PartialEq, Debug)]
-pub struct Places(pub places::Places);
-impl Default for Places { fn default() -> Self { Self(places::HOME) } }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Settings {
     /// Two currencies, such as "EUR USD". Empty for the one of this PC.
@@ -44,8 +40,8 @@ pub struct Settings {
     /// The version that an update was last started for, until the pill has told about it.
     pub tried: String,
     pub edge: Edge,
-    /// Where the islands stand along it, the same on every screen.
-    pub places: Places,
+    /// The islands of the main screen, and of every other one until something is changed there. Then it has its own, by the name Windows gives it.
+    pub layout: Layout, pub layouts: Vec<(String, Layout)>,
     /// "en", "zh", "it" or "fr". Empty for the language of Windows.
     pub language: String,
     /// The only screen with a bar, by the name Windows gives it. Empty for all of them.
@@ -107,15 +103,77 @@ fn bring(old: &Path, new: &Path) -> std::io::Result<()> {
 }
 /// Copies a picture into the images folder and gives its name there. Another file with the same name stays as it is.
 pub fn keep_picture(from: &Path) -> std::io::Result<String> {
-    let dir = home().join("images");
-    std::fs::create_dir_all(&dir)?;
     let part = |p: Option<&std::ffi::OsStr>| p.map_or(String::new(), |p| p.to_string_lossy().into_owned());
-    let (stem, end, bytes) = (part(from.file_stem()), part(from.extension()), std::fs::read(from)?);
+    keep_bytes(&home(), &part(from.file_stem()), &part(from.extension()), &std::fs::read(from)?)
+}
+fn keep_bytes(home: &Path, stem: &str, end: &str, bytes: &[u8]) -> std::io::Result<String> {
+    let dir = home.join("images");
+    std::fs::create_dir_all(&dir)?;
     for n in 1.. {
         let name = if n == 1 { format!("{stem}.{end}") } else { format!("{stem} {n}.{end}") };
-        match std::fs::read(dir.join(&name)) { Ok(old) if old == bytes => return Ok(name), Ok(_) => {} Err(_) => { std::fs::write(dir.join(&name), &bytes)?; return Ok(name) } }
+        match std::fs::read(dir.join(&name)) { Ok(old) if old == bytes => return Ok(name), Ok(_) => {} Err(_) => { std::fs::write(dir.join(&name), bytes)?; return Ok(name) } }
     }
     unreachable!()
+}
+/// The kinds of picture that the pill can wear.
+pub const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "bmp", "gif", "webp", "ico"];
+/// The look from before one was opened, to go back to.
+pub fn undo() -> PathBuf { home().join("before.gumdrop") }
+/// Writes the colours, the style of the pill with its picture, and the layout of each screen. Nothing else, and no names of files or screens.
+pub fn share(s: &Settings, others: &[String], to: &Path) -> std::io::Result<()> { std::fs::write(to, shared(s, others, &home())?) }
+/// `others` are the screens beside the main one, which are only counted here.
+fn shared(s: &Settings, others: &[String], home: &Path) -> std::io::Result<String> {
+    let name = Path::new(&s.skin.picture);
+    let end = name.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| PICTURES.contains(&e.as_str()));
+    let (skin, picture) = match end { Some(e) => (Skin { picture: format!("picture.{e}"), ..s.skin.clone() }, coded(&std::fs::read(home.join("images").join(name))?)?), None => (Skin { picture: String::new(), ..s.skin.clone() }, String::new()) };
+    let layouts: Vec<_> = others.iter().enumerate().map(|(i, n)| format!("\n    {{\"screen\": \"{}\", {}}}", i + 2, layout_json(s.layout_on(n)))).collect();
+    Ok(format!("{{\n  \"gumdrop\": \"look\",\n  \"edge\": {},\n  {},\n  \"layouts\": [{}],\n  \"look\": {},\n  \"pill\": {},\n  \"picture\": \"{picture}\"\n}}\n", q(s.edge.name()), layout_json(&s.layout), layouts.join(","), look_json(&s.look), skin_json(&skin)))
+}
+/// Reads such a file, which can come from anyone. Only the look in it counts, and its picture is kept when it really is one.
+pub fn open_look(from: &Path) -> std::io::Result<Settings> { looked(from, &home()) }
+fn looked(from: &Path, home: &Path) -> std::io::Result<Settings> {
+    let no = || std::io::Error::other("not a look");
+    if std::fs::metadata(from)?.len() > 64 << 20 { return Err(no()) }
+    let t = std::fs::read_to_string(from)?;
+    let o = JsonObject::Parse(&t.as_str().into()).map_err(|_| no())?;
+    if text(&o, "gumdrop") != "look" { return Err(no()) }
+    let mut new = parse(&t).map_err(|_| no())?;
+    let end = new.skin.picture.strip_prefix("picture.").filter(|e| PICTURES.contains(e)).map(String::from);
+    new.skin.picture.clear();
+    if let Some(e) = end {
+        let bytes = decoded(&text(&o, "picture"))?;
+        let trial = home.join(format!("opening.{e}"));
+        std::fs::create_dir_all(home)?;
+        std::fs::write(&trial, &bytes)?;
+        let ok = crate::image::from_file(&HSTRING::from(trial.as_path()), 32).is_ok();
+        let _ = std::fs::remove_file(&trial);
+        if !ok { return Err(no()) }
+        new.skin.picture = keep_bytes(home, "shared", &e, &bytes)?;
+    }
+    Ok(new)
+}
+fn coded(b: &[u8]) -> std::io::Result<String> {
+    use windows::Win32::Security::Cryptography::*;
+    let kind = CRYPT_STRING(CRYPT_STRING_BASE64.0 | CRYPT_STRING_NOCRLF);
+    let mut n = 0;
+    unsafe {
+        if !CryptBinaryToStringA(b, kind, None, &mut n).as_bool() { return Err(std::io::Error::last_os_error()) }
+        let mut v = vec![0; n as usize];
+        if !CryptBinaryToStringA(b, kind, Some(PSTR(v.as_mut_ptr())), &mut n).as_bool() { return Err(std::io::Error::last_os_error()) }
+        v.truncate(n as usize);
+        Ok(String::from_utf8_lossy(&v).into_owned())
+    }
+}
+fn decoded(s: &str) -> std::io::Result<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let mut n = 0;
+    unsafe {
+        CryptStringToBinaryA(s.as_bytes(), CRYPT_STRING_BASE64, None, &mut n, None, None)?;
+        let mut v = vec![0; n as usize];
+        CryptStringToBinaryA(s.as_bytes(), CRYPT_STRING_BASE64, Some(v.as_mut_ptr()), &mut n, None, None)?;
+        v.truncate(n as usize);
+        Ok(v)
+    }
 }
 /// What a copy of the settings holds: the file, your pictures and your widgets.
 const KEPT: [&str; 4] = ["settings.json", "images", "widgets", "notes.txt"];
@@ -179,12 +237,18 @@ fn skin(o: &JsonObject) -> Skin {
     Skin { pattern: named(&PATTERNS, &text(o, "pattern")), much: part("much", d.much), size: part("size", d.size), speed: part("speed", d.speed), accent: hex(&text(o, "accent")),
         ground: <[u32; 2]>::try_from(ground).ok().map(|[h, v]| [h % 360, v.min(100)]), arrive: named(&ARRIVALS, &text(o, "arrive")), picture: text(o, "picture"), show: part("show", d.show), fit: named(&FITS, &text(o, "fit")), blur: part("blur", d.blur), big: part("big", d.big), across: part("across", d.across), down: part("down", d.down) }
 }
+/// A file made by hand could leave out all three, and then nothing would be there to click.
+fn layout(o: &JsonObject) -> Layout {
+    let left = strings(o, "off");
+    let off = places::NAMES.map(|n| left.iter().any(|l| l == n));
+    Layout { places: places::read(&strings(o, "places")), off: if off == [true; 3] { [false; 3] } else { off } }
+}
 fn hex(s: &str) -> Option<[u8; 3]> { let n = u32::from_str_radix(s.strip_prefix('#').filter(|a| a.len() == 6)?, 16).ok()?.to_be_bytes(); Some([n[1], n[2], n[3]]) }
 fn parse(t: &str) -> Result<Settings> {
     let o = JsonObject::Parse(&t.into())?;
     Ok(Settings {
         city: text(&o, "city"), money: text(&o, "money"), language: text(&o, "language"), calendars: strings(&o, "calendars"), clocks: strings(&o, "clocks"), pins: strings(&o, "pins"),
-        bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), mended: o.GetNamedBoolean(h!("mended")).unwrap_or(false), tried: text(&o, "tried"), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), places: Places(places::read(&strings(&o, "places"))), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
+        bar: strings(&o, "bar"), stash: strings(&o, "stash"), saver: number(&o, "saver") as u32, size: number(&o, "size") as u32, brought: o.GetNamedBoolean(h!("brought")).unwrap_or(false), mended: o.GetNamedBoolean(h!("mended")).unwrap_or(false), tried: text(&o, "tried"), everywhere: o.GetNamedBoolean(h!("everywhere")).unwrap_or(false), edge: Edge::named(&text(&o, "edge")), layout: layout(&o), layouts: objects(&o, "layouts").iter().map(|l| (text(l, "screen"), layout(l))).collect(), screen: text(&o, "screen"), on: strings(&o, "options"), tray: strings(&o, "tray"), look: o.GetNamedObject(h!("look")).map(|l| looks(&l)).unwrap_or_default(),
         skin: o.GetNamedObject(h!("pill")).map(|l| skin(&l)).unwrap_or_default(), mine: o.GetNamedObject(h!("mine")).ok().map(|l| skin(&l)),
         apps: objects(&o, "apps").iter().map(|a| Pin { app: text(a, "app"), name: text(a, "name"), folder: number(a, "folder") as u32 }).collect(),
         folders: objects(&o, "folders").iter().map(|f| (number(f, "id") as u32, text(f, "name"))).collect(),
@@ -197,12 +261,38 @@ fn parse(t: &str) -> Result<Settings> {
         }).collect() }).collect(),
     })
 }
+fn q(s: &str) -> String { JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into()) }
+fn skin_json(k: &Skin) -> String {
+    format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\", \"blur\": {}, \"big\": {}, \"across\": {}, \"down\": {}}}",
+        PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1, k.blur, k.big, k.across, k.down)
+}
+fn look_json(l: &Look) -> String {
+    let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
+    format!("{{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}, \"blur\": {}}}", MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, l.blur)
+}
+fn layout_json(l: &Layout) -> String {
+    let all = |v: Vec<String>| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(", ");
+    format!("\"places\": [{}], \"off\": [{}]", all(places::write(&l.places)), all((0..3).filter(|k| l.off[*k]).map(|k| places::NAMES[k].into()).collect()))
+}
 impl Settings {
     /// The file can be edited by hand, so a wild number still gives a bar you can click.
     pub fn size(&self) -> u32 { if self.size == 0 { 100 } else { self.size.clamp(75, 200) } }
     pub fn has(&self, choice: &str) -> bool { self.on.iter().any(|o| o == choice) }
     pub fn toggle(&mut self, choice: &str) { if self.has(choice) { self.on.retain(|o| o != choice) } else { self.on.push(choice.into()) } }
     pub fn face(&self, app: &str) -> Option<&str> { self.faces.iter().find(|f| crate::spaces::same(&f.0, app)).map(|f| f.1.as_str()) }
+    /// Puts on the look of such a file. Its first other screen goes to the first one of `others`, and so on. A screen without one is like the main one.
+    pub fn wear_look(&mut self, new: Settings, others: &[String]) {
+        (self.look, self.skin, self.edge, self.layout) = (new.look, new.skin, new.edge, new.layout);
+        self.layouts = others.iter().cloned().zip(new.layouts.into_iter().map(|l| l.1)).filter(|l| l.1 != self.layout).collect();
+    }
+    /// `screen` is empty for the main one.
+    pub fn layout_on(&self, screen: &str) -> &Layout { self.layouts.iter().find(|l| l.0 == screen).map_or(&self.layout, |l| &l.1) }
+    /// The same to change it, which gives that screen its own.
+    pub fn layout_for(&mut self, screen: &str) -> &mut Layout {
+        if screen.is_empty() { return &mut self.layout }
+        let i = self.layouts.iter().position(|l| l.0 == screen).unwrap_or_else(|| { self.layouts.push((screen.into(), self.layout.clone())); self.layouts.len() - 1 });
+        &mut self.layouts[i].1
+    }
     pub fn save(&self) {
         let dir = home();
         let t = self.json();
@@ -211,7 +301,6 @@ impl Settings {
         if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&new, t)).and_then(|_| std::fs::rename(&new, dir.join("settings.json"))) { eprintln!("settings: {e}"); }
     }
     fn json(&self) -> String {
-        let q = |s: &str| JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into());
         let all = |v: &[String]| v.iter().map(|s| format!("\n    {}", q(s))).collect::<Vec<_>>().join(",");
         let todos: Vec<_> = self.todos.iter().map(|t| format!("\n    {{\"text\": {}, \"done\": {}{}}}", q(&t.text), t.done, t.due.map_or(String::new(), |(at, all_day)| format!(", \"due\": {}", q(&Typed { at, all_day, ..Default::default() }.when()))))).collect();
         let spaces: Vec<_> = self.spaces.iter().map(|s| {
@@ -222,13 +311,10 @@ impl Settings {
         let folders: Vec<_> = self.folders.iter().map(|f| format!("\n    {{\"id\": {}, \"name\": {}}}", f.0, q(&f.1))).collect();
         let faces: Vec<_> = self.faces.iter().map(|f| format!("\n    {{\"app\": {}, \"picture\": {}}}", q(&f.0), q(&f.1))).collect();
         let events: Vec<_> = self.events.iter().map(|e| format!("\n    {{\"title\": {}, \"at\": {}}}", q(&e.title), q(&e.when()))).collect();
-        let skin = |k: &Skin| format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\", \"blur\": {}, \"big\": {}, \"across\": {}, \"down\": {}}}",
-            PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1, k.blur, k.big, k.across, k.down);
-        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin(k)));
-        let l = &self.look;
-        let accent = match l.accent { Accent::Wallpaper => "wallpaper".into(), Accent::Windows => "windows".into(), Accent::Own([r, g, b]) => format!("#{r:02x}{g:02x}{b:02x}") };
-        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  \"places\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {{\"mode\": \"{}\", \"accent\": \"{accent}\", \"clear\": {}, \"tint\": {}, \"corners\": {}, \"flat\": {}, \"blur\": {}}},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), all(&places::write(&self.places.0)), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), MODES[l.mode as usize].1, l.clear, l.tint, l.corners, l.flat, l.blur, skin(&self.skin), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        let layouts: Vec<_> = self.layouts.iter().map(|(s, l)| format!("\n    {{\"screen\": {}, {}}}", q(s), layout_json(l))).collect();
+        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k)));
+        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
+            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
     }
 }
 
@@ -264,10 +350,37 @@ mod tests {
         assert!(unpack(&zip, &new).is_err() && new.join("images").join("a b.png").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test] fn shares_a_look() {
+        let dir = std::env::temp_dir().join(format!("gumdrop-look-{}", std::process::id()));
+        let (me, friend, file) = (dir.join("me"), dir.join("friend"), dir.join("a.gumdrop"));
+        std::fs::create_dir_all(me.join("images")).unwrap();
+        // The smallest picture there is: one red dot.
+        let dot = decoded("Qk06AAAAAAAAADYAAAAoAAAAAQAAAAEAAAABABgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AA==").unwrap();
+        std::fs::write(me.join("images").join("Rayane at home.BMP"), &dot).unwrap();
+        let own = Layout { places: [(2, 0), (1, 5_000), (0, 9_000)], off: [true, false, false] };
+        let mine = Settings { city: "Rome".into(), edge: Edge::Top, look: Look { clear: 40, accent: Accent::Own([1, 2, 3]), ..Default::default() }, skin: Skin { picture: "Rayane at home.BMP".into(), size: 70, ..crate::skin::ready()[1].1.clone() },
+            layout: Layout { places: places::HOME, off: [false, false, true] }, layouts: vec![("B".into(), own.clone()), ("gone".into(), Layout::default())], ..Default::default() };
+        let t = shared(&mine, &["A".into(), "B".into()], &me).unwrap();
+        assert!(!t.contains("Rome") && !t.contains("Rayane") && !t.contains("\"B\""), "{t}");
+        std::fs::write(&file, &t).unwrap();
+        let mut new = Settings { city: "Paris".into(), layouts: vec![("X".into(), own.clone())], ..Default::default() };
+        new.wear_look(looked(&file, &friend).unwrap(), &["X".into(), "Y".into(), "Z".into()]);
+        assert_eq!((new.city.as_str(), new.edge, &new.look, &new.layout), ("Paris", Edge::Top, &mine.look, &mine.layout));
+        assert_eq!((&new.skin, new.layouts.clone()), (&Skin { picture: "shared.bmp".into(), ..mine.skin.clone() }, vec![("Y".into(), own)]));
+        assert_eq!(std::fs::read(friend.join("images").join("shared.bmp")).unwrap(), dot);
+        // One screen, and a file that is something else, or has something else for a picture.
+        new.wear_look(looked(&file, &friend).unwrap(), &[]);
+        assert!(new.layouts.is_empty());
+        for bad in ["{}".to_string(), "nonsense".into(), mine.json(), t.replace("Qk06", "AAAA"), t.replace("picture.bmp", "picture.png").replace("Qk06", "TVqQ")] { std::fs::write(&file, bad).unwrap(); assert!(looked(&file, &friend).is_err()); }
+        std::fs::write(&file, t.replace("picture.bmp", "..\\\\..\\\\a.exe")).unwrap();
+        assert_eq!(looked(&file, &friend).unwrap().skin.picture, "");
+        assert_eq!((std::fs::read_dir(friend.join("images")).unwrap().count(), std::fs::read_dir(&friend).unwrap().count()), (1, 1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test] fn round_trip() {
         let s = Settings { city: "Forlì \"x\"".into(), money: "CHF EUR".into(), calendars: vec!["https://a/b.ics".into()], clocks: vec!["Asia/Tokyo".into()], todos: vec![Todo { text: "a\nb\\".into(), done: true, due: None }, Todo { text: "Rent".into(), done: false, due: Some((days(2027, 1, 1) * DAY + 540, false)) }, Todo { text: "Cake".into(), done: false, due: Some((days(2027, 1, 2) * DAY, true)) }], pins: vec!["é\u{1F600}".into()],
             spaces: vec![Space { name: "Work".into(), windows: vec![Placed { app: r"id|C:\a.exe".into(), title: "T".into(), show: 3, at: [-10, 0, 800, 600] }] }],
-            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], faces: vec![(r"|C:\b.exe".into(), "a b.png".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, mended: true, everywhere: true, tried: "0.9.0".into(), edge: Edge::Left, places: Places([(1, 0), (0, 6_250), (2, places::END)]), language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: crate::look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true, blur: false },
+            apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], faces: vec![(r"|C:\b.exe".into(), "a b.png".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, mended: true, everywhere: true, tried: "0.9.0".into(), edge: Edge::Left, layout: Layout { places: [(1, 0), (0, 6_250), (2, places::END)], off: [false, false, true] }, layouts: vec![(r"\\.\DISPLAY2".into(), Layout { off: [true, false, true], ..Default::default() })], language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: crate::look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true, blur: false },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }] };
         assert_eq!(parse(&s.json()).unwrap(), s);

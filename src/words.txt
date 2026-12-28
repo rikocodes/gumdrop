@@ -584,3 +584,16 @@ Keep the PC awake | 让电脑保持唤醒 | Tieni attivo il PC | Garder le PC é
 Keep the PC awake for an hour | 让电脑保持唤醒一小时 | Tieni attivo il PC per un’ora | Garder le PC éveillé pendant une heure
 Let the PC sleep again | 允许电脑重新进入睡眠 | Lascia dormire di nuovo il PC | Laisser le PC se remettre en veille
 Stops the PC from sleeping. The screen may turn off | 阻止电脑睡眠，屏幕仍可关闭 | Il PC non va in sospensione. Lo schermo può spegnersi | Empêche la mise en veille. L’écran peut s’éteindre
+# What each screen shows, and sharing a look
+Show on this screen | 在此屏幕上显示 | Mostra su questo schermo | Afficher sur cet écran
+Use this layout on every screen | 在所有屏幕上使用此布局 | Usa questa disposizione su ogni schermo | Utiliser cette disposition sur chaque écran
+Everything else | 其他 | Tutto il resto | Tout le reste
+Share your look | 分享你的外观 | Condividi il tuo stile | Partager votre style
+Save… | 保存… | Salva… | Enregistrer…
+Open… | 打开… | Apri… | Ouvrir…
+Undo | 撤销 | Annulla | Annuler
+Looks of Gumdrop | Gumdrop 外观 | Stili di Gumdrop | Styles de Gumdrop
+My look | 我的外观 | Il mio stile | Mon style
+The look could not be saved | 无法保存外观 | Lo stile non è stato salvato | Le style n’a pas pu être enregistré
+That is not a look of Gumdrop | 这不是 Gumdrop 外观文件 | Non è uno stile di Gumdrop | Ce n’est pas un style de Gumdrop
+New look  •  The settings can undo it | 新外观  •  可在设置中撤销 | Nuovo stile  •  Puoi annullarlo nelle impostazioni | Nouveau style  •  Annulable dans les réglages

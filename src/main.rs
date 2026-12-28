@@ -63,7 +63,7 @@ use windows::{core::*, Win32::{Foundation::*, Graphics::{Dwm::*, Gdi::*}, Media:
 
 /// What a file is chosen for.
 #[derive(Clone, PartialEq)]
-enum Ask { Picture, Copy, Restore, Icon(String) }
+enum Ask { Picture, Copy, Restore, Icon(String), Share, Look }
 const LIP: f32 = GAP; // room for an island's shadow, which also reaches the edge of the screen
 const SHADE: f32 = 22.; // and for a window's
 const HEIGHT: f32 = 44.; // an island at rest
@@ -146,7 +146,7 @@ impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else 
 
 type Worn = (String, bool, u32); // which file your picture is, whether it is for dark words, and how blurred
 type Wound = (Worn, Vec<(image::Image, u32)>); // the frames of a moving picture, and what they were read for
-struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND, fit: Fit, long: [f32; 2] } // `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back. `long` is how much of the edge the apps and the clock take
+struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND, fit: Fit, long: [f32; 2], name: String } // `name` is empty for the main screen. `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back. `long` is how much of the edge the apps and the clock take
 /// What there is room for on the right of a screen: how many readings and tray icons, whether the keyboard language, and what is left over.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Fit { numbers: usize, icons: usize, language: bool, spare: f32 }
@@ -287,6 +287,8 @@ fn screens() -> Vec<HMONITOR> {
     unsafe { let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut v as *mut _ as _)); }
     v
 }
+/// The names of the screens beside the main one, in the order Windows gives them.
+fn other_screens() -> Vec<String> { screens().into_iter().map(screen).filter(|s| (s.1.left, s.1.top) != (0, 0)).map(|s| s.0).collect() }
 fn covers(w: &RECT, m: &RECT) -> bool { w.left <= m.left && w.top <= m.top && w.right >= m.right && w.bottom >= m.bottom }
 /// A maximised window can cover the monitor too, but it has a frame. A browser that was maximised stays so during a fullscreen video, and only takes its frame off.
 fn fills(h: HWND, m: &RECT) -> bool { let mut r = RECT::default(); unsafe { GetWindowRect(h, &mut r).is_ok() && covers(&r, m) && !(IsZoomed(h).as_bool() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0) } }
@@ -338,23 +340,32 @@ impl App {
     /// How long the edge with the bar is, in units.
     fn full(&self, b: usize) -> f32 { let b = &self.bars[b]; (if self.edge.side() { b.area.bottom - b.area.top } else { b.area.right - b.area.left }) as f32 / b.scale }
     /// The most an island beside the pill can take, so it never reaches the pill when that is open.
-    fn room(&self, b: usize) -> f32 { (self.full(b) - self.berth()) / 2. - GAP * 2. }
-    /// The part of the edge that is kept free for the pill, so the others hold still when it opens.
-    fn berth(&self) -> f32 { if self.edge.side() { HEIGHT } else { OPEN.0 } }
+    fn room(&self, b: usize) -> f32 { (self.full(b) - self.berth(b)) / 2. - GAP * 2. }
+    fn layout(&self, b: usize) -> &places::Layout { self.settings.layout_on(&self.bars[b].name) }
+    /// This screen has that island.
+    fn has(&self, b: usize, k: Kind) -> bool { !self.layout(b).off[k as usize] }
+    /// The part of the edge that is kept free for the pill, so the others hold still when it opens. Without a pill there, the two others share all of it, with one gap less.
+    fn berth(&self, b: usize) -> f32 { if !self.has(b, Kind::Pill) { -GAP } else if self.edge.side() { HEIGHT } else { OPEN.0 } }
     /// With the pill out of the middle, the apps also take what the clock does not need, not even for a reading that grows under the mouse.
     fn apps_room(&self, b: usize) -> f32 {
-        if self.settings.places.0[1] == places::HOME[1] { return self.room(b) }
+        if self.has(b, Kind::Pill) && self.layout(b).places[1] == places::HOME[1] { return self.room(b) }
+        if !self.has(b, Kind::Clock) { return self.room(b) * 2. + GAP }
         let fit = self.bars[b].fit;
         let grown = if self.edge.side() { 0. } else { self.numbers.iter().take(fit.numbers).filter(|n| self.grows(b, n)).map(|n| n.more + 8.).fold(0., f32::max) };
         self.room(b) + (fit.spare - grown).max(0.)
     }
     /// How long each island is, and where it starts.
-    fn long(&self, b: usize) -> [f32; 3] { let l = self.bars[b].long; [l[0], self.berth(), l[1]] }
-    fn begins(&self, b: usize) -> [f32; 3] { places::settle(&self.settings.places.0, self.long(b), self.full(b)) }
+    fn long(&self, b: usize) -> [f32; 3] { let l = self.bars[b].long; [l[0], self.berth(b), l[1]] }
+    fn begins(&self, b: usize) -> [f32; 3] {
+        let (l, full) = (self.layout(b), self.full(b));
+        let mut x = places::settle(&l.shown(), self.long(b), full);
+        for k in (0..3).filter(|k| l.off[*k]) { x[k] = places::alone(places::of(&l.places, k), 0., full); } // what belongs to it still opens there
+        x
+    }
     /// Where an island starts in this frame, now that it is `now` long. One that is held follows the mouse.
     fn stand_at(&mut self, b: usize, kind: Kind, now: f32) -> f32 {
         let (k, full, long) = (kind as usize, self.full(b), self.long(b));
-        let (at, free) = (places::of(&self.settings.places.0, k), (full - GAP * 2. - now).max(1.));
+        let (at, free) = (places::of(&self.layout(b).places, k), (full - GAP * 2. - now).max(1.));
         let push = self.begins(b)[k] - places::alone(at, long[k], full);
         let held = self.slide.as_ref().filter(|s| s.moving && s.island == self.bars[b].islands[k]).map(|s| (s.at - s.grab * now).clamp(GAP, GAP + free));
         let (m, end) = (&mut self.canvas.motion, places::END as f32);
@@ -460,12 +471,12 @@ impl App {
         if self.open == Some(self.bars[bar].islands[1]) { return (OPEN.0, self.rows(bar).1) }
         // A long message ends where the islands beside it start.
         let most = if self.edge.side() { f32::MAX } else {
-            let (p, x, long) = (self.settings.places.0, self.begins(bar), self.long(bar));
-            let n = p.iter().position(|p| p.0 == 1).unwrap_or(1);
+            let (p, x, long) = (self.layout(bar).shown(), self.begins(bar), self.long(bar));
+            let n = p.iter().position(|p| p.0 == 1).unwrap_or(0);
             let left = x[1] - if n == 0 { GAP } else { x[p[n - 1].0] + long[p[n - 1].0] + GAP };
-            let right = if n == 2 { self.full(bar) } else { x[p[n + 1].0] } - GAP - x[1] - long[1];
+            let right = if n + 1 >= p.len() { self.full(bar) } else { x[p[n + 1].0] } - GAP - x[1] - long[1];
             // It grows to both sides, by how far along the edge it is.
-            let k = p[n].1 as f32 / places::END as f32;
+            let k = places::of(&p, 1) as f32 / places::END as f32;
             long[1] + (left.max(0.) / k).min(right.max(0.) / (1. - k))
         };
         if self.carded(bar) { return (card::SIZE.0.min(most), card::SIZE.1) }
@@ -494,12 +505,12 @@ impl App {
             self.alone = monitors.len() < all;
             let hides = self.hides();
             for m in monitors {
-                let area = screen(m).1;
+                let (name, area) = screen(m);
                 let (mut dpi, mut y) = (96, 96);
                 let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
-                let island = |name| CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarIsland"), name, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None);
+                let island = |title| CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarIsland"), title, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None);
                 let wall = shell::palette(area);
-                let b = Bar { monitor: m, area, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2] };
+                let b = Bar { monitor: m, area, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96.)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2], name: if (area.left, area.top) == (0, 0) { String::new() } else { name } };
                 stash::accept(b.islands[1]);
                 stash::accept_bin(b.islands[0]);
                 if self.beside { self.bars.push(b); continue }
@@ -546,7 +557,7 @@ impl App {
     fn needed(&self, b: usize) -> bool {
         // The mouse is on the menu then and not on the bar, and a bar that hides takes its menu along.
         self.busy || self.brink == Some(b) || self.find(self.hover.0).is_some_and(|f| f.0 == b) || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some()
-            || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here || self.told.is_some() || self.note.is_some() || self.rang || self.day.typing.is_some()
+            || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here || self.has(b, Kind::Pill) && (self.told.is_some() || self.note.is_some() || self.rang) || self.day.typing.is_some()
     }
     fn leave_edge(&mut self) {
         let clear: Vec<usize> = (0..self.bars.len()).filter(|b| self.clear(*b)).collect();
@@ -572,7 +583,7 @@ impl App {
 
     fn show(&self, i: usize) {
         if !self.bars[i].brink.is_invalid() { unsafe { let _ = ShowWindow(self.bars[i].brink, if self.bars[i].covered { SW_HIDE } else { SW_SHOWNA }); } }
-        for h in self.bars[i].islands { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
+        for (k, h) in self.bars[i].islands.into_iter().enumerate() { unsafe { let _ = ShowWindow(h, if self.bars[i].covered || self.layout(i).off[k] || self.gone_aside(i, h) { SW_HIDE } else { SW_SHOWNA }); } }
     }
     /// A window that is always on top lies over the bar once it comes forward, so the bar goes back above it. Not above one that fills the screen, like a screenshot tool.
     fn rise(&self) {
@@ -645,7 +656,7 @@ impl App {
 
     fn draw(&mut self, i: usize, kind: Kind) {
         let (area, s, h, side) = (self.bars[i].area, self.bars[i].scale, self.bars[i].islands[kind as usize], self.edge.side());
-        if self.bars[i].covered { return }
+        if self.bars[i].covered || !self.has(i, kind) { return }
         if self.gone_aside(i, h) { unsafe { let _ = ShowWindow(h, SW_HIDE); } return }
         let (across, down) = ((area.right - area.left) as f32 / s, (area.bottom - area.top) as f32 / s);
         let target = if kind == Kind::Pill { self.target(i) } else { Default::default() };
@@ -1323,8 +1334,9 @@ impl App {
         let (k, full, long) = (kind as usize, self.full(b), self.long(b));
         // Where it was just drawn, measured by its own length: the pill is shorter than the room it has.
         let far = self.canvas.motion.at_in(self.bars[b].islands[k].0 as isize, SPOT, 0) as u32;
-        let new = places::carry(&self.settings.places.0, k, places::mark(places::alone(far, long[k], full), long[k], full), long, full);
-        if new != self.settings.places.0 { self.settings.places.0 = new; self.draw_islands(); }
+        let old = self.layout(b).shown();
+        let new = places::carry(&old, k, places::mark(places::alone(far, long[k], full), long[k], full), long, full);
+        if new != old { let name = self.bars[b].name.clone(); self.settings.layout_for(&name).put(new); self.draw_islands(); }
         true
     }
     fn draw_islands(&mut self) { for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw_all(k); } }
@@ -1336,7 +1348,32 @@ impl App {
         self.draw_islands();
         true
     }
-    fn place_all(&mut self, p: places::Places) { self.settings.places.0 = p; self.saved(); self.draw_islands(); }
+    fn place_home(&mut self, b: usize) { let name = self.bars[b].name.clone(); self.settings.layout_for(&name).places = places::HOME; self.saved(); self.draw_islands(); }
+    /// Shows an island on this screen, or leaves it out there.
+    fn show_island(&mut self, b: usize, k: usize) {
+        let (name, h) = (self.bars[b].name.clone(), self.bars[b].islands[k]);
+        if !self.settings.layout_for(&name).flip(k) { return }
+        if self.open == Some(h) { self.set_open(None); }
+        if self.keyed.is_some_and(|k| k.0 == h) { self.keyed = None; }
+        if self.panel.open == Some(b) { self.close_panel(); }
+        if self.board.open == Some(b) { self.close_board(); }
+        self.saved();
+        self.lay_out();
+    }
+    /// The screen of this bar is the example for all of them.
+    fn same_everywhere(&mut self, b: usize) { self.settings.layout = self.layout(b).clone(); self.settings.layouts.clear(); self.saved(); self.lay_out(); }
+    /// After other islands were chosen: what is gone takes no room.
+    fn lay_out(&mut self) {
+        for b in 0..self.bars.len() {
+            let off = self.layout(b).off;
+            for (k, n) in [(0, 0), (2, 1)] { if off[k] { self.bars[b].long[n] = 0.; } }
+            if off[2] { self.bars[b].fit = Fit::default(); }
+        }
+        self.draw_islands();
+        for b in 0..self.bars.len() { self.show(b); }
+    }
+    /// The bar on this screen, or another one when only that has the island.
+    fn near(&self, k: Kind) -> Option<usize> { let h = self.here(); std::iter::once(h).chain(0..self.bars.len()).find(|b| *b < self.bars.len() && self.has(*b, k)) }
     /// The kept file that just started to follow the mouse.
     fn pulled(&mut self, h: HWND, l: LPARAM) -> Option<String> {
         let (at, s) = (self.held.as_ref()?.1, self.bars[self.find(h)?.0].scale);
@@ -1583,13 +1620,14 @@ impl App {
     fn key(&mut self, h: HWND, k: VIRTUAL_KEY) -> Option<(Hit, POINT)> {
         let (_, n) = self.keyed.filter(|k| k.0 == h)?;
         let (stops, all) = (self.stops(h), self.bars[self.find(h)?.0].islands);
-        let islands = self.settings.places.0.map(|p| all[p.0]); // as they stand
+        let islands: Vec<_> = self.layout(self.find(h)?.0).shown().into_iter().map(|p| all[p.0]).collect(); // as they stand
+        let many = islands.len();
         let i = islands.iter().position(|x| *x == h)?;
         let last = |a: &Self, h| a.stops(h).len().saturating_sub(1);
         match k {
-            VK_RIGHT | VK_DOWN => if n + 1 < stops.len() { self.key_to(h, n + 1) } else { self.key_to(islands[(i + 1) % 3], 0) },
-            VK_LEFT | VK_UP => if n > 0 { self.key_to(h, n - 1) } else { let to = islands[(i + 2) % 3]; let n = last(self, to); self.key_to(to, n) },
-            VK_TAB => self.key_to(islands[(i + if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { 2 } else { 1 }) % 3], 0),
+            VK_RIGHT | VK_DOWN => if n + 1 < stops.len() { self.key_to(h, n + 1) } else { self.key_to(islands[(i + 1) % many], 0) },
+            VK_LEFT | VK_UP => if n > 0 { self.key_to(h, n - 1) } else { let to = islands[(i + many - 1) % many]; let n = last(self, to); self.key_to(to, n) },
+            VK_TAB => self.key_to(islands[(i + if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 { many - 1 } else { 1 }) % many], 0),
             VK_HOME => self.key_to(h, 0),
             VK_END => { let n = last(self, h); self.key_to(h, n) }
             VK_ESCAPE => { self.keyed = None; self.set_open(None); self.hovered(HWND::default(), Hit::None); if !self.active.is_invalid() { bring(self.active); } }
@@ -1603,8 +1641,11 @@ impl App {
     /// The Windows key together with another one. Windows would use these for its own taskbar, which is hidden.
     fn shortcut(&mut self, what: usize, c: usize) {
         if self.bars.is_empty() { return }
-        let islands = self.bars[self.here()].islands;
-        self.come(self.here());
+        // An app starts from its number also where the apps are left out. The rest needs its island, on this screen or on another.
+        let b = match what { keys::PICK => Some(self.here()), keys::APPS => self.near(Kind::Apps), keys::NOTES => self.near(Kind::Pill), _ => self.near(Kind::Clock) };
+        let Some(b) = b else { return };
+        let islands = self.bars[b].islands;
+        self.come(b);
         allow();
         match what {
             keys::PICK => {
@@ -1627,7 +1668,7 @@ impl App {
     }
     /// The shortcuts that open a menu: Win+X, and Win+Alt with a number.
     fn asks_menu(&self, what: usize, c: usize) -> Option<(HWND, Hit, POINT)> {
-        let h = self.bars.get(self.here())?.islands[0];
+        let h = self.bars[self.near(Kind::Apps)?].islands[0];
         let hit = match what { keys::MENU => Hit::Start, keys::PICK if c & keys::ALT != 0 => Hit::App(c & 0xFF), _ => return None };
         let r = self.on_desktop(h, self.stops(h).into_iter().find(|s| s.0 == hit)?.2);
         Some((h, hit, POINT { x: r.left, y: r.top }))
@@ -2339,7 +2380,7 @@ impl App {
         if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell(t("Search \u{201C}clock London\u{201D} to pick a place").into()); }
         if more && self.settings.city.is_empty() && self.settings.bar.last().is_some_and(|n| n == "sun" || n == "weather") { self.tell(t("Search \u{201C}weather Rome\u{201D} to pick a place").into()); }
         self.saved();
-        if more && self.bars.get(self.here()).is_some_and(|b| !b.covered && self.numbers.len() > b.fit.numbers) { self.tell(t("Not everything fits in the bar on this screen").into()); }
+        if more && self.bars.get(self.here()).is_some_and(|b| !b.covered && !self.settings.layout_on(&b.name).off[2] && self.numbers.len() > b.fit.numbers) { self.tell(t("Not everything fits in the bar on this screen").into()); }
     }
     fn saved(&mut self) {
         self.settings.save();
@@ -2419,14 +2460,15 @@ impl App {
     /// Windows' own window for choosing a file, which would hold up the bar if it did not have its own thread.
     fn ask_file(&self, what: Ask) {
         let (owner, to, picked) = (self.setup.window.0 as usize, self.control.0 as usize, self.picked.clone());
+        let (set, others) = (self.settings.clone(), other_screens());
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let ask = || -> Result<std::path::PathBuf> {
-                let zip = matches!(what, Ask::Copy | Ask::Restore);
-                let kind = if zip { h("Settings of Gumdrop") } else { h("Pictures") };
-                let d: IFileDialog = if what == Ask::Copy { CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()? } else { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()? };
-                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: if zip { w!("*.zip") } else { w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico") } }])?;
+                let (kind, ends) = match what { Ask::Copy | Ask::Restore => (h("Settings of Gumdrop"), w!("*.zip")), Ask::Share | Ask::Look => (h("Looks of Gumdrop"), w!("*.gumdrop")), _ => (h("Pictures"), w!("*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.ico")) };
+                let d: IFileDialog = if matches!(what, Ask::Copy | Ask::Share) { CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?.cast()? } else { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?.cast()? };
+                d.SetFileTypes(&[Common::COMDLG_FILTERSPEC { pszName: PCWSTR(kind.as_ptr()), pszSpec: ends }])?;
                 if what == Ask::Copy { d.SetDefaultExtension(w!("zip"))?; d.SetFileName(w!("Gumdrop.zip"))?; }
+                if what == Ask::Share { d.SetDefaultExtension(w!("gumdrop"))?; d.SetFileName(&h("My look"))?; }
                 d.Show((!matches!(what, Ask::Icon(_))).then_some(HWND(owner as _)))?;
                 let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
                 let path = p.to_string().unwrap_or_default().into();
@@ -2434,7 +2476,7 @@ impl App {
                 Ok(path)
             };
             if let Ok(p) = ask() {
-                let read = match what { Ask::Copy => store::backup(&p).map(|_| None), Ask::Restore => store::restore(&p).map(Some), _ => Ok(None) };
+                let read = match what { Ask::Copy => store::backup(&p).map(|_| None), Ask::Restore => store::restore(&p).map(Some), Ask::Share => store::share(&set, &others, &p).map(|_| None), Ask::Look => store::open_look(&p).map(Some), _ => Ok(None) };
                 *picked.lock().unwrap() = Some((what, p, read)); let _ = PostMessageW(Some(HWND(to as _)), MSG_PICTURE, WPARAM(0), LPARAM(0)); }
         });
     }
@@ -2443,7 +2485,9 @@ impl App {
         let Some((what, from, read)) = self.picked.lock().unwrap().take() else { return };
         match (&what, read) {
             (Ask::Copy | Ask::Restore, Err(e)) => { eprintln!("copy: {e}"); return self.tell(t(if what == Ask::Copy { "The copy could not be saved" } else { "That is not a copy of the settings" }).into()) }
-            (Ask::Copy, _) => return self.tell(f("Saved {}", &[&day::name(&from.to_string_lossy())])),
+            (Ask::Share | Ask::Look, Err(e)) => { eprintln!("look: {e}"); return self.tell(t(if what == Ask::Share { "The look could not be saved" } else { "That is not a look of Gumdrop" }).into()) }
+            (Ask::Look, Ok(Some(new))) => return self.wear_look(new),
+            (Ask::Copy | Ask::Share, _) => return self.tell(f("Saved {}", &[&day::name(&from.to_string_lossy())])),
             (Ask::Restore, Ok(Some(new))) => return self.wear(new),
             _ => {}
         }
@@ -2461,6 +2505,28 @@ impl App {
         self.saved();
         self.icons.clear();
         self.draw_all(Kind::Apps);
+    }
+    /// Opens a look from a file, off this thread because it can hold a big picture.
+    fn read_look(&self, p: std::path::PathBuf) {
+        let (to, picked) = (self.control.0 as usize, self.picked.clone());
+        std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let read = store::open_look(&p).map(Some);
+            *picked.lock().unwrap() = Some((Ask::Look, p, read)); let _ = PostMessageW(Some(HWND(to as _)), MSG_PICTURE, WPARAM(0), LPARAM(0));
+        });
+    }
+    /// The look from before is kept, and going back to it keeps this one, so nothing is lost.
+    fn wear_look(&mut self, new: store::Settings) {
+        let others = other_screens();
+        if let Err(e) = store::share(&self.settings, &others, &store::undo()) { eprintln!("look: {e}"); return self.tell(t("The look could not be saved").into()) }
+        self.setup.undo = true;
+        self.settings.wear_look(new, &others);
+        self.edge = self.settings.edge;
+        self.saved();
+        let _ = self.build();
+        self.restyle();
+        self.read_numbers();
+        self.tell(t("New look  \u{2022}  The settings can undo it").into());
     }
     fn open_notes(&mut self) {
         let Some(b) = self.bars.get(self.here()) else { return };
@@ -2500,6 +2566,7 @@ impl App {
         self.setup.screens = screens().into_iter().map(|m| screen(m).0).collect();
         self.setup.programs = self.programs();
         self.setup.startup = startup::on();
+        (self.setup.name, self.setup.undo) = (self.bars[b].name.clone(), store::undo().exists());
         self.setup.logo = std::env::current_exe().ok().and_then(|e| shell::icon(&format!("|{}", e.display()), 96)).and_then(|i| self.canvas.bitmap(&i).ok());
         let ht = self.setup.height(&self.settings);
         self.arrive(self.setup.window, (setup::WIDTH / 2., ht / 2.), 0.24, self.setup.pieces(&self.settings), self.bars[b].palette, App::draw_setup);
@@ -2543,6 +2610,8 @@ impl App {
             Pick(Pick::Arrive, i) => { self.settings.skin.arrive = skin::ARRIVALS[i].0; self.signal(Default::default()); } // shows it at once
             Pick(Pick::Picture, 0) => return self.ask_file(Ask::Picture),
             Pick(Pick::Copy, i) => return self.ask_file(if i == 0 { Ask::Copy } else { Ask::Restore }),
+            Pick(Pick::Share, 2) => return self.read_look(store::undo()),
+            Pick(Pick::Share, i) => return self.ask_file(if i == 0 { Ask::Share } else { Ask::Look }),
             Pick(Pick::Update, _) => { if update::NEW.lock().unwrap().is_some() { self.update() } else if *update::LAST.lock().unwrap() != update::Look::Now { update::look(self.control, MSG_UPDATE) } return self.draw_setup() }
             Pick(Pick::Links, i) => return search::run(&search::Action::Open(if i == 0 { update::page(update::VERSION) } else { update::HOME.into() })),
             Pick(Pick::Help, i) => return search::run(&search::Action::Open(format!("{}{}", update::HOME, ["/issues/new", "/blob/main/LICENSE"][i]))),
@@ -2559,6 +2628,7 @@ impl App {
             Flip(Flip::Updates) => self.settings.toggle(update::OFF),
             Flip(Flip::Alone) => self.settings.toggle(update::ALONE),
             Flip(Flip::Choice(i)) => self.choose(i),
+            Flip(Flip::Island(k)) => if let Some(b) = self.setup.open.filter(|b| *b < self.bars.len()) { self.show_island(b, k) },
             Flip(Flip::Brief(i)) => self.toggle_number(board::BRIEF[i].0.into()),
             Flip(Flip::Tray(i)) => if let Some(p) = self.setup.programs.get(i) { let p = p.0.clone(); self.keep_icon(p) },
             _ => return,
@@ -2860,6 +2930,7 @@ enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
 const CHOICES: [(&str, &str); 11] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time")];
+const LOOK: usize = 4; // in place of the window that an agent sends along, which is never this number
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
@@ -2878,6 +2949,7 @@ fn meanwhile<R>(f: impl FnOnce() -> R) -> R {
 /// Right-click menu. It runs its own message loop, so nothing may be borrowed here.
 fn menu(h: HWND, hit: Hit, p: POINT) {
     let (under, size, bar, on, (edge, only), everywhere) = with(|a| { a.held = None; a.close_peek(); (a.under(h, hit), a.settings.size(), a.settings.bar.clone(), a.settings.on.clone(), (a.edge, a.settings.screen.clone()), (a.bars.len() > 1).then_some(a.settings.everywhere)) }).unwrap_or((Under::Nothing, 0, vec![], vec![], Default::default(), None));
+    let Some((at, on_screen, own_layouts)) = with(|a| a.find(h).map(|f| (f.0, a.layout(f.0).clone(), a.bars.len() > 1 && !a.settings.layouts.is_empty()))).flatten() else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let add = |m, n: usize, text: &str| { let _ = AppendMenuW(m, MF_STRING, n, &HSTRING::from(text)); };
@@ -2968,12 +3040,18 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             for (i, (program, tip, on)) in icons.iter().enumerate() { let _ = AppendMenuW(right, if *on { MF_CHECKED } else { MF_STRING }, TRAY + i, &HSTRING::from(label(if tip.is_empty() { program } else { tip }))); }
             let _ = AppendMenuW(own, MF_POPUP, right.0 as usize, &words::h("Clock and tray"));
         }
+        if let Ok(here) = CreatePopupMenu() {
+            let last = on_screen.shown().len() == 1;
+            for (k, name) in setup::ISLANDS.iter().enumerate() { let _ = AppendMenuW(here, match on_screen.off[k] { true => MF_STRING, false if last => MF_CHECKED | MF_GRAYED, false => MF_CHECKED }, 90 + k, &words::h(name)); }
+            if own_layouts { line(here); add(here, 93, words::t("Use this layout on every screen")); }
+            let _ = AppendMenuW(own, MF_POPUP, here.0 as usize, &words::h("Show on this screen"));
+        }
         if let Ok(place) = CreatePopupMenu() {
             for (i, name) in [&words::h("Bottom"), &words::h("Top"), &words::h("Left"), &words::h("Right")].into_iter().enumerate() { let _ = AppendMenuW(place, if i == edge as usize { MF_CHECKED } else { MF_STRING }, PLACE + i, name); }
             line(place);
             choice(place, 0);
             choice(place, 6);
-            if with(|a| a.settings.places.0 != places::HOME).unwrap_or(false) { line(place); add(place, 58, words::t("Put the pills back in their places")); }
+            if on_screen.places != places::HOME { line(place); add(place, 58, words::t("Put the pills back in their places")); }
             if all.len() > 1 {
                 line(place);
                 let one = all.iter().any(|s| s.0 == only);
@@ -3017,7 +3095,9 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (18, _) => { with(App::open_setup); }
             (38, _) => { with(App::open_notes); }
             (59, _) => { with(App::update); }
-            (58, _) => { with(|a| a.place_all(places::HOME)); }
+            (58, _) => { with(|a| a.place_home(at)); }
+            (n @ 90..=92, _) => { with(|a| a.show_island(at, n as usize - 90)); }
+            (93, _) => { with(|a| a.same_everywhere(at)); }
             (16, _) => desks::add(),
             (17, _) => desks::close(),
             (n, Under::Desks(d)) if n as usize >= LISTED => desks::go(&d, n as usize - LISTED),
@@ -3076,6 +3156,10 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         let Some(sign) = ["\u{E7F6}", "\u{E7F5}", "\u{E962}", "\u{E92E}", "\u{E7FC}", "\u{E8EA}"].into_iter().find(|s| *s == sign) else { return LRESULT(0) };
         with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default() }); } a.told = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.told.is_none()) { a.present(&d); } });
         return LRESULT(1) } }
+    // A look that was opened from its file.
+    if m == WM_COPYDATA { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == LOOK && !c.lpData.is_null() {
+        let p: Vec<u16> = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+        with(|a| a.read_look(String::from_utf16_lossy(&p).into())); return LRESULT(1) } }
     if m == WM_COPYDATA { if let Some(mut n) = agent::heard(l) { with(|a| { // The agent's own short-lived program writes English.
         let asks = n.title.ends_with(" needs you");
         if let Some(name) = n.title.strip_suffix(" needs you") { n.title = f("{} needs you", &[&name]); } else if let Some(name) = n.title.strip_suffix(" is done") { n.title = f("{} is done", &[&name]); }
@@ -3371,7 +3455,12 @@ fn main() -> Result<()> {
         // For the tests: runs next to a bar that is in use, and leaves the taskbar, the tray, the keys and the edge of the screen alone.
         let beside = args.iter().any(|a| a == "--beside");
         BESIDE.store(beside, SeqCst);
-        if !beside && FindWindowW(w!("BarControl"), None).is_ok() { return Ok(()) } // already running, also under its old name, Bar
+        let look = args.get(1).filter(|a| a.to_lowercase().ends_with(".gumdrop"));
+        // Already running, also under its old name, Bar.
+        if let (false, Ok(h)) = (beside, FindWindowW(w!("BarControl"), None)) {
+            if let Some(p) = look { let p: Vec<u16> = p.encode_utf16().collect(); let d = COPYDATASTRUCT { dwData: LOOK, cbData: p.len() as u32 * 2, lpData: p.as_ptr() as _ }; SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&d as *const _ as _), SMTO_ABORTIFHUNG, 1000, None); }
+            return Ok(())
+        }
         let hub_class = if beside { w!("BarBeside") } else { w!("BarControl") };
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
         OleInitialize(None)?; // COM, and dropping files
@@ -3444,7 +3533,7 @@ fn main() -> Result<()> {
         shell::watch_bin(hub, MSG_BIN);
         let to = hub.0 as usize;
         listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
-        with(|a| { a.read_bin(); a.update_alone(); });
+        with(|a| { a.read_bin(); a.update_alone(); if let Some(p) = look { a.read_look(p.into()); } });
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         if !beside { keys::start(hub, MSG_KEY); SetTimer(Some(hub), TIMER_UPDATE, 60_000, None); } // not at once, so signing in stays quick
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);

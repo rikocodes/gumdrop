@@ -196,7 +196,7 @@ mod tests {
                 }
             }
         }
-        let tables = crate::CHOICES.iter().map(|c| c.1).chain(crate::SIZES.map(|s| s.1)).chain(crate::board::BRIEF.map(|b| crate::board::label(b.0))).chain(crate::setup::PAGES).chain(crate::look::LOOKS.iter().map(|l| l.0).filter(|n| *n != "Gumdrop"))
+        let tables = crate::CHOICES.iter().map(|c| c.1).chain(crate::SIZES.map(|s| s.1)).chain(crate::board::BRIEF.map(|b| crate::board::label(b.0))).chain(crate::setup::PAGES).chain(crate::setup::ISLANDS).chain(crate::look::LOOKS.iter().map(|l| l.0).filter(|n| *n != "Gumdrop"))
             .chain(crate::panel::PAGES.iter().map(|p| p.1)).chain(crate::search::HELP.iter().flat_map(|h| [h.0, h.1])).chain(crate::search::SETTINGS.iter().flat_map(|s| [s.0, s.1]).filter(|s| !s.is_empty()));
         for s in tables { if !table().contains_key(s) { missing.push(s.into()); } }
         assert!(missing.is_empty(), "{missing:#?}");

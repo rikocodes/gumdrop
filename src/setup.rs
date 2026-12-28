@@ -8,17 +8,19 @@ const HEAD: f32 = 60.; // the pages, above what scrolls
 const VIEW: f32 = 480.;
 const LEFT: f32 = 172.; // where the controls start, after their names
 const WHITE: [f32; 3] = [1.; 3];
+/// The islands, in the order of `places::NAMES`.
+pub const ISLANDS: [&str; 3] = ["Apps", "Pill", "Clock and tray"];
 pub const PAGES: [&str; 5] = ["Looks", "Pill", "Bar", "Clock, tray", "About"];
 const SMALL: Font = Font { size: 12., ..TEXT };
 // Names for the things that move.
 pub const TALL: u32 = 1; const SCROLL: u32 = 2; const OVER: u32 = 4; const PRESS: u32 = 5; const ON: u32 = 6; const FILL: u32 = 7; const NEAR: u32 = 8; const SEEN: u32 = 9; const RING: u32 = 10; const PICKED: u32 = 20;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language, Copy, Update, Links, Help }
+pub enum Pick { Page, Mode, Accent, Edge, Screen, Size, Pattern, Colour, Ground, Arrive, Picture, Fit, Language, Copy, Share, Update, Links, Help }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Slide { Hue, Strength, Clear, Tint, Corners, Much, Zoom, Speed, OwnHue, OwnStrength, GroundHue, GroundLight, Show, Blur, Big, Across, Down }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Alone, Choice(usize), Brief(usize), Tray(usize) }
+pub enum Flip { Depth, Blur, Everywhere, Startup, Updates, Alone, Choice(usize), Brief(usize), Tray(usize), Island(usize) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit { Close, Look(usize), Skin(usize), Pick(Pick, usize), Slide(Slide, f32), Flip(Flip), Drag, None }
 enum Row { Head(&'static str), About(String), Looks, Skins, Pick(Pick, &'static str, Vec<String>, usize), Slide(Slide, &'static str), Flip(Flip, String, &'static str, bool) }
@@ -32,6 +34,8 @@ pub struct Setup {
     pub startup: bool, // it opens when you sign in, as Windows had it when this window opened
     pub picture: Option<(ID2D1Bitmap, bool)>, // your own, in the pill
     pub logo: Option<ID2D1Bitmap>,
+    pub name: String, // the screen it opened on, as `Settings::layout_on` wants it
+    pub undo: bool, // there is a look from before the one that was opened
 }
 /// The part of a row of choices that belongs to one of them.
 fn share(r: Rect, n: usize, i: usize) -> Rect { let w = (r.right - r.left) / n as f32; rect(r.left + i as f32 * w, r.top, w, r.bottom - r.top) }
@@ -70,7 +74,7 @@ pub fn set(set: &mut Settings, s: Slide, v: f32) {
 }
 
 impl Setup {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), startup: false, picture: None, logo: None } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, at: None, page: 0, top: 0., hover: Hit::None, down: Hit::None, slide: None, held: None, key: None, screens: vec![], programs: vec![], wall: Default::default(), system: look::system(), startup: false, picture: None, logo: None, name: String::new(), undo: false } }
     pub fn close(&mut self) { *self = Self { page: self.page, picture: self.picture.take(), system: self.system, ..Self::new(self.window) }; }
     pub fn go(&mut self, page: usize) { (self.page, self.top) = (page, 0.); }
     fn rows(&self, s: &Settings) -> Vec<(f32, Row)> {
@@ -85,6 +89,9 @@ impl Setup {
                 v.extend([Row::Slide(Slide::Tint, t("Background tint")), Row::Slide(Slide::Clear, t("Transparency"))]);
                 if l.clear > 0 { v.push(Row::Flip(Flip::Blur, t("Frosted glass").into(), t("Blurs what is behind the bar. Windows that open always are"), l.blur)); }
                 v.extend([Row::Slide(Slide::Corners, t("Round corners")), Row::Flip(Flip::Depth, t("Depth and glow").into(), t("Deeper shadows, and the colours of the song in the pill"), !l.flat)]);
+                let mut share = words(&[t("Save\u{2026}"), t("Open\u{2026}")]);
+                if self.undo { share.push(t("Undo").into()); }
+                v.push(Row::Pick(Pick::Share, t("Share your look"), share, usize::MAX));
                 v
             }
             1 => {
@@ -106,6 +113,10 @@ impl Setup {
                 if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, t("Screens"), std::iter::once(t("All").into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
                 v.push(Row::Pick(Pick::Size, t("Size"), crate::SIZES.iter().map(|s| t(s.1).into()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
                 v.extend([0, 6, 1, 2, 9, 3, 7].map(|i| choice(i, "")));
+                let off = s.layout_on(&self.name).off;
+                v.push(Row::Head(t("Show on this screen")));
+                v.extend((0..3).map(|k| Row::Flip(Flip::Island(k), t(ISLANDS[k]).into(), "", !off[k])));
+                v.push(Row::Head(t("Everything else")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, t("All open apps on every screen").into(), "", s.everywhere)); }
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
                 v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
@@ -268,7 +279,7 @@ impl Setup {
                 c.text(&says(part(s, *p)), rect(TRACK.1 + 16., y, 44., row.tall()), SMALL, WHITE, 0.65)
             }
             Row::Flip(p, t, note, on) => {
-                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Alone => 5, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
+                let n = match p { Flip::Depth => 0, Flip::Everywhere => 1, Flip::Startup => 2, Flip::Updates => 3, Flip::Blur => 4, Flip::Alone => 5, Flip::Island(i) => 6 + i, Flip::Choice(i) => 10 + i, Flip::Brief(i) => 40 + i, Flip::Tray(i) => 100 + i } as isize;
                 let near = c.motion.to(NEAR, 1000 + n, (self.hover == Hit::Flip(*p)) as u8 as f32, TOUCH);
                 c.fill(rect(PAD - 8., y + 1., WIDTH - PAD * 2. + 16., row.tall() - 2.), 12., WHITE, 0.05 * near)?;
                 let (first, w) = (if note.is_empty() { row.tall() } else { 32. }, WIDTH - PAD * 2. - 64.);

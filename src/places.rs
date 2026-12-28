@@ -7,14 +7,25 @@ pub type Places = [(usize, u32); 3];
 pub const NAMES: [&str; 3] = ["apps", "pill", "clock"];
 pub const END: u32 = 10_000;
 pub const HOME: Places = [(0, 0), (1, END / 2), (2, END)];
+/// What one screen shows: where its islands stand, and which of them are left out there.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Layout { pub places: Places, pub off: [bool; 3] }
+impl Default for Layout { fn default() -> Self { Self { places: HOME, off: [false; 3] } } }
+impl Layout {
+    pub fn shown(&self) -> Vec<(usize, u32)> { self.places.iter().copied().filter(|p| !self.off[p.0]).collect() }
+    /// Takes new places for the ones that are shown. The others keep their turn.
+    pub fn put(&mut self, shown: Vec<(usize, u32)>) { let mut v = shown.into_iter(); for p in self.places.iter_mut().filter(|p| !self.off[p.0]) { if let Some(n) = v.next() { *p = n; } } }
+    /// Shows an island or leaves it out. The last one stays, or nothing could bring the others back.
+    pub fn flip(&mut self, k: usize) -> bool { let ok = self.off[k] || self.shown().len() > 1; if ok { self.off[k] ^= true; } ok }
+}
 /// Both ends and the middle. An island let go close to one is put there, and makes room for one that you put somewhere else.
 const SPOTS: [u32; 3] = [0, END / 2, END];
 
 /// Where an island that is `long` starts when nothing is in its way.
 pub fn alone(at: u32, long: f32, full: f32) -> f32 { GAP + at as f32 / END as f32 * (full - GAP * 2. - long) }
-pub fn of(p: &Places, k: usize) -> u32 { p.iter().find(|p| p.0 == k).map_or(0, |p| p.1) }
+pub fn of(p: &[(usize, u32)], k: usize) -> u32 { p.iter().find(|p| p.0 == k).map_or(0, |p| p.1) }
 /// Where each island starts, as near to its own place as the others allow.
-pub fn settle(p: &Places, long: [f32; 3], full: f32) -> [f32; 3] {
+pub fn settle(p: &[(usize, u32)], long: [f32; 3], full: f32) -> [f32; 3] {
     let mut before = [0.; 3]; // what stands before each of them
     let mut sum = 0.;
     // Islands that are in each other's way move together, by their weight.
@@ -35,12 +46,12 @@ pub fn mark(x: f32, long: f32, full: f32) -> u32 {
     SPOTS.into_iter().find(|s| (alone(*s, long, full) - x).abs() < 14.).unwrap_or(((x - GAP) / (full - GAP * 2. - long).max(1.) * END as f32).clamp(0., END as f32) as u32)
 }
 /// Puts island `k` at `at`, in the order that moves the least. The carried one counts twice, so a long one can pass a short one at the end.
-pub fn carry(p: &Places, k: usize, at: u32, long: [f32; 3], full: f32) -> Places {
+pub fn carry(p: &[(usize, u32)], k: usize, at: u32, long: [f32; 3], full: f32) -> Vec<(usize, u32)> {
     let rest: Vec<_> = p.iter().copied().filter(|p| p.0 != k).collect();
     let now = p.iter().position(|p| p.0 == k).unwrap_or(0);
-    let put = |n: usize| { let mut v = rest.clone(); v.insert(n, (k, at)); [v[0], v[1], v[2]] };
-    let cost = |p: &Places| { let x = settle(p, long, full); p.iter().map(|&(i, at)| (x[i] - alone(at, long[i], full)).abs() * long[i] * if i == k { 2. } else { 1. }).sum::<f32>() };
-    [now, 0, 1, 2].map(put).into_iter().min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap_or(*p)
+    let put = |n: usize| { let mut v = rest.clone(); v.insert(n, (k, at)); v };
+    let cost = |p: &Vec<(usize, u32)>| { let x = settle(p, long, full); p.iter().map(|&(i, at)| (x[i] - alone(at, long[i], full)).abs() * long[i] * if i == k { 2. } else { 1. }).sum::<f32>() };
+    std::iter::once(now).chain(0..=rest.len()).map(put).min_by(|a, b| cost(a).total_cmp(&cost(b))).unwrap_or(p.to_vec())
 }
 /// In the settings: a name and a number for each. Anything else gives the places the app comes with.
 pub fn read(v: &[String]) -> Places {
@@ -75,20 +86,32 @@ mod tests {
     /// Every island can be carried to both ends and back home, also a long one past a short one.
     #[test] fn carried_anywhere() {
         for full in [880., 1920., 3440.] { let most = (full - PILL) / 2. - GAP * 2.; for long in [[most, PILL, most], [100., PILL, most], [most, PILL, 150.]] { for k in 0..3 {
-            let to = |p: &Places, at| carry(p, k, at, long, full);
+            let to = |p: &[(usize, u32)], at| carry(p, k, at, long, full);
             let (first, last) = (to(&HOME, 0), to(&HOME, END));
             assert_eq!((first[0].0, last[2].0), (k, k), "{k} {full} {long:?}");
             assert!((settle(&first, long, full)[k] - GAP).abs() < 0.01 && (settle(&last, long, full)[k] + long[k] + GAP - full).abs() < 0.01);
         } } }
         let long = [600., PILL, 300.];
         let p = carry(&HOME, 1, 0, long, 1920.);
-        assert_eq!((settle(&p, long, 1920.), carry(&p, 1, END / 2, long, 1920.)), ([392., 6., 1614.], HOME));
+        assert_eq!((settle(&p, long, 1920.), carry(&p, 1, END / 2, long, 1920.)), ([392., 6., 1614.], HOME.to_vec()));
         // One that is only nudged against its neighbour stays on its side.
         assert_eq!(carry(&HOME, 1, mark(560., PILL, 1920.), long, 1920.)[0].0, 0);
         // And one that was put down somewhere pushes the pill, which was not.
         let p = carry(&HOME, 0, mark(300., 600., 1920.), long, 1920.);
         let x = settle(&p, long, 1920.);
         assert!(p[0].0 == 0 && (x[0] - 300.).abs() < 3. && (x[1] - 906.).abs() < 3., "{p:?} {x:?}");
+    }
+    /// One that is left out takes no room and does not push the others, and it comes back where it was.
+    #[test] fn left_out() {
+        let mut l = Layout::default();
+        assert!(l.flip(1));
+        let long = [900., PILL, 700.];
+        assert_eq!(settle(&l.shown(), long, 1920.), [6., 0., 1214.]);
+        l.put(carry(&l.shown(), 0, END, long, 1920.));
+        assert_eq!((l.places, settle(&l.shown(), long, 1920.)), ([(2, END), (1, END / 2), (0, END)], [1014., 0., 308.]));
+        assert!(l.flip(0) && !l.flip(2) && l.off == [true, true, false], "the last one stays");
+        assert_eq!(settle(&l.shown(), long, 1920.)[2], 1214.);
+        assert!(l.flip(1) && l.shown() == [(2, END), (1, END / 2)]);
     }
     #[test] fn snaps_and_reads() {
         assert_eq!([0., 15., 650., 900., 1310.].map(|x| mark(x, 600., 1920.)), [0, 0, END / 2, 6_834, END]);

@@ -100,6 +100,11 @@ Name: "{userprograms}\Gumdrop"; Filename: "{app}\gumdrop.exe"
 [Registry]
 ; Gumdrop writes this itself. Here only so that it goes away with the app.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Gumdrop"; Flags: uninsdeletevalue
+; A look that a friend sent opens in Gumdrop.
+Root: HKCU; Subkey: "Software\Classes\.gumdrop"; ValueType: string; ValueData: "Gumdrop.Look"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Gumdrop.Look"; ValueType: string; ValueData: "Gumdrop look"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Gumdrop.Look\DefaultIcon"; ValueType: string; ValueData: "{app}\gumdrop.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Gumdrop.Look\shell\open\command"; ValueType: string; ValueData: """{app}\gumdrop.exe"" ""%1"""
 
 [Run]
 ; The package never changes, so an update leaves it alone.
