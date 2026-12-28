@@ -36,7 +36,7 @@ try {
   $clock = Island 'Clock' $b; $A = [System.Windows.Automation.AutomationElement]
   ($A::FromHandle($clock).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -eq 'Quick controls' }).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Pump 1000
   $panel = [N]::Of($bar.Id, 'BarPanel', '')[0]; Shot 'mixer-main' $panel
-  Click $panel 301 $(if (Get-CimInstance Win32_Battery) { 222 } else { 158 }); Pump 1500; Shot 'mixer' $panel
+  Click $panel 301 $(if (Get-CimInstance Win32_Battery) { 286 } else { 222 }); Pump 1500; Shot 'mixer' $panel
   $top = 54 + 50 * [M]::Outputs() + 30; $y = $top + 35; $x = { param($v) 64 + 238 * $v }
   Say "outputs: $([M]::Outputs()), the page has room for apps: $(([N]::Rect($panel).B - [N]::Rect($panel).T) * 96 / [N]::GetDpiForWindow($panel)) high" ((([N]::Rect($panel).B - [N]::Rect($panel).T) * 96 / [N]::GetDpiForWindow($panel)) -ge $top + 50)
   # A drag that wanders off the line, and off the panel.
