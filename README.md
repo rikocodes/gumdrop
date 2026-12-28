@@ -198,7 +198,7 @@ To remove it, turn off **Start with Windows**, quit it, run the same line with `
 
 ## Your data
 
-Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself, also not when it mutes the microphone. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
+Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text stays in memory unless you pin it. The last ten copied pictures stay in memory too, and are never saved. Copies that an app marks as private, as password managers do, are left out. Which app uses the microphone or the camera comes from the list that Windows keeps for its own privacy page. Gumdrop never listens or looks itself, also not when it mutes the microphone. Your notes are in `notes.txt` in the same folder. Screen time is only counted once you turn it on, and is kept for seven days in `screen time.txt` there. A saved copy of your settings holds your notes too, but not your screen time. The limits of your AI plans are read from what Claude Code, the Claude desktop app and Codex already have on this PC. Notifications are not stored or sent anywhere: after a restart, Gumdrop reads the ones that Windows still has. Dismissing one, or opening its app, also removes it from Windows. The recent files in the start panel come from the list that Windows keeps.
 
 The bar goes online only for these:
 
@@ -222,7 +222,7 @@ cargo build --release
 .\target\release\gumdrop.exe
 ```
 
-`package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was. It also makes Gumdrop its status line when you have none, because only a status line gets to see the limits of your plan. Undo it with `-Remove`.
+`package\agents.ps1` adds Gumdrop to your Claude Code settings, and keeps a copy of the file as it was. It also makes Gumdrop its status line when you have none, because in a terminal only a status line gets to see the limits of your plan. The Claude desktop app needs nothing: Gumdrop reads the numbers it writes down. It writes them when it starts, and every 15 minutes if you opened its tray menu in the last day. Older numbers show their time under the mouse. Undo it with `-Remove`.
 
 `cargo test` runs the unit tests. The scripts in `tests` drive the real bar and take pictures of the screen, so look at those pictures before you share them.
 
