@@ -16,6 +16,7 @@
 <p align="center">
   <a href="#install">Install</a> &nbsp;·&nbsp;
   <a href="#what-it-does">What it does</a> &nbsp;·&nbsp;
+  <a href="#101-widgets">Widgets</a> &nbsp;·&nbsp;
   <a href="#your-data">Your data</a> &nbsp;·&nbsp;
   <a href="https://github.com/rikocodes/gumdrop/issues">Report a problem</a>
 </p>
@@ -54,15 +55,8 @@ It shows what is happening now. Rest on it and it opens.
 Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
-- Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
-- 101 widgets for the bar, on the **Widgets** page of the settings: your PC, time and plans, weather, the world, files and tools, switches, and your accounts. Most open a card about that one thing with a click, and the rest do their work at once, such as dark mode or a screenshot
-- Your accounts, each with a key that you make yourself: unread mail in Gmail, Steam friends who are online, football matches; what came in at Stripe, Polar, Paddle, Dodo Payments and Gumroad, today and in the last seven days, and all of them added up; visitors from Plausible, clicks from Dub, open issues from Linear, what is unread on GitHub, whether your Supabase projects run, and subscribers on YouTube. Give a key nothing but read access, copy it, and click the widget. Windows keeps it in its Credential Manager, and it goes to that service only
-- Your unread mail at Gmail, with an [app password](https://support.google.com/accounts/answer/185833): type `gmail name@gmail.com` in the search, copy the password, and click the widget. Google says that app passwords are not recommended when there is another way, because one opens your whole mailbox. Gumdrop opens it so that nothing can be changed, only reads who wrote and the subject, and Windows keeps the password. Changing your Google password ends it
-- The matches of your clubs in twelve big competitions, a little late, with a free key of [football-data.org](https://www.football-data.org): type `football Juventus`. Steam friends need your own [Steam key](https://steamcommunity.com/dev/apikey), and Gumdrop is not made or approved by Valve
-- Habits with the days in a row (type `habit read`), glasses of water, an internet speed test, games that are free now, the best game deals, and the next rocket launches
-- Shares in the United States with a free key of [Finnhub](https://finnhub.io), whose free plan is for personal use: type `stock AAPL` in the search
-- Among them: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
-- Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), a reminder to take a break, the moon, and the stars of public GitHub repositories (`github owner/name`)
+- Timers and your to-dos
+- Processor, memory, disk and network
 - [Your own widgets](examples/widgets/README.md)
 
 </td>
@@ -104,6 +98,40 @@ Open the quick controls and click the arrow beside the volume.
 <td width="50%"><img src="docs/mixer.png" alt="The sound page with three outputs and a volume slider for each app"></td>
 </tr>
 </table>
+
+### 101 widgets
+
+<p align="center">
+  <img src="docs/widgets.png" alt="The Widgets page of the settings, beside the cards of the forecast, habits and the year">
+</p>
+
+Pick them on the **Widgets** page of the settings and they sit in the bar beside the clock. A click on most of them opens a card about that one thing. The rest do their work at once, such as dark mode or a screenshot.
+
+| Group | Some of what is there |
+| :-- | :-- |
+| **This PC** | Processor, graphics card with its temperature, memory, the apps that use the most, Bluetooth batteries, response time, an internet speed test |
+| **Time and plans** | Next event, to-dos, pomodoro, countdowns, habits with the days in a row (type `habit read`), glasses of water, screen time, a reminder to take a break |
+| **Weather** | Forecast, the next hours, chance of rain, wind, UV, pollen, air quality, sunrise and sunset, the moon |
+| **The world** | Headlines from the news or any feed (`headlines https://…`), Hacker News, an exchange rate (`currency EUR USD`), games that are free now, game deals, rocket launches, stars of public GitHub repositories (`github owner/name`), and how much of your Claude and Codex plans is used |
+| **Files and tools** | Notes, what you copied, recent files, downloads, the Recycle Bin |
+| **Switches** | Volume, Wi-Fi, Bluetooth, the second screen, brightness, keep awake |
+| **Your accounts** | Gmail, sales, stocks, football, Steam friends and more, see below |
+
+<details>
+<summary><b>Connect your accounts</b></summary>
+
+Each one uses a key that you make yourself. Give it nothing but read access, copy it, and click the widget. Windows keeps it in its Credential Manager, and it goes to that service only.
+
+- **Gmail:** your unread mail, with an [app password](https://support.google.com/accounts/answer/185833). Type `gmail name@gmail.com` in the search, copy the password, and click the widget. Google says that app passwords are not recommended when there is another way, because one opens your whole mailbox. Gumdrop opens it so that nothing can be changed, and only reads who wrote and the subject. Changing your Google password ends it
+- **Sales:** what came in at Stripe, Polar, Paddle, Dodo Payments and Gumroad, today and in the last seven days, and all of them added up
+- **Stocks:** shares in the United States with a free key of [Finnhub](https://finnhub.io), whose free plan is for personal use. Type `stock AAPL`
+- **Football:** the matches of your clubs in twelve big competitions, a little late, with a free key of [football-data.org](https://www.football-data.org). Type `football Juventus`
+- **Steam:** friends who are online, with your own [Steam key](https://steamcommunity.com/dev/apikey). Gumdrop is not made or approved by Valve
+- **Work:** visitors from Plausible, clicks from Dub, open issues from Linear, what is unread on GitHub, whether your Supabase projects run, and subscribers on YouTube
+
+These are new and not yet tried with real accounts, so please [report](https://github.com/rikocodes/gumdrop/issues) what looks wrong.
+
+</details>
 
 ### And the taskbar itself
 
@@ -152,7 +180,7 @@ The bar itself can change too:
 - Put it at any edge of the screen, a different one on each screen if you like (open the settings on that screen), hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - A second row when the apps do not fit in one. It is off until you turn it on, and goes away again when there is room
 - Profiles keep the apps, places and look of the bar under a name. Save one with `save profile work`, and switch with `profile` or in the right-click menu
-- Press Space on a file in Explorer or on the desktop to look at it: pictures, text, folders, and documents that Windows has a preview for. The arrow keys go to the next file. It is off until you turn it on
+- Press Space on a file in Explorer or on the desktop to look at it: pictures, text, folders, and documents that Windows has a preview for. The arrow keys go to the next file. It is off until you turn it on in **Settings**, **Clock, tray**
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
 - Leave out the apps, the pill or the clock: right-click the bar and choose **Show on this screen**. Each screen keeps its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse
