@@ -604,3 +604,15 @@ Silenced apps | 已静音的应用 | App silenziate | Applis en sourdine
 {} is silent now | {} 已静音 | {} ora è silenziosa | {} est en sourdine
 {} is silent until {} | {} 静音至 {} | {} è silenziosa fino alle {} | {} est en sourdine jusqu’à {}
 {}, until {} | {}，至 {} | {}, fino alle {} | {}, jusqu’à {}
+Used | 已用 | In uso | Utilisé
+Free | 可用 | Liberi | Libre
+Temperature | 温度 | Temperatura | Température
+Time left | 剩余时间 | Tempo rimasto | Temps restant
+{} hours | {} 小时 | {} ore | {} heures
+{} days | {} 天 | {} giorni | {} jours
+Starts over {} | {} 重置 | Riparte {} | Repart {}
+Starts over {} at the latest | 最迟 {} 重置 | Riparte al più tardi {} | Repart au plus tard {}
+Has started over since | 之后已重置 | Da allora è ripartito | A redémarré depuis
+Claude as of {} | Claude 截至 {} | Claude aggiornato: {} | Claude, relevé : {}
+Mute | 静音 | Silenzia | Couper le son
+Volume of {}, {}% | {} 的音量，{}% | Volume di {}, {}% | Volume de {}, {} %

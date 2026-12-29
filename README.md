@@ -33,7 +33,7 @@
 
 It shows what is happening now. Rest on it and it opens.
 
-- The song, its lyrics, shuffle, repeat, and a line you drag to any point
+- The song, its lyrics, shuffle, repeat, a line you drag to any point, and how loud its app is. The wheel does that too while a song plays
 - Timers, a stopwatch, notifications and login codes
 - Only login codes and your own alerts while **Do not disturb** is on. Messages wait in the list
 - One app you have heard enough from: right-click its notification to silence it for an hour or for good. Its login codes still come through, and **Settings**, **Clock, tray** lets it speak again
@@ -54,7 +54,7 @@ Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
-- In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset
+- In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
 - [Your own widgets](examples/widgets/README.md)
 
 </td>

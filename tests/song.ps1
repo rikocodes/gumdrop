@@ -1,4 +1,4 @@
-# Checks the song in the open pill: play, skip, shuffle, repeat and dragging the line, with two silent songs of its own. About 40 seconds.
+# Checks the song in the open pill: play, skip, shuffle, repeat, dragging the line and how loud its app is, with two silent songs of its own. About a minute.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
 . "$PSScriptRoot\beside.ps1" -Exe $Exe -Out $Out
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -37,6 +37,16 @@ try {
   Click $pill 167 147; Pump 500; "shuffle off: $((Now).shuffle)"
   Click $pill 251 147; Pump 500; "paused: $((Now).status)"; Click $pill 250 111; Pump 600; "moves while paused, wants 100: $((Now).at)"; Shot 'song-paused' $pill; Click $pill 251 147; Pump 500; "and plays: $((Now).status)"
   $v = [System.Windows.Automation.AutomationElement]::FromHandle($pill).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition); "reader: $(($v | ForEach-Object { $_.Current.Name }) -join ' | ')"
+  # How loud the player is. The bar asks Windows again every second, so a level that Windows did not take would jump back.
+  function Loud { $n = [System.Windows.Automation.AutomationElement]::FromHandle($pill).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match 'Volume of .+, (\d+)%' } | Select-Object -First 1; if ($n -match '^(\w+), Volume of (.+), (\d+)%') { "$($Matches[1]) $($Matches[3])" } }
+  function Say($what, $ok) { "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $what" }
+  function Wheel($up) { [void][N]::PostMessageW($pill, 0x20A, [IntPtr]($(if ($up) { 120 } else { -120 }) * 65536), [IntPtr]0); Pump 60 }
+  Say "the player has a line for its volume: $(Loud)" ((Loud) -eq 'Mute 100'); Shot 'song-loud' $pill
+  Drag $pill 318 186 182 { Shot 'song-turning' $pill }; Pump 1500; Say "dragged to the middle: $(Loud)" ((Loud) -eq 'Mute 50')
+  foreach ($n in 1..5) { Wheel $false }; Pump 1500; Say "five steps down with the wheel: $(Loud)" ((Loud) -eq 'Mute 40'); Wheel $true; Pump 1500; Say "and one up: $(Loud)" ((Loud) -eq 'Mute 42')
+  Click $pill 27 182; Pump 1500; Say "a click on its sign makes it silent: $(Loud)" ((Loud) -eq 'Unmute 42'); Shot 'song-muted' $pill; Click $pill 27 182; Pump 1500; Say "and again gives it back: $(Loud)" ((Loud) -eq 'Mute 42')
+  Drag $pill 186 700 182 { }; Pump 1200; Say "let go far outside is all the way: $(Loud)" ((Loud) -eq 'Mute 100')
+  Leave $pill; Pump 900; Wheel $false; Pump 1500; Say "the wheel on the closed pill opens it first: $(Loud)" ((Loud) -eq 'Mute 100'); Wheel $false; Pump 1200; Say "and then turns it down: $(Loud)" ((Loud) -eq 'Mute 98')
   # With the keyboard: Win+N opens it, then two steps to the right are the play button.
   $hub = [N]::Of($bar.Id, 'BarBeside', '')[0]; $here = Island 'Now' ([System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).Bounds); Leave $pill; Pump 600
   [void][N]::PostMessageW($hub, 0x8003, [IntPtr]14, [IntPtr]0); Pump 1200; Tap $here 39; Tap $here 39; Pump 300; Shot 'song-keyed' $here; Tap $here 13; Pump 600; "paused with the keyboard: $((Now).status)"

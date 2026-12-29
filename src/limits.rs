@@ -1,12 +1,13 @@
 //! How much of your Claude and Codex plans is used. Nothing is asked online: Claude Code hands its numbers to a status line
 //! command, which is `gumdrop.exe agent limits`, the desktop app of Claude writes them down now and then, and Codex leaves its own in the notes it keeps of each session.
-use crate::store::{self, number};
+use crate::{details::Row, store::{self, number}, words::{f, t}};
 use std::{io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 use windows::{core::*, Data::Json::JsonObject};
 
 /// One limit: whose, how many minutes it runs, how much is used in percent, when it starts over, and when that was known, in seconds since 1970 (0 when not kept).
+/// `exact` is false when it can also start over sooner.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Limit { pub who: &'static str, pub minutes: i64, pub used: f64, pub until: i64, pub at: i64 }
+pub struct Limit { pub who: &'static str, pub minutes: i64, pub used: f64, pub until: i64, pub at: i64, pub exact: bool }
 
 fn path() -> PathBuf { store::home().join("claude limits.json") }
 fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
@@ -23,16 +24,32 @@ pub fn told(v: &[Limit], local: i64) -> String {
     }).collect::<Vec<_>>().join("  ")
 }
 
+/// When a limit starts over, and when old numbers of Claude are from, for the card that opens from the reading.
+pub fn details(v: &[Limit], local: i64) -> (String, Vec<Row>) {
+    let when = |s: i64| crate::ask::due(local + (s - now()).div_euclid(60), false, local).0;
+    let rows = v.iter().map(|l| {
+        let span = if l.minutes >= 1440 { f("{} days", &[&((l.minutes + 720) / 1440)]) } else { f("{} hours", &[&((l.minutes + 30) / 60)]) };
+        let note = if l.until <= now() + 60 { t("Has started over since").into() } else if l.exact { f("Starts over {}", &[&when(l.until)]) } else { f("Starts over {} at the latest", &[&when(l.until)]) };
+        Row { note, part: Some((l.used / 100.) as f32), ..Row::new(format!("{}  \u{2022}  {span}", l.who), format!("{:.0}%", l.used)) }
+    }).collect();
+    let old = v.iter().map(|l| l.at).find(|a| *a > 0 && now() - a > 20 * 60).map(|a| {
+        let then = local - (now() - a) / 60;
+        let day = if then.div_euclid(1440) == local.div_euclid(1440) { String::new() } else { format!("{} ", crate::words::short_day(crate::calendar::weekday(then.div_euclid(1440)) as usize)) };
+        f("Claude as of {}", &[&format!("{day}{}", crate::clock::at(then.rem_euclid(1440)))])
+    });
+    (old.unwrap_or_default(), rows)
+}
+
 fn claude(json: &str, at: i64) -> Vec<Limit> {
     let Ok(o) = JsonObject::Parse(&json.into()).and_then(|o| o.GetNamedObject(h!("rate_limits"))) else { return vec![] };
-    [("five_hour", 300), ("seven_day", 10080)].iter().filter_map(|(k, minutes)| { let l = o.GetNamedObject(&HSTRING::from(*k)).ok()?; Some(Limit { who: "Claude", minutes: *minutes, used: number(&l, "used_percentage"), until: number(&l, "resets_at") as i64, at }) }).collect()
+    [("five_hour", 300), ("seven_day", 10080)].iter().filter_map(|(k, minutes)| { let l = o.GetNamedObject(&HSTRING::from(*k)).ok()?; Some(Limit { who: "Claude", minutes: *minutes, used: number(&l, "used_percentage"), until: number(&l, "resets_at") as i64, at, exact: true }) }).collect()
 }
 /// The last numbers that the desktop app of Claude wrote down. It runs no status line.
 fn desktop(json: &str) -> Option<Vec<Limit>> {
     let last = store::list(&JsonObject::Parse(&json.into()).ok()?, "samples").last()?.GetObject().ok()?;
     let (at, used) = (number(&last, "t") as i64 / 1000, last.GetNamedObject(h!("u")).ok()?);
     // shortcut: it does not say when a limit starts over, so this is the latest it can be. Upgrade when the app writes that down.
-    Some([("fh", 300), ("sd", 10080)].iter().filter_map(|(k, minutes)| Some(Limit { who: "Claude", minutes: *minutes, used: used.GetNamedNumber(&HSTRING::from(*k)).ok()?, until: at + minutes * 60, at })).collect())
+    Some([("fh", 300), ("sd", 10080)].iter().filter_map(|(k, minutes)| Some(Limit { who: "Claude", minutes: *minutes, used: used.GetNamedNumber(&HSTRING::from(*k)).ok()?, until: at + minutes * 60, at, exact: false })).collect())
 }
 /// The newer of what the status line and the desktop app left. The app from the Store may have its folder inside its package.
 fn last_claude(kept: &Path, folders: &[PathBuf]) -> Vec<Limit> {
@@ -43,7 +60,7 @@ fn last_claude(kept: &Path, folders: &[PathBuf]) -> Vec<Limit> {
 /// One line of a session of Codex.
 fn codex(line: &str) -> Vec<Limit> {
     let Ok(o) = JsonObject::Parse(&line.into()).and_then(|o| o.GetNamedObject(h!("payload"))).and_then(|o| o.GetNamedObject(h!("rate_limits"))) else { return vec![] };
-    ["primary", "secondary"].iter().filter_map(|k| { let l = o.GetNamedObject(&HSTRING::from(*k)).ok()?; Some(Limit { who: "Codex", minutes: number(&l, "window_minutes") as i64, used: number(&l, "used_percent"), until: number(&l, "resets_at") as i64, at: 0 }) }).collect()
+    ["primary", "secondary"].iter().filter_map(|k| { let l = o.GetNamedObject(&HSTRING::from(*k)).ok()?; Some(Limit { who: "Codex", minutes: number(&l, "window_minutes") as i64, used: number(&l, "used_percent"), until: number(&l, "resets_at") as i64, at: 0, exact: true }) }).collect()
 }
 /// What Claude Code runs as its status line: keeps the numbers for the bar, and shows them there too.
 pub fn keep(json: &str) {
@@ -104,22 +121,31 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test] fn tells_the_time_of_old_numbers() {
-        let l = |who, minutes, ago: i64| Limit { who, minutes, used: 27., until: 0, at: if ago < 0 { 0 } else { now() - ago * 60 } };
+        let l = |who, minutes, ago: i64| Limit { who, minutes, used: 27., until: 0, at: if ago < 0 { 0 } else { now() - ago * 60 }, exact: true };
         let noon = 20000 * 1440 + 720; // a Friday
         assert_eq!(told(&[l("Claude", 300, 5), l("Claude", 10080, 5), l("Codex", 300, -1)], noon), "Claude 5h 27%  7d 27%  Codex 5h 27%");
         let hour = |m| crate::clock::at(m);
         assert_eq!(told(&[l("Claude", 300, 60), l("Claude", 10080, 60), l("Codex", 300, -1)], noon), format!("Claude 5h 27%  7d 27%  ({})  Codex 5h 27%", hour(660)));
         assert_eq!(told(&[l("Claude", 10080, 1440)], noon), format!("Claude 7d 27%  (Thu {})", hour(720)));
     }
+    #[test] fn says_when_it_starts_over() {
+        let (noon, hour) = (20000 * 1440 + 720, |m| crate::clock::at(m));
+        let l = |minutes, ahead: i64, exact, ago: i64| Limit { who: "Claude", minutes, used: 27., until: now() + ahead * 60 + 30, at: now() - ago * 60, exact };
+        let (note, rows) = details(&[l(300, 90, true, 60), l(10080, 1440, false, 60), l(300, -5, true, 60)], noon);
+        assert_eq!(note, format!("Claude as of {}", hour(660)));
+        assert_eq!(rows.iter().map(|r| r.note.clone()).collect::<Vec<_>>(), [format!("Starts over {}", hour(810)), format!("Starts over Tomorrow {} at the latest", hour(720)), "Has started over since".into()]);
+        assert_eq!((rows[1].name.as_str(), rows[1].text.as_str(), rows[1].part), ("Claude  \u{2022}  7 days", "27%", Some(0.27)));
+        assert_eq!(details(&[l(300, 90, true, 5)], noon).0, "");
+    }
     #[test] fn reads_both() {
         let v = claude(r#"{"model":{},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1738425600},"spend_limit":{}}}"#, 7);
-        assert_eq!(v, [Limit { who: "Claude", minutes: 300, used: 23.5, until: 1738425600, at: 7 }]);
+        assert_eq!(v, [Limit { who: "Claude", minutes: 300, used: 23.5, until: 1738425600, at: 7, exact: true }]);
         let dir = std::env::temp_dir().join(format!("gumdrop codex {}", std::process::id()));
         let day = dir.join("sessions").join("2026").join("01").join("02");
         std::fs::create_dir_all(&day).unwrap();
         std::fs::write(day.join("rollout-1.jsonl"), "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":12.0,\"window_minutes\":299,\"resets_at\":5},\"secondary\":null}}}\nx\n").unwrap();
         std::fs::write(day.join("rollout-2.jsonl"), "{\"payload\":{\"rate_limits\":{\"primary\":null}}}").unwrap();
-        assert_eq!(last_codex(&dir), [Limit { who: "Codex", minutes: 299, used: 12., until: 5, at: 0 }]);
+        assert_eq!(last_codex(&dir), [Limit { who: "Codex", minutes: 299, used: 12., until: 5, at: 0, exact: true }]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!((span(299), span(10080), claude("{}", 0)), ("5h".into(), "7d".into(), vec![]));
     }

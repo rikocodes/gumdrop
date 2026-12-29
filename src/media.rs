@@ -14,6 +14,8 @@ pub type Lyrics = Vec<(u32, String)>;
 pub struct Track {
     pub title: String, pub artist: String, pub playing: bool, pub length: u32,
     pub cover: Option<Arc<Image>>, pub lyrics: Arc<Lyrics>,
+    /// The app it comes from, by the id it gives Windows.
+    pub app: String,
     /// What the player lets others change. Nothing for shuffle and repeat when it does not.
     pub seeks: bool, pub shuffle: Option<bool>, pub repeat: Option<Repeat>,
     /// Position in ms at a moment, when the player reports one.
@@ -109,7 +111,8 @@ fn song(s: &Session) -> Result<Track> {
         let stream = p.Thumbnail()?.OpenReadAsync()?.join()?;
         image::from_stream(&unsafe { CreateStreamOverRandomAccessStream::<_, IStream>(&stream)? }, 160)
     })();
-    Ok(Track { title, artist: p.Artist()?.to_string(), playing: false, length: 0, seeks: false, shuffle: None, repeat: None, cover: cover.ok().map(Arc::new), lyrics: Default::default(), at: None })
+    let app = s.SourceAppUserModelId().map_or(String::new(), |a| a.to_string());
+    Ok(Track { app, title, artist: p.Artist()?.to_string(), playing: false, length: 0, seeks: false, shuffle: None, repeat: None, cover: cover.ok().map(Arc::new), lyrics: Default::default(), at: None })
 }
 fn timing(s: &Session, t: &mut Track) {
     let info = s.GetPlaybackInfo();
@@ -163,7 +166,7 @@ mod tests {
     #[test] fn lyrics() {
         let l = parse("[ar:Someone]\n[00:10.00] one\n[01:02.50] two\nnoise\n[01:05.00]");
         assert_eq!(l, vec![(10_000, "one".into()), (62_500, "two".into()), (65_000, "".into())]);
-        let mut t = Track { title: "".into(), artist: "".into(), playing: false, length: 1, seeks: false, shuffle: None, repeat: None, cover: None, lyrics: Arc::new(l), at: Some((5_000, Instant::now())) };
+        let mut t = Track { app: "".into(), title: "".into(), artist: "".into(), playing: false, length: 1, seeks: false, shuffle: None, repeat: None, cover: None, lyrics: Arc::new(l), at: Some((5_000, Instant::now())) };
         assert_eq!(t.line(), (None, Some(5_000)));
         t.at = Some((62_500, Instant::now()));
         assert_eq!(t.line(), (Some("two"), Some(2_500)));

@@ -1,7 +1,7 @@
 //! The board that opens from the clock: calendar, weather, PC load, to-dos and your own widgets.
 //! Nothing on it updates while it is closed. Only calendars are read then, to announce meetings.
 use crate::words::{self, f, t};
-use crate::{motion::{FOLD, POP, TOUCH}, calendar::{self, civil, days, weekday, Event, DAY}, draw::*, image::Palette, notes::{Inbox, Note}, search::clock, store::{self, Settings}};
+use crate::{details::{self, Details, Row}, motion::{FOLD, POP, TOUCH}, calendar::{self, civil, days, weekday, Event, DAY}, draw::*, image::Palette, notes::{Inbox, Note}, search::clock, store::{self, Settings}};
 use std::{collections::{HashMap, HashSet}, sync::{mpsc::*, Arc, Mutex}, time::{Duration, Instant}};
 use windows::{core::*, Data::Json::*, Foundation::Uri, Win32::{Foundation::*, NetworkManagement::IpHelper::*, Networking::WinHttp::*, Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{Com::*, SystemInformation::*, Threading::GetSystemTimes}, UI::WindowsAndMessaging::PostMessageW}};
@@ -12,7 +12,7 @@ const LEFT: f32 = 292.;
 const HALF: f32 = 184.;
 const TALL: f32 = 84.;
 const SPACE: f32 = 8.;
-const TODOS: usize = 8;
+pub const TODOS: usize = 8;
 const OWN: usize = 6; // custom widgets
 const POINTS: usize = 40;
 const WHITE: [f32; 3] = [1.; 3];
@@ -79,6 +79,33 @@ impl Data {
             _ => { let o = self.own.iter().find(|o| o.title == name)?; Brief { text: text(&o.text), more: name.into(), ..Default::default() } }
         };
         Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1), ..b })
+    }
+    /// Everything that is known about one of them, for the card that opens from it. The first lines are what the bar says.
+    pub fn details(&self, name: &str) -> Details {
+        let (now, b) = (calendar::now(), self.brief(name).unwrap_or_default());
+        let title = if BRIEF.iter().any(|b| b.0 == name) { t(label(name)).into() } else { name.into() };
+        let d = Details { name: name.into(), title, big: b.text, note: b.more, part: b.part, ..Default::default() };
+        let room = |v: (u64, u64)| [("Used", v.0), ("Free", v.1.saturating_sub(v.0))].map(|(n, v)| Row::new(t(n), format!("{:.1} GB", gb(v)))).into();
+        let past = |v: Vec<f32>| [vec![0.; POINTS - v.len().min(POINTS)], v].concat();
+        let sun = |n: usize| self.sun.iter().filter(|s| s.0 > now).take(n).map(|(at, up)| Row::new(t(if *up { "Sunrise" } else { "Sunset" }), crate::ask::due(*at, false, now).0)).collect();
+        match name {
+            // As in the bar, a calm one is measured against its own highest.
+            "processor" => { let most = self.cpu.iter().fold(0.25, |a: f32, v| a.max(*v)); Details { note: String::new(), past: past(self.cpu.iter().map(|v| v / most).collect()), ..d } }
+            "graphics card" => Details { big: self.graphics.map_or(d.big, |g| format!("{:.0}%", g.0 * 100.)), note: String::new(), rows: self.graphics.and_then(|g| g.1).map(|w| Row::new(t("Temperature"), format!("{w:.0}\u{B0}"))).into_iter().collect(), ..d },
+            "memory" => Details { rows: room(self.memory), ..d },
+            "disk" => Details { title: t("Disk C:").into(), rows: room(self.disk), ..d },
+            "network" => { let most = self.traffic.iter().fold(200_000, |a, v| a.max(*v)) as f32; Details { big: format!("\u{2193} {}", speed(self.net.0)), note: format!("\u{2191} {}", speed(self.net.1)), past: past(self.traffic.iter().map(|v| *v as f32 / most).collect()), ..d } }
+            "weather" => Details { title: format!("{}  \u{2022}  Open-Meteo", self.weather.title), rows: sun(2), ..d },
+            "sun" => Details { big: String::new(), note: String::new(), rows: sun(4), ..d },
+            "AI limits" if !self.limits.is_empty() => { let (note, rows) = crate::limits::details(&self.limits, now); Details { big: String::new(), note, part: None, rows, ..d } }
+            "currencies" => { let rows = self.rate.as_ref().and_then(|(pair, r)| { let ((a, b), r) = (pair.split_once(' ')?, (*r)?); Some(vec![Row::new(format!("100 {a}"), format!("{} {b}", rate(r * 100.))), Row::new(format!("1 {b}"), format!("{} {a}", rate(1. / r)))]) }); Details { rows: rows.unwrap_or_default(), ..d } }
+            "next event" => {
+                let today = now.div_euclid(DAY) * DAY;
+                let rows: Vec<_> = self.events.iter().filter(|e| if e.all_day { e.start >= today } else { e.start > now }).take(6).map(|e| Row::new(e.title.clone(), crate::ask::due(e.start, e.all_day, now).0)).collect();
+                if rows.is_empty() { d } else { Details { big: String::new(), note: String::new(), rows, ..d } }
+            }
+            _ => match self.own.iter().find(|o| o.title == name) { Some(o) => Details { big: o.text.clone(), note: o.note.clone(), ..d }, None => d },
+        }
     }
 }
 /// `Look` asks for the weather once. `Seen` is false while a game covers every screen.
@@ -382,10 +409,11 @@ const TIME: u32 = 1; const ROW: u32 = 2; const TICK: u32 = 3; const STRIKE: u32 
 pub enum Hit { Month(i64), Day(i64), Timer(u32), StopTimer, Todo(usize), Clock(usize), Alerts, Event(usize), Keep(Part), None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Part { Month, Agenda, Weather, Timer, Cpu, Memory, Disk, Net, Clocks, Own(usize), Todos }
-pub struct Board { pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub day: i64, pub data: Data, pub left: Option<Duration>, pub counting: &'static str, pub at: RECT, pub shot: Option<ID2D1Bitmap>, pub moving: Vec<Part> }
+/// `one` is a single reading that stands here in place of the whole board, and `spot` where that is along the edge of the screen.
+pub struct Board { pub window: HWND, pub open: Option<usize>, pub one: Option<Details>, pub spot: f32, pub hover: Hit, pub day: i64, pub data: Data, pub left: Option<Duration>, pub counting: &'static str, pub at: RECT, pub shot: Option<ID2D1Bitmap>, pub moving: Vec<Part> }
 
 impl Board {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, day: 0, data: Data::default(), left: None, counting: "", at: RECT::default(), shot: None, moving: vec![] } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, one: None, spot: 0., hover: Hit::None, day: 0, data: Data::default(), left: None, counting: "", at: RECT::default(), shot: None, moving: vec![] } }
     pub fn today(&mut self) { self.day = calendar::now().div_euclid(DAY); }
     pub fn go(&mut self, by: i64) { self.day += by; }
     /// Same day in another month, or its last day.
@@ -409,9 +437,10 @@ impl Board {
         v.push((Part::Agenda, rect(PAD, PAD + month + SPACE, LEFT, bottom - PAD - month - SPACE)));
         (v, bottom + PAD)
     }
-    pub fn height(&self, s: &Settings) -> f32 { self.parts(s).1 }
+    pub fn width(&self) -> f32 { if self.one.is_some() { details::WIDTH } else { WIDTH } }
+    pub fn height(&self, s: &Settings) -> f32 { self.one.as_ref().map_or_else(|| self.parts(s).1, Details::height) }
     /// The cards, left column first, in the order they come in.
-    pub fn pieces(&self, s: &Settings) -> Vec<Rect> { let mut v: Vec<_> = self.parts(s).0.into_iter().map(|p| p.1).collect(); v.sort_by(|a, b| (a.top + a.left * 0.3).total_cmp(&(b.top + b.left * 0.3))); v }
+    pub fn pieces(&self, s: &Settings) -> Vec<Rect> { if self.one.is_some() { return vec![rect(0., 0., self.width(), self.height(s))] } let mut v: Vec<_> = self.parts(s).0.into_iter().map(|p| p.1).collect(); v.sort_by(|a, b| (a.top + a.left * 0.3).total_cmp(&(b.top + b.left * 0.3))); v }
     /// The first day shown, and the box of day `i` after it.
     // shortcut: weeks start on Monday; follow the Windows setting when someone asks.
     fn grid(&self, r: &Rect) -> (i64, impl Fn(i64) -> Rect) {
@@ -444,6 +473,7 @@ impl Board {
     fn row(r: &Rect, i: usize) -> Rect { rect(r.left + 6., r.top + 34. + i as f32 * 28., r.right - r.left - 12., 28.) }
 
     pub fn hit(&self, s: &Settings, x: f32, y: f32) -> Hit {
+        if let Some(d) = &self.one { return d.hit(x, y) }
         let Some((p, r)) = self.parts(s).0.into_iter().find(|p| inside(&p.1, x, y)) else { return Hit::None };
         match p {
             Part::Month => {
@@ -465,6 +495,7 @@ impl Board {
     }
     /// Draws everything, or `only` some cards over what is there.
     pub fn draw(&self, c: &mut Canvas, s: &Settings, pal: Palette, h: f32, only: Option<&[Part]>) -> Result<()> {
+        if let Some(d) = &self.one { return d.draw(c, pal, self.hover) }
         if only.is_none() { c.plate(rect(0., 0., WIDTH, h), 24., crate::SHADE, pal)?; }
         let small = Font { size: 12., ..TEXT };
         let d = &self.data;
@@ -579,7 +610,7 @@ impl Board {
 }
 fn zone_row(r: &Rect, i: usize) -> Rect { rect(r.left + 6., r.top + 6. + i as f32 * 24., r.right - r.left - 12., 24.) }
 pub fn city(zone: &str) -> String { zone.rsplit('/').next().unwrap_or(zone).replace('_', " ") }
-fn icons(size: f32) -> Font { Font { size, icons: true, centre: true, bold: false } }
+pub fn icons(size: f32) -> Font { Font { size, icons: true, centre: true, bold: false } }
 fn gb(n: u64) -> f64 { n as f64 / (1u64 << 30) as f64 }
 fn speed(n: u64) -> String { let k = n as f64 / 1000.; if k >= 1000. { format!("{:.1} MB/s", k / 1000.) } else { format!("{k:.0} KB/s") } }
 
@@ -611,6 +642,10 @@ mod tests {
         let e = |start, title: &str| Event { start, end: start, title: title.into(), all_day: false };
         d.events = vec![e(now + 60 * 24 * 9, "Later"), e(now + 30, "Soon"), e(now - 30, "Past")];
         assert_eq!(d.brief("next event").unwrap().more, "Soon");
+        d.events.sort_by_key(|e| e.start);
+        let rows = |n: &str| d.details(n).rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        assert_eq!((rows("next event"), rows("sun"), rows("currencies")), (vec!["Soon".into(), "Later".into()], vec!["Sunset".into(), "Sunrise".into()], vec!["100 EUR".to_string(), "1 USD".into()]));
+        assert_eq!((d.details("network").past.len(), d.details("nothing").rows.len()), (POINTS, 0));
     }
     /// Asks the real service, so it only runs when wanted: cargo test -- --ignored
     #[test] #[ignore] fn weather_answers() { let (c, sun) = weather("Rome").unwrap(); assert!(c.text.contains('\u{B0}') && sun.len() == 4, "{c:?} {sun:?}"); assert!(exchange("EUR", "USD").is_ok_and(|r| r > 0.3 && r < 3.)); assert!(get("https://expired.badssl.com/").is_err()); }

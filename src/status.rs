@@ -223,6 +223,8 @@ pub fn battery() -> Option<(u8, bool)> {
     (p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100).then_some((p.BatteryLifePercent, p.ACLineStatus == 1))
 }
 
+/// The seconds it still lasts, once Windows can tell.
+pub fn lasts() -> Option<u64> { let mut p = SYSTEM_POWER_STATUS::default(); unsafe { GetSystemPowerStatus(&mut p).ok()?; } (p.BatteryLifeTime != u32::MAX).then_some(p.BatteryLifeTime as u64) }
 /// Whether Windows is saving energy now.
 pub fn saving() -> bool { let mut p = SYSTEM_POWER_STATUS::default(); unsafe { GetSystemPowerStatus(&mut p).is_ok() && p.SystemStatusFlag == 1 } }
 

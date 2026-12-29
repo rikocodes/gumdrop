@@ -345,8 +345,9 @@ impl Panel {
         Ok(())
     }
 }
-pub fn speaker(s: &Status) -> &'static str {
-    match s.volume { None => "\u{E74F}", _ if s.muted => "\u{E74F}", Some(v) if v < 0.01 => "\u{E992}", Some(v) if v < 0.34 => "\u{E993}", Some(v) if v < 0.67 => "\u{E994}", _ => "\u{E995}" }
+pub fn speaker(s: &Status) -> &'static str { loud(s.volume, s.muted) }
+pub fn loud(volume: Option<f32>, muted: bool) -> &'static str {
+    match volume { None => "\u{E74F}", _ if muted => "\u{E74F}", Some(v) if v < 0.01 => "\u{E992}", Some(v) if v < 0.34 => "\u{E993}", Some(v) if v < 0.67 => "\u{E994}", _ => "\u{E995}" }
 }
 pub fn net_glyph(n: Net) -> &'static str { match n { Net::Wifi => "\u{E701}", Net::Wired => "\u{E839}", Net::Off => "\u{F384}" } }
 fn network(s: &Status) -> (&'static str, &'static str, &str, bool) {

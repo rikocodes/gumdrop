@@ -30,6 +30,21 @@ impl Mixer {
     pub fn mute(&self, key: isize, on: bool) { for s in self.of(key) { unsafe { let _ = s.SetMute(on, std::ptr::null()); } } }
     fn of(&self, key: isize) -> impl Iterator<Item = &ISimpleAudioVolume> { self.all.iter().filter(move |a| a.0.key == key).flat_map(|a| &a.1) }
 }
+/// The one that belongs to a player, by the id it gives Windows for its songs. That is the id of its app, the name of its program, or an id that only its windows carry, which are in `windows` as "id|exe".
+pub fn of_player<'a>(all: &'a [Voice], player: &str, windows: &[&str]) -> Option<&'a Voice> {
+    if player.is_empty() { return None }
+    let split = |a: &str| { let a = a.to_lowercase(); a.split_once('|').map_or((String::new(), String::new()), |(i, e)| (i.into(), e.into())) };
+    let player = player.to_lowercase();
+    let program = player.rsplit('\\').next().unwrap_or(""); // a program without an id of its own gets its path, with a number for the folder it is in
+    let window = windows.iter().map(|w| split(w)).find(|w| w.0 == player).map(|w| w.1);
+    all.iter().find(|v| {
+        let (id, exe) = split(&v.app);
+        let file = exe.rsplit('\\').next().unwrap_or("");
+        let stem = file.strip_suffix(".exe").unwrap_or(file);
+        // Chrome adds its profile: "Chrome.UserData.Profile1".
+        id == player || !file.is_empty() && (file == program || program.split('.').next() == Some(stem) || window.as_ref() == Some(&exe))
+    })
+}
 fn key(app: &str) -> isize { use std::hash::*; let mut h = DefaultHasher::new(); app.hash(&mut h); (h.finish() >> 4) as isize }
 
 fn sessions(devices: &IMMDeviceEnumerator) -> Result<Vec<(String, ISimpleAudioVolume)>> {
@@ -95,6 +110,12 @@ fn name(app: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn finds_the_player() {
+        let v = |app: &str| Voice { key: key(app), app: app.into(), name: String::new(), volume: 1., muted: false };
+        let all = [v(""), v(r"|C:\a\Chrome.exe"), v(r"|C:\s\Spotify.exe"), v(r"Zune_8!Music|C:\z\Media.exe"), v(r"|C:\f\firefox.exe")];
+        let at = |p: &str| of_player(&all, p, &[r"308046B|C:\f\firefox.exe"]).map(|f| all.iter().position(|a| a == f).unwrap());
+        assert_eq!(["Chrome", "Chrome.UserData.Profile1", "Spotify.exe", "zune_8!Music", "308046B", "vlc.exe", "", r"{6D809377}\s\Spotify.exe"].map(at), [Some(1), Some(1), Some(2), Some(3), Some(4), None, None, Some(2)]);
+    }
     /// Sets every app to the level it already has, so nothing is heard to change. cargo test mixer_of -- --ignored --nocapture
     #[test] #[ignore] fn mixer_of_this_pc() {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
