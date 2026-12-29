@@ -27,9 +27,9 @@ impl Frost {
         let m = self.maker.as_ref().unwrap();
         if !self.all.contains_key(&(h.0 as isize)) { self.all.insert(h.0 as isize, m.behind(h)?); }
         let b = self.all.get_mut(&(h.0 as isize)).unwrap();
-        // Drawing a window at a new size does not tell the one behind it.
+        // Drawing a window at a new size does not tell the one behind it. And in front, the blur would hide every icon.
         let place = |h| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h, &mut r); } r };
-        if place(h) != place(b.window) { unsafe { beside(h, b.window); } }
+        if place(h) != place(b.window) || unsafe { GetWindow(h, GW_HWNDNEXT) }.ok() != Some(b.window) { unsafe { beside(h, b.window); } }
         if b.shown == panes { return Ok(()) }
         while b.parts.len() < panes.len() {
             let (v, g) = (m.compositor.CreateSpriteVisual()?, m.compositor.CreateRoundedRectangleGeometry()?);
@@ -69,6 +69,7 @@ impl Maker {
                 let target = self.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)?;
                 let root = self.compositor.CreateContainerVisual()?;
                 target.SetRoot(&root)?;
+                SetWindowLongPtrW(window, GWLP_USERDATA, h.0 as isize);
                 SetWindowSubclass(h, Some(follow), 1, window.0 as usize).ok()?;
                 Ok(Behind { window, _target: target, root, parts: vec![], shown: vec![] })
             })();
@@ -92,4 +93,8 @@ unsafe extern "system" fn follow(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize
     }
     DefSubclassProc(h, m, w, l)
 }
-unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { DefWindowProcW(h, m, w, l) }
+unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Whoever raises it, it goes back behind its window. Windows does so too when it makes it the active one.
+    if m == WM_WINDOWPOSCHANGED { let (p, front) = (&*(l.0 as *const WINDOWPOS), HWND(GetWindowLongPtrW(h, GWLP_USERDATA) as _)); if !front.is_invalid() && !p.flags.contains(SWP_NOZORDER) && p.hwndInsertAfter != front { beside(front, h); } }
+    DefWindowProcW(h, m, w, l)
+}
