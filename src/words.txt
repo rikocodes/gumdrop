@@ -351,6 +351,23 @@ Next to the clock | 在时钟旁边 | Accanto all’orologio | À côté de l’
 Name the folder after its apps | 用应用名称命名文件夹 | Chiama la cartella come le sue app | Nommer le dossier d’après ses applis
 Name the folder {} | 将文件夹命名为 {} | Chiama la cartella {} | Nommer le dossier {}
 Or type a name | 或输入名称 | Oppure scrivi un nome | Ou tapez un nom
+Replace profile {} | 替换配置 {} | Sostituisci il profilo {} | Remplacer le profil {}
+Save profile {} | 保存配置 {} | Salva il profilo {} | Enregistrer le profil {}
+Delete profile {} | 删除配置 {} | Elimina il profilo {} | Supprimer le profil {}
+Profile {} saved | 配置 {} 已保存 | Profilo {} salvato | Profil {} enregistré
+Switch to {} | 切换到 {} | Passa a {} | Passer à {}
+Profile | 配置 | Profilo | Profil
+Profiles | 配置 | Profili | Profils
+On now | 正在使用 | In uso | En cours
+Before | 之前 | Prima | Avant
+Save this one… | 保存当前配置… | Salva questo… | Enregistrer celui-ci…
+Save the bar as a profile | 将任务栏保存为配置 | Salva la barra come profilo | Enregistrer la barre comme profil
+Type a name after “save profile” | 在“保存配置”后输入名称 | Scrivi un nome dopo “salva profilo” | Tapez un nom après « enregistrer profil »
+Remembers the apps, the places and the look of the bar | 记住任务栏的应用、位置和外观 | Ricorda le app, le posizioni e l’aspetto della barra | Retient les applications, les places et l’apparence de la barre
+The bar stays as it is | 任务栏保持不变 | La barra resta com’è | La barre reste comme elle est
+That profile cannot be read | 无法读取该配置 | Quel profilo non si può leggere | Ce profil est illisible
+save profile work | 保存配置 工作 | salva profilo lavoro | enregistrer profil travail
+Remembers how the bar is set up. Later, “profile” switches to it | 记住任务栏的设置，之后用“配置”切换 | Ricorda com’è impostata la barra. Poi “profilo” la richiama | Retient les réglages de la barre. Ensuite, « profil » y revient
 Replace workspace {} | 替换工作区 {} | Sostituisci lo spazio {} | Remplacer l’espace {}
 Save workspace {} | 保存工作区 {} | Salva lo spazio {} | Enregistrer l’espace {}
 Remembers which windows are open, and where | 记住打开的窗口及其位置 | Ricorda quali finestre sono aperte, e dove | Retient les fenêtres ouvertes et leur place

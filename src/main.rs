@@ -2794,6 +2794,16 @@ impl App {
     /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
     fn wear(&mut self, new: store::Settings) {
         self.settings = store::Settings { saver: self.settings.saver, tried: std::mem::take(&mut self.settings.tried), brought: true, mended: true, silent: std::mem::take(&mut self.settings.silent), ..new };
+        self.start_over();
+        self.tell(t("Settings restored").into());
+    }
+    fn open_profile(&mut self, name: &str) {
+        if !self.settings.open_profile(name, t("Before")) { return self.tell(t("That profile cannot be read").into()) }
+        self.start_over();
+        self.tell_with(name.into(), "\u{E748}");
+    }
+    /// Everything as the settings say, after many of them changed at once.
+    fn start_over(&mut self) {
         self.edge = self.settings.edge;
         self.icons.clear();
         self.saved();
@@ -2805,7 +2815,6 @@ impl App {
         self.read_numbers();
         self.read_bin();
         self.refresh();
-        self.tell(t("Settings restored").into());
     }
     /// Uses the language of the settings from now on.
     fn speak(&mut self) {
@@ -3004,6 +3013,7 @@ impl App {
         self.searching = Some(self.here());
         self.search.clips = self.clips();
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
+        (self.search.profiles, self.search.profile) = (self.settings.profiles.iter().map(|p| p.0.clone()).collect(), self.settings.profile.clone());
         self.search.bar = self.settings.bar.clone();
         self.search.quiet = self.settings.has("quiet");
         (self.search.awake, self.search.mic) = (self.panel.awake.is_some(), self.panel.status.mic);
@@ -3062,6 +3072,9 @@ impl App {
             }
             search::Action::DeleteSpace(n) => { self.settings.spaces.retain(|s| s.name != *n); self.saved(); }
             search::Action::OpenSpace(n) => self.open_space(n),
+            search::Action::SaveProfile(n) => { self.settings.save_profile(n); self.saved(); self.tell(f("Profile {} saved", &[n])); }
+            search::Action::DeleteProfile(n) => { self.settings.drop_profile(n); self.saved(); }
+            search::Action::OpenProfile(n) => self.open_profile(n),
             search::Action::Setup => self.open_setup(),
             search::Action::Choose(i) => self.choose(*i),
             search::Action::Awake(m) => self.keep_awake(*m),
@@ -3237,6 +3250,7 @@ const LOOK: usize = 4; // in place of the window that an agent sends along, whic
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
+const SETUP: usize = 5000; // the saved profiles of the bar
 const PROFILE: usize = 3000; // and up: the profiles of a browser
 const SILENT: usize = 1500; // the silenced apps
 const TRAY: usize = 1000; // the tray icons
@@ -3369,6 +3383,13 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             }
             let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, &words::h("Position"));
         }
+        let (setups, worn) = with(|a| (a.settings.profiles.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), a.settings.profile.clone())).unwrap_or_default();
+        if let Ok(all) = CreatePopupMenu() {
+            for (i, n) in setups.iter().enumerate() { let _ = AppendMenuW(all, if *n == worn { MF_CHECKED } else { MF_STRING }, SETUP + i, &HSTRING::from(label(n))); }
+            if !setups.is_empty() { line(all); }
+            add(all, 57, words::t("Save this one\u{2026}"));
+            let _ = AppendMenuW(own, MF_POPUP, all.0 as usize, &words::h("Profiles"));
+        }
         choice(own, 8);
         let silent = with(|a| a.settings.silent.clone()).unwrap_or_default();
         if let (false, Ok(sub)) = (silent.is_empty(), CreatePopupMenu()) {
@@ -3407,6 +3428,8 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (37, Under::App(i, _)) => { with(|a| a.wear_icon(&i.app, None)); }
             (n, _) if (BRIEFS..BRIEFS + board::BRIEF.len()).contains(&(n as usize)) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - BRIEFS) { a.toggle_number(b.0.into()) }); }
             (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| a.choose(n as usize - CHOICE)); }
+            (n, _) if (SETUP..SETUP + setups.len()).contains(&(n as usize)) => { with(|a| a.open_profile(&setups[n as usize - SETUP])); }
+            (57, _) => { with(|a| { if a.searching.is_none() { a.toggle_search(); } if a.searching.is_some() { a.search.ask(&words::begin("save profile ")); a.draw_search(); } }); }
             (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| a.keep_icon(icons[n as usize - TRAY].0.clone())); }
             (2, _) => PostQuitMessage(0),
             (18, _) => { with(App::open_setup); }

@@ -60,6 +60,8 @@ pub struct Settings {
     pub look: Look,
     /// The style of the pill, and the last one you made yourself.
     pub skin: Skin, pub mine: Option<Skin>,
+    /// Whole setups by name, each written like a settings file, and the one that is on now. What is changed goes into that one when another takes its place.
+    pub profiles: Vec<(String, String)>, pub profile: String,
 }
 /// An app whose notifications wait in the list without a word, until this minute on the local clock, or for good with 0. `was` is what Windows had set for its own banner and sound, to put back.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -90,6 +92,9 @@ pub struct Space { pub name: String, pub windows: Vec<Placed> }
 /// A window as it was saved. `show` is Windows' own number for normal, minimised or maximised.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Placed { pub app: String, pub title: String, pub show: u32, pub at: [i32; 4] }
+
+/// Choices that are about you and not about the bar, so no profile changes them.
+const OUTSIDE: [&str; 3] = ["quiet", "time", "preview"];
 
 fn roaming() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()) }
 /// Tests point GUMDROP_HOME somewhere else, so they never touch the real settings.
@@ -266,6 +271,7 @@ fn parse(t: &str) -> Result<Settings> {
         silent: objects(&o, "silent").iter().map(|s| Silent { app: text(s, "app"), name: text(s, "name"), until: number(s, "until") as i64, was: (s.GetNamedNumber(h!("banner")).ok().map(|n| n as u32), s.GetNamedString(h!("sound")).ok().map(|t| t.to_string())) }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         todos: objects(&o, "todos").iter().map(|t| Todo { text: text(t, "text"), done: t.GetNamedBoolean(h!("done")).unwrap_or(false), due: Typed::read(String::new(), &text(t, "due")).map(|d| (d.at, d.all_day)) }).collect(),
+        profile: text(&o, "profile"), profiles: objects(&o, "profiles").iter().map(|p| (text(p, "name"), text(p, "setup"))).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
             let n: Vec<i32> = list(w, "at").iter().filter_map(|v| Some(v.GetNumber().ok()? as i32)).collect();
             Placed { app: text(w, "app"), title: text(w, "title"), show: number(w, "show") as u32, at: n.try_into().unwrap_or_default() }
@@ -296,6 +302,28 @@ impl Settings {
         (self.look, self.skin, self.edge, self.layout) = (new.look, new.skin, new.edge, new.layout);
         self.layouts = others.iter().cloned().zip(new.layouts.into_iter().map(|l| l.1)).filter(|l| l.1 != self.layout).collect();
     }
+    /// How the bar is set up now: its apps, where everything is and how it looks. Not what you wrote, or what it knows about you.
+    fn setup(&self) -> String {
+        let on = self.on.iter().filter(|o| !OUTSIDE.contains(&o.as_str())).cloned().collect();
+        let s = self.clone();
+        Settings { apps: s.apps, folders: s.folders, faces: s.faces, bar: s.bar, on, size: s.size, everywhere: s.everywhere, edge: s.edge, edges: s.edges, layout: s.layout, layouts: s.layouts, screen: s.screen, tray: s.tray, look: s.look, skin: s.skin, ..Default::default() }.json()
+    }
+    /// Keeps the setup of now under this name, and goes on with it.
+    pub fn save_profile(&mut self, name: &str) {
+        let new = self.setup();
+        match self.profiles.iter_mut().find(|p| p.0.eq_ignore_ascii_case(name)) { Some(p) => { p.1 = new; self.profile = p.0.clone(); } None => { self.profiles.push((name.into(), new)); self.profile = name.into(); } }
+    }
+    /// Puts on another setup. The one of now is kept first, under `spare` when it has no name yet.
+    pub fn open_profile(&mut self, name: &str, spare: &str) -> bool {
+        let Some((name, Ok(new))) = self.profiles.iter().find(|p| p.0 == name).map(|p| (p.0.clone(), parse(&p.1))) else { return false };
+        if name == self.profile { return true }
+        let old = if self.profiles.iter().any(|p| p.0 == self.profile) { self.profile.clone() } else { spare.into() };
+        if old != name { self.save_profile(&old); }
+        let on = new.on.into_iter().chain(self.on.iter().filter(|o| OUTSIDE.contains(&o.as_str())).cloned()).collect();
+        *self = Settings { apps: new.apps, folders: new.folders, faces: new.faces, bar: new.bar, on, size: new.size, everywhere: new.everywhere, edge: new.edge, edges: new.edges, layout: new.layout, layouts: new.layouts, screen: new.screen, tray: new.tray, look: new.look, skin: new.skin, profile: name, ..std::mem::take(self) };
+        true
+    }
+    pub fn drop_profile(&mut self, name: &str) { self.profiles.retain(|p| p.0 != name); if self.profile == name { self.profile.clear(); } }
     pub fn edge_on(&self, screen: &str) -> Edge { self.edges.iter().find(|e| e.0 == screen).map_or(self.edge, |e| e.1) }
     /// The same edge as the main screen means that it follows that one again.
     pub fn stand(&mut self, screen: &str, e: Edge) {
@@ -331,9 +359,10 @@ impl Settings {
         let silent: Vec<_> = self.silent.iter().map(|s| format!("\n    {{\"app\": {}, \"name\": {}, \"until\": {}{}{}}}", q(&s.app), q(&s.name), s.until, s.was.0.map_or(String::new(), |b| format!(", \"banner\": {b}")), s.was.1.as_ref().map_or(String::new(), |t| format!(", \"sound\": {}", q(t))))).collect();
         let layouts: Vec<_> = self.layouts.iter().map(|(s, l)| format!("\n    {{\"screen\": {}, {}}}", q(s), layout_json(l))).collect();
         let edges: Vec<_> = self.edges.iter().map(|(s, e)| format!("\n    {{\"screen\": {}, \"edge\": {}}}", q(s), q(e.name()))).collect();
+        let profiles: Vec<_> = self.profiles.iter().map(|(n, s)| format!("\n    {{\"name\": {}, \"setup\": {}}}", q(n), q(s))).collect();
         let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k)));
-        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"silent\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  \"edges\": [{}],\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"news\": {},\n  \"breaks\": {},\n  \"repositories\": [{}],\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}]\n}}\n",
-            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), silent.join(","), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), edges.join(","), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.news), self.breaks, all(&self.repos), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","))
+        format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"silent\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  \"edges\": [{}],\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"news\": {},\n  \"breaks\": {},\n  \"repositories\": [{}],\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}],\n  \"profile\": {},\n  \"profiles\": [{}]\n}}\n",
+            apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), silent.join(","), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), edges.join(","), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.news), self.breaks, all(&self.repos), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","), q(&self.profile), profiles.join(","))
     }
 }
 
@@ -368,6 +397,24 @@ mod tests {
         std::fs::write(&zip, "not a zip").unwrap();
         assert!(unpack(&zip, &new).is_err() && new.join("images").join("a b.png").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test] fn profiles_keep_what_changed() {
+        let pin = |n: &str| Pin { app: format!("|{n}"), name: n.into(), folder: 0 };
+        let mut s = Settings { apps: vec![pin("mail \"a\"")], city: "Rome".into(), on: vec!["quiet".into(), "rows".into()], ..Default::default() };
+        s.save_profile("Work");
+        s.save_profile("Games");
+        (s.apps, s.edge) = (vec![pin("chess")], Edge::Left);
+        s.toggle("rows");
+        let mut s = parse(&s.json()).unwrap(); // also over a restart
+        assert!(s.open_profile("Work", "x") && !s.open_profile("none", "x"));
+        assert_eq!((s.apps[0].name.as_str(), s.edge, s.has("rows"), s.has("quiet"), s.city.as_str(), s.profile.as_str()), ("mail \"a\"", Edge::Bottom, true, true, "Rome", "Work"));
+        s.city = "Paris".into();
+        s.open_profile("Games", "x");
+        assert_eq!((s.apps[0].name.as_str(), s.edge, s.has("rows"), s.has("quiet"), s.city.as_str()), ("chess", Edge::Left, false, true, "Paris"));
+        // One that lost its name is not lost itself.
+        s.drop_profile("Games");
+        s.open_profile("Work", "Before");
+        assert_eq!(s.profiles.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["Work", "Before"]);
     }
     #[test] fn shares_a_look() {
         let dir = std::env::temp_dir().join(format!("gumdrop-look-{}", std::process::id()));
