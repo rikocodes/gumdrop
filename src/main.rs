@@ -82,6 +82,7 @@ const LEAST: (f32, f32) = (880., 640.); // a bar is made smaller on a screen wit
 const MID: f32 = HEIGHT / 2.;
 const ICON: f32 = 22.;
 const SLOT: f32 = 44.;
+const ROW: f32 = 40.; // from one row of apps to the next
 const BIGGER: f32 = 0.4; // how much bigger an icon gets under the mouse, when that is on
 const NAME: f32 = 104.; // for the words next to an icon. Always the same, so the bar holds still while titles change
 const WHITE: [f32; 3] = [1.; 3];
@@ -161,7 +162,7 @@ impl Item { fn wide(&self) -> f32 { if self.name.is_some() { SLOT + NAME } else 
 
 type Worn = (String, bool, u32); // which file your picture is, whether it is for dark words, and how blurred
 type Wound = (Worn, Vec<(image::Image, u32)>); // the frames of a moving picture, and what they were read for
-struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND, fit: Fit, long: [f32; 2], name: String, edge: Edge } // `name` is empty for the main screen. `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back. `long` is how much of the edge the apps and the clock take
+struct Bar { monitor: HMONITOR, area: RECT, scale: f32, palette: image::Palette, wall: image::Palette, islands: [HWND; 3], covered: bool, away: bool, brink: HWND, fit: Fit, long: [f32; 2], name: String, edge: Edge, tall: bool } // `name` is empty for the main screen. `tall` is one with a second row of apps. `wall` are the colours of the wallpaper, before the look changed them, and `brink` lies along the edge and brings a hidden bar back. `long` is how much of the edge the apps and the clock take
 /// What there is room for on the right of a screen: how many readings and tray icons, whether the keyboard language, and what is left over.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Fit { numbers: usize, icons: usize, language: bool, spare: f32 }
@@ -216,6 +217,8 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> { APP.with(|a| a.try_borr
 fn kept_spot(lead: f32, n: usize) -> f32 { lead + 8. + n as f32 * KEPT }
 /// Left edge of icon `n` inside its island. The first one is at `base`.
 fn seat(base: f32, items: &[Item], n: usize) -> f32 { base + items.iter().take(n).map(Item::wide).sum::<f32>() }
+/// The apps stand in one long line. What is past `turn` is drawn in the second row, which starts at the very end of the island: where that is, and whether it is there.
+fn folded(turn: f32, v: f32) -> (f32, bool) { if v + SLOT / 2. >= turn { (v - turn + 4., true) } else { (v, false) } }
 /// How many fit in `width`. When some do not, there is room for the count of them too.
 fn fits(base: f32, items: &[Item], width: f32) -> usize {
     if seat(base, items, items.len()) + 4. <= width { return items.len() }
@@ -436,10 +439,26 @@ impl App {
     /// The icons there is room for, and how many more there are.
     fn shown(&self, b: usize) -> (Vec<Item>, usize) {
         let mut v = self.items(b);
-        let n = fits(self.base(), &v, self.apps_room(b) - self.bin_room());
+        let turn = self.bend(b, &v);
+        let n = if turn < f32::MAX { let two = ((turn - self.base()) / SLOT) as usize + self.second(b); if v.len() <= two { v.len() } else { two - 1 } } else { fits(self.base(), &v, self.apps_room(b) - self.bin_room()) };
         let extra = v.len() - n;
         v.truncate(n);
         (v, extra)
+    }
+    /// How many icons fit in the second row.
+    fn second(&self, b: usize) -> usize { ((self.apps_room(b) - 8.) / SLOT).max(0.) as usize }
+    /// Where the second row starts in the line of all apps. Only when that is on and one row is not enough. No icon has a name then, so all are as wide.
+    fn bend(&self, b: usize, on: &[Item]) -> f32 {
+        let (base, room) = (self.base(), self.apps_room(b) - self.bin_room() - 4.);
+        if !self.settings.has("rows") || seat(base, on, on.len()) <= room || self.second(b) < 2 { return f32::MAX }
+        base + ((room - base) / SLOT).max(0.).floor() * SLOT
+    }
+    /// Where the mouse is in the line of all apps, and whether it is on the second row.
+    fn on_line(&self, l: LPARAM, b: usize) -> (f32, bool) {
+        let ((x, y), turn, bar) = (local(l, self.bars[b].scale, LIP), self.bend(b, &self.items(b)), &self.bars[b]);
+        let thick = self.canvas.motion.at_in(bar.islands[0].0 as isize, TALL, 0).max(HEIGHT);
+        let (v, deep) = match bar.edge { Edge::Bottom => (x, thick - y), Edge::Top => (x, y), Edge::Left => (y, x), Edge::Right => (y, thick - x) };
+        if turn < f32::MAX && deep > (HEIGHT + ROW) / 2. { (turn + (v - 4.).max(0.), true) } else { (v, false) }
     }
     fn find(&self, h: HWND) -> Option<(usize, Kind)> {
         self.bars.iter().enumerate().find_map(|(i, b)| Some((i, [Kind::Apps, Kind::Pill, Kind::Clock][b.islands.iter().position(|x| *x == h)?])))
@@ -562,7 +581,7 @@ impl App {
                 let wall = shell::palette(area);
                 let name = if (area.left, area.top) == (0, 0) { String::new() } else { name };
                 let edge = self.settings.edges.iter().find(|e| e.0 == name).map_or(self.edge, |e| e.1);
-                let b = Bar { monitor: m, area, edge, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96., edge)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2], name };
+                let b = Bar { monitor: m, area, edge, scale: scale(area, dpi, self.settings.size()), palette: self.settings.look.wear(wall, self.system), wall, islands: [island(&h("Apps"))?, island(&h("Now"))?, island(&h("Clock"))?], covered: false, away: false, brink: if hides { self.brink_at(area, dpi as f32 / 96., edge)? } else { HWND::default() }, fit: Fit::default(), long: [0.; 2], name, tall: false };
                 stash::accept(b.islands[1]);
                 stash::accept_bin(b.islands[0]);
                 if self.beside { self.bars.push(b); continue }
@@ -570,12 +589,7 @@ impl App {
                 let mut a = appbar(b.islands[0]);
                 a.uCallbackMessage = MSG_APPBAR;
                 SHAppBarMessage(ABM_NEW, &mut a);
-                if hides { self.bars.push(b); continue }
-                a.uEdge = [ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT][edge as usize];
-                a.rc = b.area;
-                let strip = ((HEIGHT + GAP * 2.) * b.scale) as i32;
-                match edge { Edge::Bottom => a.rc.top = a.rc.bottom - strip, Edge::Top => a.rc.bottom = a.rc.top + strip, Edge::Left => a.rc.right = a.rc.left + strip, Edge::Right => a.rc.left = a.rc.right - strip }
-                SHAppBarMessage(ABM_SETPOS, &mut a);
+                if !hides { Self::reserve(&b); }
                 self.bars.push(b);
             }
         }
@@ -583,6 +597,15 @@ impl App {
         for i in 0..self.bars.len() { for k in [Kind::Apps, Kind::Pill, Kind::Clock] { self.draw(i, k); } self.show(i); }
         self.arm_away();
         Ok(())
+    }
+
+    fn reserve(b: &Bar) {
+        let mut a = appbar(b.islands[0]);
+        a.uEdge = [ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT][b.edge as usize];
+        a.rc = b.area;
+        let strip = ((HEIGHT + GAP * 2. + if b.tall { ROW } else { 0. }) * b.scale) as i32;
+        match b.edge { Edge::Bottom => a.rc.top = a.rc.bottom - strip, Edge::Top => a.rc.bottom = a.rc.top + strip, Edge::Left => a.rc.right = a.rc.left + strip, Edge::Right => a.rc.left = a.rc.right - strip }
+        unsafe { SHAppBarMessage(ABM_SETPOS, &mut a); }
     }
 
     // ---- Stepping aside ----
@@ -746,14 +769,18 @@ impl App {
         let m = &mut self.canvas.motion;
         let pal = image::Palette { back: m.colour(BACK, pal.back), accent: m.colour(ACCENT, pal.accent) };
         let (mut open, mut carded, mut apps, mut extra, mut taken) = (0., 0., vec![], 0, self.bars[i].long);
-        let was = self.bars[i].fit;
+        let (was, mut turn) = (self.bars[i].fit, f32::MAX);
         let (w, ht) = match kind {
             Kind::Apps => {
                 let base = self.base();
                 (apps, extra) = self.shown(i);
-                taken[0] = seat(base, &apps, apps.len()) + 4. + if extra > 0 { SLOT } else { 0. } + self.bin_room();
-                let long = self.canvas.motion.to(WIDE, 0, taken[0], GLIDE);
-                if side { (HEIGHT, long) } else { (long, HEIGHT) }
+                let last = seat(base, &apps, apps.len()) + if extra > 0 { SLOT } else { 0. };
+                turn = self.bend(i, &self.items(i));
+                let two = turn < f32::MAX;
+                taken[0] = if two { (turn + self.bin_room() + 4.).max(last - turn + 8.) } else { last + 4. + self.bin_room() };
+                if self.bars[i].tall != two { self.bars[i].tall = two; if !self.beside && !self.hides() { Self::reserve(&self.bars[i]); } }
+                let (long, thick) = (self.canvas.motion.to(WIDE, 0, taken[0], GLIDE), self.canvas.motion.to(TALL, 0, if two { HEIGHT + ROW } else { HEIGHT }, GLIDE).max(HEIGHT));
+                if side { (thick, long) } else { (long, thick) }
             }
             Kind::Pill => {
                 let feel = if target.1 > HEIGHT { GROW } else if target.0 < m.at(WIDE, 0) { FOLD } else { GLIDE };
@@ -803,6 +830,7 @@ impl App {
         let view = day::View { set, pal, icons: &self.icons, notes: &self.notes, open, hover: if let Hit::Row(r) = hit { Some(r) } else { None }, now: calendar::now(), left: self.timer.zip(ring).map(|(t, k)| (search::clock(self.left(t)), k)), focus: self.focus, counting: self.counting(), used: &using, muted: self.panel.status.mic == Some(true) };
         let (signs, badges) = (&self.signs, &self.badges);
         let (icons, cover, track, active, flashing, gone, drag, on_top) = (&self.icons, &self.cover, &self.track, self.active, &self.flashing, &self.gone, self.drag.as_ref().filter(|d| d.moving), self.bars[i].edge == Edge::Top);
+        let edge = self.bars[i].edge;
         let monitor = self.bars[i].monitor;
         let mut card = if kind == Kind::Pill { self.card.take() } else { None };
         (self.canvas.fade, self.canvas.open) = (1. - away, open.max(carded));
@@ -828,14 +856,19 @@ impl App {
             match kind {
                 Kind::Apps => {
                     // Where something `v` along the island is, and the plate behind it.
-                    let spot = |v: f32| if side { (0., v) } else { (v, 0.) };
-                    let under = |v: f32, long: f32| if side { rect(4., v + 2., HEIGHT - 8., long - 4.) } else { rect(v + 2., 4., long - 4., HEIGHT - 8.) };
+                    let place = |(v, up): (f32, bool)| { let deep = if up { ROW } else { 0. }; match edge { Edge::Bottom => (v, ht - HEIGHT - deep), Edge::Top => (v, deep), Edge::Left => (deep, v), Edge::Right => (w - HEIGHT - deep, v) } };
+                    let spot = |v: f32| place(folded(turn, v));
+                    let below = |(x, y): (f32, f32), long: f32| if side { rect(x + 4., y + 2., HEIGHT - 8., long - 4.) } else { rect(x + 2., y + 4., long - 4., HEIGHT - 8.) };
+                    let under = |v: f32, long: f32| below(spot(v), long);
+                    // The second row comes and goes with the room for it.
+                    let there = ((if side { w } else { ht } - HEIGHT) / ROW).clamp(0., 1.);
+                    let row = |v: f32| if folded(turn, v).1 { there } else { 1. };
                     let plate = |n: usize| under(seat(base, &apps, n), apps[n].wide());
                     let front = apps.iter().position(|a| a.windows.contains(&active));
                     c.glow(ACTIVE, front.map(plate), 12., pal.accent, 0.16)?;
                     let last = seat(base, &apps, apps.len());
-                    let end = last + if extra > 0 { SLOT } else { 0. };
-                    c.glow(HOVER, match hit { Hit::Start => Some(under(4., SLOT)), Hit::Desks => Some(under(4. + SLOT, SLOT)), Hit::More => Some(under(last, SLOT)), Hit::Bin => Some(under(end, SLOT)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
+                    let end = if turn < f32::MAX { turn } else { last + if extra > 0 { SLOT } else { 0. } };
+                    c.glow(HOVER, match hit { Hit::Start => Some(under(4., SLOT)), Hit::Desks => Some(under(4. + SLOT, SLOT)), Hit::More => Some(under(last, SLOT)), Hit::Bin => Some(below(place((end, false)), SLOT)), Hit::App(n) if n < apps.len() && drag.is_none() => Some(plate(n)), _ => None }, 12., WHITE, 0.10)?;
                     let busy = |a: &Item| a.windows.iter().find_map(|w| signs.get(&(w.0 as isize)).filter(|s| s.state != tray::STILL));
                     c.glow(LINE, front.filter(|n| busy(&apps[*n]).is_none()).map(|n| { let (x, y) = spot(seat(base, &apps, n)); rect(x + 15., y + 35.5, 14., 2.5) }), 1.25, pal.accent, 1.)?;
                     let k = press(c, 0, pressed == Hit::Start);
@@ -885,11 +918,11 @@ impl App {
                         let (id, pin) = (a.id, !matches!(a.slot, Slot::Win(_)));
                         if held == Some(id) { continue }
                         let v = c.motion.to(SEAT, id, seat(base, &apps, n), GLIDE);
-                        let (x, y) = spot(v);
+                        let ((x, y), row) = (spot(v), row(v));
                         // The start of a folder, while an icon is held over this one.
                         let join = c.motion.to(JOIN, id, (onto == Some(id)) as u8 as f32, GLIDE);
                         if join > 0.02 { c.moved(0.8 + 0.2 * join, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.fill(rect(x + 3., y + 3., 38., 38.), 12., pal.accent, 0.4 * join))?; }
-                        let k = c.motion.from(SIZE, id, if pin { 1. } else if a.pin.is_some() { 0.8 } else { 0. }, 1., POP) * press(c, id, pressed == Hit::App(n));
+                        let k = c.motion.from(SIZE, id, if pin { 1. } else if a.pin.is_some() { 0.8 } else { 0. }, 1., POP) * press(c, id, pressed == Hit::App(n)) * row;
                         let up = c.motion.to(LIFT, id, match hit { Hit::App(h) if drag.is_none() => match h.abs_diff(n) { 0 => 1., 1 if set.has("grow") => 0.4, _ => 0. }, _ => 0. }, GLIDE);
                         let work = busy(a);
                         draw_mark(c, id, (x, y), a.mark, front == Some(n) || work.is_some(), a.windows.len() > 1, pal.accent)?;
@@ -903,12 +936,12 @@ impl App {
                         }
                         let hop = c.motion.at(DIP, id) - c.motion.at(JUMP, id).abs();
                         c.moved(1., (0., 0.), (0., hop - up * lift), 1., |c| one(c, id, &a.app, &a.apps, v, k * (1. + up * grow), 1., a.windows.iter().any(|w| flashing.contains(w)), badge(a)))?;
-                        if let Some(t) = &a.name { c.text(t, rect(x + 40., 0., a.wide() - 50., HEIGHT), Font { size: 12., ..TEXT }, WHITE, if front == Some(n) { 1. } else { 0.8 } * k.min(1.))?; }
+                        if let Some(t) = &a.name { c.text(t, rect(x + 40., y, a.wide() - 50., HEIGHT), Font { size: 12., ..TEXT }, WHITE, if front == Some(n) { 1. } else { 0.8 } * k.min(1.))?; }
                     }
                     if let (Some(d), Some(a)) = (drag, apps.iter().find(|a| Some(a.id) == held)) { let k = c.motion.to(JOIN, -1, onto.is_some() as u8 as f32, GLIDE); one(c, a.id, &a.app, &a.apps, d.x, 1.15 - 0.45 * k, 1., false, badge(a))?; }
-                    if extra > 0 { let k = press(c, 1, pressed == Hit::More); let (x, y) = spot(last); c.moved(k, (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(x, y, SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
+                    if extra > 0 { let k = press(c, 1, pressed == Hit::More); let (x, y) = spot(last); c.moved(k * row(last), (x + SLOT / 2., y + MID), (0., 0.), 1., |c| c.text(&format!("+{extra}"), rect(x, y, SLOT, HEIGHT), Font { centre: true, ..TEXT }, WHITE, 0.8))?; }
                     if let Some(full) = bin {
-                        let (k, (x, y)) = (press(c, 3, pressed == Hit::Bin), spot(c.motion.to(SEAT, 3, end, GLIDE)));
+                        let (k, (x, y)) = (press(c, 3, pressed == Hit::Bin), place((c.motion.to(SEAT, 3, end, GLIDE), false)));
                         let up = c.motion.to(LIFT, 3, (hit == Hit::Bin) as u8 as f32, GLIDE);
                         c.moved(k * (1. + up * grow), (x + SLOT / 2., y + MID), (0., -up * lift), 1., |c| c.text("\u{E74D}", rect(x, y + 5., SLOT, 32.), Font { size: 17., icons: true, centre: true, bold: false }, WHITE, 0.92))?;
                         let there = c.motion.to(MARK, 3, full as u8 as f32, TOUCH);
@@ -1337,9 +1370,9 @@ impl App {
         let (x, y) = local(l, self.bars[b].scale, LIP);
         let v = if self.bars[b].edge.side() { y } else { x };
         match kind {
-            Kind::Apps if v < 4. + SLOT => Hit::Start,
-            Kind::Apps if v < self.base() => Hit::Desks,
-            Kind::Apps => { let ((on, extra), base) = (self.shown(b), self.base()); let last = seat(base, &on, on.len()); (0..on.len()).find(|n| v < seat(base, &on, n + 1)).map_or(if extra > 0 && v < last + SLOT { Hit::More } else if self.settings.has("bin") { Hit::Bin } else { Hit::None }, Hit::App) }
+            Kind::Apps if v < 4. + SLOT && !self.on_line(l, b).1 => Hit::Start,
+            Kind::Apps if v < self.base() && !self.on_line(l, b).1 => Hit::Desks,
+            Kind::Apps => { let ((on, extra), base) = (self.shown(b), self.base()); let (last, (v, up)) = (seat(base, &on, on.len()), self.on_line(l, b)); if !up && v >= self.bend(b, &self.items(b)) { return if self.settings.has("bin") { Hit::Bin } else { Hit::None } } (0..on.len()).find(|n| v < seat(base, &on, n + 1)).map_or(if extra > 0 && v < last + SLOT { Hit::More } else if !up && self.settings.has("bin") { Hit::Bin } else { Hit::None }, Hit::App) }
             Kind::Clock if v < self.lead(h) => {
                 let mut end = 0.;
                 self.numbers.iter().position(|n| { end += self.spread(h, n); v < end }).map_or(Hit::None, Hit::Number)
@@ -1393,7 +1426,7 @@ impl App {
         self.close_peek();
         if let (Hit::App(n), Some((b, _))) = (hit, self.find(h)) {
             let (on, base) = (self.items(b), self.base());
-            if let Some(i) = on.get(n) { let x = self.along(l, b); self.drag = Some(Drag { island: h, id: i.id, start: x, x: seat(base, &on, n), moving: false, rest: x, onto: None }); }
+            if let Some(i) = on.get(n) { let x = self.on_line(l, b).0; self.drag = Some(Drag { island: h, id: i.id, start: x, x: seat(base, &on, n), moving: false, rest: x, onto: None }); }
         }
         // Everything else can hold the whole island, apart from what has a drag of its own.
         if let (false, None, Some((b, _))) = (matches!(hit, Hit::App(_) | Hit::Seek | Hit::Loud | Hit::Row(Row::File(_))), &self.day.typing, self.find(h)) {
@@ -1481,7 +1514,8 @@ impl App {
     /// Carries an icon along with the mouse. The others make room as it passes them.
     fn carry(&mut self, l: LPARAM) {
         let Some((b, _)) = self.drag.as_ref().and_then(|d| self.find(d.island)) else { return };
-        let (x, on, base) = (self.along(l, b), self.items(b), self.base());
+        let (on, base, (x, up)) = (self.items(b), self.base(), self.on_line(l, b));
+        let x = if up { x } else { x.min(self.bend(b, &on) - 1.) }; // past the end of the first row is not the second one yet
         let Some(d) = self.drag.as_mut() else { return };
         if !d.moving && (x - d.start).abs() < 6. { return }
         d.moving = true;
@@ -1665,7 +1699,9 @@ impl App {
         let r = |a: f32, long: f32| if side { rect(0., a, HEIGHT, long) } else { rect(a, 0., long, HEIGHT) };
         match kind {
             Kind::Apps => {
-                let ((on, extra), base) = (self.shown(b), self.base());
+                let ((on, extra), base, turn, edge, tall) = (self.shown(b), self.base(), self.bend(b, &self.items(b)), self.bars[b].edge, self.bars[b].tall);
+                let place = |v: f32, up: bool, long: f32| { let far = up != matches!(edge, Edge::Bottom | Edge::Right); let deep = if tall && far { ROW } else { 0. }; if side { rect(deep, v, HEIGHT, long) } else { rect(v, deep, long, HEIGHT) } };
+                let r = |v: f32, long: f32| { let (v, up) = folded(turn, v); place(v, up, long) };
                 let mut v = vec![(Hit::Start, t("Start").to_string(), r(4., SLOT))];
                 if self.settings.has("desktops") { v.push((Hit::Desks, f("Virtual desktops, {}", &[&(self.desks.names[self.desks.at])]), r(4. + SLOT, SLOT))); }
                 for (n, i) in on.iter().enumerate() {
@@ -1673,7 +1709,7 @@ impl App {
                     v.push((Hit::App(n), name, r(seat(base, &on, n), i.wide())));
                 }
                 if extra > 0 { v.push((Hit::More, f("{} more apps", &[&extra]), r(seat(base, &on, on.len()), SLOT))); }
-                if self.settings.has("bin") { v.push((Hit::Bin, self.binned(), r(seat(base, &on, on.len()) + if extra > 0 { SLOT } else { 0. }, SLOT))); }
+                if self.settings.has("bin") { v.push((Hit::Bin, self.binned(), if tall { place(turn, false, SLOT) } else { r(seat(base, &on, on.len()) + if extra > 0 { SLOT } else { 0. }, SLOT) })); }
                 v
             }
             Kind::Pill => {
@@ -1822,7 +1858,7 @@ impl App {
         self.canvas.motion.forget(self.peek.window.0 as isize);
     }
     fn draw_peek(&mut self, linked: bool) {
-        let Some((b, n)) = self.peeking.and_then(|(h, id)| { let b = self.find(h)?.0; let (v, base) = (self.shown(b).0, self.base()); let n = v.iter().position(|i| i.id == id)?; Some((b, seat(base, &v, n))) }) else { return };
+        let Some((b, n)) = self.peeking.and_then(|(h, id)| { let b = self.find(h)?.0; let (v, base) = (self.shown(b).0, self.base()); let n = v.iter().position(|i| i.id == id)?; Some((b, folded(self.bend(b, &self.items(b)), seat(base, &v, n)).0)) }) else { return };
         let (s, area, pal) = (self.bars[b].scale, self.bars[b].area, self.bars[b].palette);
         let (w, h) = ((area.right - area.left) as f32 / s, (area.bottom - area.top) as f32 / s);
         if linked { if self.bars[b].edge.side() { self.peek.layout(0., h - GAP * 2.) } else { self.peek.layout(w - GAP * 2., h * 0.7) } }
@@ -2229,6 +2265,10 @@ impl App {
         let (a, s) = (self.bars[b].area, self.bars[b].scale);
         let (across, down, off) = ((a.right - a.left) as f32 / s, (a.bottom - a.top) as f32 / s, HEIGHT + GAP * 3.);
         let within = |long: f32, room: f32| v.clamp(GAP, (room - long - GAP).max(GAP));
+        // Clear of a second row, but only where that is.
+        let (from, long) = if self.bars[b].edge.side() { (within(h, down), h) } else { (within(w, across), w) };
+        let apps = self.begins(b)[0];
+        let off = off + if self.bars[b].tall && from < apps + self.bars[b].long[0] + GAP && from + long + GAP > apps { ROW } else { 0. };
         match self.bars[b].edge { Edge::Bottom => rect(within(w, across), down - off - h, w, h), Edge::Top => rect(within(w, across), off, w, h), Edge::Left => rect(off, within(h, down), w, h), Edge::Right => rect(across - off - w, within(h, down), w, h) }
     }
     /// The point of a window from which it grows: at the bar, next to what was clicked. `near` is how far that is from the end of the window.
@@ -2352,7 +2392,7 @@ impl App {
         let ht = self.canvas.motion.to(panel::TALL, 0, self.panel.height(), FOLD);
         let b = self.panel.open.unwrap_or(0);
         let long = if self.bars[b].edge.side() { ht } else { panel::WIDTH };
-        let x = if self.panel.page == panel::Page::Apps { let (v, base) = (self.shown(b).0, self.base()); let n = v.iter().position(|i| i.id == self.panel.folder).unwrap_or(v.len()); self.begins(b)[0] + seat(base, &v, n) + SLOT / 2. - long / 2. } else { self.by_clock(b, long).0 };
+        let x = if self.panel.page == panel::Page::Apps { let (v, base) = (self.shown(b).0, self.base()); let n = v.iter().position(|i| i.id == self.panel.folder).unwrap_or(v.len()); self.begins(b)[0] + folded(self.bend(b, &self.items(b)), seat(base, &v, n)).0 + SLOT / 2. - long / 2. } else { self.by_clock(b, long).0 };
         let at = pixels(area, s, self.float(b, panel::WIDTH, ht, x));
         let p = &self.panel;
         if let Err(e) = self.canvas.paint(p.window, at, SHADE, s, |c| p.draw(c, pal, ht)) { eprintln!("panel: {e}"); }
@@ -2532,7 +2572,7 @@ impl App {
         let _ = self.feed.send(board::Cmd::Close);
     }
     /// A board with many cards is drawn smaller, so all of it is on the screen.
-    fn board_scale(&self, b: &Bar) -> f32 { b.scale.min(((b.area.bottom - b.area.top) as f32 - (HEIGHT + GAP * 4.) * b.scale) / self.board.height(&self.settings)) }
+    fn board_scale(&self, b: &Bar) -> f32 { b.scale.min(((b.area.bottom - b.area.top) as f32 - (HEIGHT + GAP * 4. + if b.tall { ROW } else { 0. }) * b.scale) / self.board.height(&self.settings)) }
     fn draw_board(&mut self) {
         if self.busy(self.board.window) || self.board.open.is_none() { return }
         self.fill_board();
@@ -3192,7 +3232,7 @@ enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, &str); 11] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time")];
+const CHOICES: [(&str, &str); 12] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time"), ("rows", "Second row when the apps do not fit")];
 const LOOK: usize = 4; // in place of the window that an agent sends along, which is never this number
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
@@ -3299,7 +3339,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             let _ = AppendMenuW(own, MF_POPUP, sizes.0 as usize, &words::h("Size"));
         }
         if let Ok(looks) = CreatePopupMenu() {
-            for i in [1, 2, 9, 3, 7] { choice(looks, i); }
+            for i in [1, 2, 11, 9, 3, 7] { choice(looks, i); }
             if let Some(on) = everywhere { let _ = AppendMenuW(looks, if on { MF_CHECKED } else { MF_STRING }, 6, &words::h("Show open apps on every screen")); }
             let _ = AppendMenuW(own, MF_POPUP, looks.0 as usize, &words::h("App icons"));
         }
@@ -3937,6 +3977,11 @@ mod tests {
         assert_eq!((fits(48., &all[..5], 9999.), fits(48., &all, 10.)), (5, 0));
         let few = vec![item(false); 3];
         assert_eq!((fits(48., &few, seat(48., &few, 3) + 4.), fits(48., &few, seat(48., &few, 3) + 3.)), (3, 1)); // the count needs a place too
+    }
+    #[test] fn second_row() {
+        let turn = 48. + 3. * SLOT;
+        assert_eq!([0, 2, 3, 5].map(|n| folded(turn, 48. + n as f32 * SLOT)), [(48., false), (48. + 2. * SLOT, false), (4., true), (4. + 2. * SLOT, true)]);
+        assert_eq!(folded(f32::MAX, 900.), (900., false));
     }
     /// Real screens at the scales people use, with everything on: nothing reaches the pill, and what matters most stays.
     #[test] fn nothing_reaches_the_pill() {

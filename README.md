@@ -143,6 +143,7 @@ What you make is kept as **Yours** while you try the others.
 The bar itself can change too:
 
 - Put it at any edge of the screen, a different one on each screen if you like (open the settings on that screen), hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
+- A second row when the apps do not fit in one. It is off until you turn it on, and goes away again when there is room
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
 - Leave out the apps, the pill or the clock: right-click the bar and choose **Show on this screen**. Each screen keeps its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse

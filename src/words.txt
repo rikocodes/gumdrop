@@ -503,6 +503,7 @@ Copied, and saved with your pictures | 复制并保存到图片中 | Copiata e s
 screenshot | 截图 | schermata | capture
 An area, a window or the whole screen | 区域、窗口或整个屏幕 | Un’area, una finestra o tutto lo schermo | Une zone, une fenêtre ou tout l’écran
 # Icons
+Second row when the apps do not fit | 应用放不下时显示第二行 | Seconda riga quando le app non ci stanno | Deuxième rangée quand les applications ne tiennent pas
 Icons grow under the mouse | 鼠标下的图标放大 | Le icone crescono sotto il mouse | Les icônes grandissent sous la souris
 Choose another icon… | 选择其他图标… | Scegli un’altra icona… | Choisir une autre icône…
 Use its own icon | 恢复原图标 | Usa la sua icona | Remettre son icône

@@ -112,7 +112,7 @@ impl Setup {
                 let mut v = vec![Row::Pick(Pick::Edge, if self.name.is_empty() { t("Edge of the screen") } else { t("Edge of this screen") }, words(&[t("Bottom"), t("Top"), t("Left"), t("Right")]), s.edge_on(&self.name) as usize)];
                 if self.screens.len() > 1 { v.push(Row::Pick(Pick::Screen, t("Screens"), std::iter::once(t("All").into()).chain((1..=self.screens.len()).map(|n| n.to_string())).collect(), self.screens.iter().position(|n| *n == s.screen).map_or(0, |n| n + 1))); }
                 v.push(Row::Pick(Pick::Size, t("Size"), crate::SIZES.iter().map(|s| t(s.1).into()).collect(), crate::SIZES.iter().position(|n| n.0 == s.size()).unwrap_or(usize::MAX)));
-                v.extend([0, 6, 1, 2, 9, 3, 7].map(|i| choice(i, "")));
+                v.extend([0, 6, 1, 2, 11, 9, 3, 7].map(|i| choice(i, "")));
                 if self.screens.len() > 1 { v.push(Row::Flip(Flip::Everywhere, t("All open apps on every screen").into(), "", s.everywhere)); }
                 v.push(Row::Pick(Pick::Language, t("Language"), words(&LANGUAGES.map(|l| l.1)), LANGUAGES.iter().position(|l| l.0 == s.language).unwrap_or(0)));
                 v.push(Row::Pick(Pick::Copy, t("All settings"), words(&[t("Save a copy\u{2026}"), t("Restore\u{2026}")]), usize::MAX));
