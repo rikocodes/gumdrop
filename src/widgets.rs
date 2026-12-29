@@ -37,7 +37,7 @@ impl App {
             "recycle bin" => say(self.bin.0.to_string(), self.binned()),
             "clipboard" => say(self.history.len().to_string(), t("Copied since the bar started")),
             "workspaces" => say(self.settings.spaces.len().to_string(), t("Workspaces")),
-            "screenshot" | "colour picker" | "on-screen keyboard" | "show desktop" | "lock" => say("", t(board::label(name))),
+            "screenshot" | "colour picker" | "on-screen keyboard" | "show desktop" | "lock" | "night light" => say("", t(board::label(name))),
             _ => return None,
         };
         if b.sign.is_empty() { b.sign = board::BRIEF.iter().find(|k| k.0 == name).map_or("", |k| k.2); }
@@ -89,6 +89,7 @@ impl App {
             "screenshot" => Action::Open("ms-screenclip:".into()),
             "colour picker" => Action::Colour,
             "on-screen keyboard" => Action::Open("osk.exe".into()),
+            "night light" => Action::Open("ms-settings:nightlight".into()), // Windows lets no app switch it
             "lock" => Action::Power(search::Power::Lock),
             "show desktop" => { shell::toggle_desktop(); return true }
             _ => return false,
@@ -114,6 +115,8 @@ impl App {
             Act::Bright(v) => if let Some(m) = screen { self.panel.status.brightness.insert(m, v); let _ = self.control_status.send(status::Cmd::Brightness(m, v)); },
             Act::Pomodoro => self.next_part(),
             Act::Countdown(_) => {} // only a right click does something
+            Act::Key(name) => if clip::paste().is_some_and(|k| accounts::keep(name, &k)) { let _ = self.feed.send(board::Cmd::Again(name)); } else { self.tell(t("What you copied is not such a key").into()); },
+            Act::Forget(name) => { accounts::forget(name); let _ = self.feed.send(board::Cmd::Again(name)); }
             // Windows asks first. On a thread, because a full one takes a while.
             Act::Empty => { self.close_board(); empty_bin(); }
             Act::Alerts => { self.close_board(); return press(&[VK_LWIN, VK_N]) }

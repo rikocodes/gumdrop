@@ -37,15 +37,16 @@ pub struct Data {
 }
 /// A reading for the bar: the name the settings use, its name on the screen, its sign and its place in `GROUPS`.
 pub type Kind = (&'static str, &'static str, &'static str, usize);
-pub const GROUPS: [&str; 6] = ["This PC", "Time and plans", "Weather", "The world", "Files and tools", "Switches"];
+pub const GROUPS: [&str; 7] = ["This PC", "Time and plans", "Weather", "The world", "Files and tools", "Switches", "Your accounts"];
 /// All of them. The first five need a look every few seconds, see `run`.
-pub const BRIEF: [Kind; 66] = [
+pub const BRIEF: [Kind; 70] = [
     ("processor", "Processor", "\u{EEA1}", 0), ("graphics card", "Graphics card", "\u{E950}", 0), ("memory", "Memory", "\u{EEA0}", 0), ("disk", "Disk", "\u{EDA2}", 0), ("network", "Network", "\u{E896}", 0), ("battery", "Battery", "\u{EBA7}", 0), ("devices", "Bluetooth battery", "\u{E702}", 0), ("busiest apps", "Busiest apps", "\u{E9D9}", 0), ("memory apps", "Apps by memory", "\u{E9D9}", 0), ("uptime", "Time since start", "\u{E72C}", 0), ("drives", "Drives", "\u{EDA2}", 0), ("connection", "Connection", "\u{E701}", 0), ("internet address", "Internet address", "\u{EC27}", 0), ("response time", "Response time", "\u{EC4A}", 0), ("power plan", "Power plan", "\u{E945}", 0),
     ("date", "Date", "\u{E787}", 1), ("world clock", "World clock", "\u{E774}", 1), ("next event", "Next event", "\u{E8BF}", 1), ("today", "Today\u{2019}s events", "\u{E8BF}", 1), ("week", "Week", "\u{E8C0}", 1), ("to-dos", "To-dos", "\u{E73A}", 1), ("timer", "Timer", "\u{E916}", 1), ("pomodoro", "Pomodoro", "\u{E7C1}", 1), ("countdown", "Countdown", "\u{E823}", 1), ("breaks", "Break reminder", crate::panel::CUP, 1), ("screen time", "Screen time", "\u{E916}", 1), ("day progress", "Day progress", "\u{EB05}", 1), ("month progress", "Month progress", "\u{EB05}", 1), ("year progress", "Year progress", "\u{EB05}", 1), ("holidays", "Holidays", "\u{E76E}", 1),
-    ("weather", "Weather", "", 2), ("forecast", "Forecast", "", 2), ("weather details", "Weather details", "\u{E9CA}", 2), ("rain", "Chance of rain", "", 2), ("wind", "Wind", "", 2), ("uv", "UV index", "", 2), ("sun", "Sunrise and sunset", "\u{E706}", 2), ("air quality", "Air quality", "\u{EB42}", 2), ("moon", "Moon", "", 2),
+    ("weather", "Weather", "", 2), ("forecast", "Forecast", "", 2), ("next hours", "Next hours", "", 2), ("weather details", "Weather details", "\u{E9CA}", 2), ("rain", "Chance of rain", "", 2), ("wind", "Wind", "", 2), ("uv", "UV index", "", 2), ("sun", "Sunrise and sunset", "\u{E706}", 2), ("air quality", "Air quality", "\u{EB42}", 2), ("moon", "Moon", "", 2),
     ("currencies", "Currencies", "\u{E8AB}", 3), ("headlines", "Headlines", "\u{E736}", 3), ("hacker news", "Hacker News", "\u{E8F3}", 3), ("on this day", "On this day", "\u{E81C}", 3), ("earthquakes", "Earthquakes", "\u{E909}", 3), ("AI limits", "AI limits", "\u{E99A}", 3), ("github", "GitHub", "\u{E734}", 3), ("releases", "GitHub releases", "\u{E8EC}", 3), ("websites", "Websites", "\u{E95E}", 3),
     ("notes", "Notes", "\u{E70B}", 4), ("clipboard", "Clipboard", "\u{E77F}", 4), ("recent files", "Recent files", "\u{E8A5}", 4), ("downloads", "Downloads", "\u{E896}", 4), ("recycle bin", "Recycle Bin", "\u{E74D}", 4), ("workspaces", "Workspaces", "\u{E737}", 4), ("screenshot", "Screenshot", "\u{E722}", 4), ("colour picker", "Colour picker", "\u{EF3C}", 4), ("on-screen keyboard", "On-screen keyboard", "\u{E765}", 4), ("show desktop", "Show desktop", "\u{E7F4}", 4), ("lock", "Lock", "\u{E72E}", 4),
-    ("volume", "Volume", "\u{E767}", 5), ("microphone", "Microphone", "\u{E720}", 5), ("brightness", "Screen brightness", "\u{E793}", 5), ("keep awake", "Keep awake", crate::panel::CUP, 5), ("do not disturb", "Do not disturb", "\u{EA8F}", 5), ("dark mode", "Dark mode", "\u{E708}", 5), ("notifications", "Notifications", "\u{EA8F}", 5),
+    ("volume", "Volume", "\u{E767}", 5), ("microphone", "Microphone", "\u{E720}", 5), ("brightness", "Screen brightness", "\u{E793}", 5), ("keep awake", "Keep awake", crate::panel::CUP, 5), ("do not disturb", "Do not disturb", "\u{EA8F}", 5), ("night light", "Night light", "\u{EC46}", 5), ("dark mode", "Dark mode", "\u{E708}", 5), ("notifications", "Notifications", "\u{EA8F}", 5),
+    ("stripe", "Stripe", "\u{E8C7}", 6), ("linear", "Linear", "\u{EADF}", 6),
 ];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static Kind)> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
@@ -54,7 +55,7 @@ pub fn label(name: &str) -> &'static str { BRIEF.iter().find(|b| b.0 == name).ma
 /// The sign in a list. In the bar the weather and the moon are small pictures instead.
 pub fn mark(k: &Kind) -> &'static str { match k.0 { "moon" => "\u{E708}", _ if k.2.is_empty() => "\u{E753}", _ => k.2 } }
 /// The ones that come with the weather of a city.
-pub const SKY: [&str; 8] = ["weather", "sun", "air quality", "forecast", "weather details", "rain", "wind", "uv"];
+pub const SKY: [&str; 9] = ["next hours", "weather", "sun", "air quality", "forecast", "weather details", "rain", "wind", "uv"];
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -322,7 +323,9 @@ fn measure(d: &mut Data, cpu: &mut Cpu, net: &mut Option<(u64, u64, Instant)>, t
 }
 // WinHTTP, because Windows.Web.Http cannot connect to api.open-meteo.com. Bad certificates are still refused.
 pub fn get(url: &str) -> Result<String> { Ok(String::from_utf8_lossy(&fetch(url)?).into_owned()) }
-pub fn fetch(url: &str) -> Result<Vec<u8>> {
+pub fn fetch(url: &str) -> Result<Vec<u8>> { let (status, all) = send(url, None, None)?; if status == 200 { Ok(all) } else { Err(E_FAIL.into()) } }
+/// Asks with a header of its own, and sends `body` when there is one. Such a header holds a key, so an answer that points to another address is not followed.
+pub fn send(url: &str, head: Option<&str>, body: Option<&str>) -> Result<(u32, Vec<u8>)> {
     let url = url.replacen("webcal://", "https://", 1);
     let rest = url.strip_prefix("https://").ok_or(E_ACCESSDENIED)?;
     let (host, path) = rest.find(['/', '?']).map_or((rest, String::new()), |i| (&rest[..i], rest[i..].to_string()));
@@ -335,12 +338,13 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
         let session = open(WinHttpOpen(w!("Gumdrop/0.1"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 20_000)?;
         let server = open(WinHttpConnect(session.0, &HSTRING::from(host), port, 0))?;
-        let ask = open(WinHttpOpenRequest(server.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
-        WinHttpSendRequest(ask.0, None, None, 0, 0, 0)?;
+        let ask = open(WinHttpOpenRequest(server.0, if body.is_some() { w!("POST") } else { w!("GET") }, &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if head.is_some() { WinHttpSetOption(Some(ask.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()))?; }
+        let (head, size) = (head.map(|h| h.encode_utf16().collect::<Vec<u16>>()), body.map_or(0, |b| b.len() as u32));
+        WinHttpSendRequest(ask.0, head.as_deref(), body.map(|b| b.as_ptr() as _), size, size, 0)?;
         WinHttpReceiveResponse(ask.0, std::ptr::null_mut())?;
         let (mut status, mut n) = (0u32, 4);
         WinHttpQueryHeaders(ask.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut status as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if status != 200 { return Err(E_FAIL.into()) }
         let (mut all, mut part) = (vec![], vec![0u8; 16_384]);
         loop {
             WinHttpReadData(ask.0, part.as_mut_ptr() as _, part.len() as u32, &mut n)?;
@@ -348,7 +352,7 @@ pub fn fetch(url: &str) -> Result<Vec<u8>> {
             all.extend_from_slice(&part[..n as usize]);
             if all.len() > 20 << 20 { return Err(E_OUTOFMEMORY.into()) }
         }
-        Ok(all)
+        Ok((status, all))
     }
 }
 /// Weather by Open-Meteo.com. The city goes there only after someone types one.
@@ -366,7 +370,7 @@ fn weather(city: &str) -> Result<Sky> {
     let (icon, words) = sky(store::number(&now, "weather_code") as u32, store::number(&now, "is_day") != 0.);
     let mut sun: Vec<(i64, bool)> = [("sunrise", true), ("sunset", false)].iter().flat_map(|(k, up)| store::list(&day, k).into_iter().filter_map(|v| Some((moment(&v.GetString().ok()?.to_string())?, *up)))).collect();
     sun.sort();
-    Ok(Sky { outside: outside(&o).ok(), sun, hours: next_hours(&o).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round() + 0.), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
+    Ok(Sky { outside: outside(&o).ok(), sun, hours: next_hours(&o, 4).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round() + 0.), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
 }
 /// The rest of the same answer: the days ahead, the rain of the next hours, and how it feels.
 fn outside(o: &JsonObject) -> Result<Outside> {
@@ -377,16 +381,16 @@ fn outside(o: &JsonObject) -> Result<Outside> {
     let (at, rain) = (moment(&store::text(&now, "time")).unwrap_or(0), store::list(&all, "precipitation_probability"));
     let when = |v: &IJsonValue| moment(&v.GetString().ok()?.to_string());
     let g = |k| store::number(&now, k);
-    Ok(Outside { feels: g("apparent_temperature"), damp: g("relative_humidity_2m"), wind: g("wind_speed_10m"), from: g("wind_direction_10m"), gusts: g("wind_gusts_10m"), pressure: g("surface_pressure"), uv: g("uv_index"), most_uv: n(&uv, 0).unwrap_or(0.),
+    Ok(Outside { hours: next_hours(o, 8)?, feels: g("apparent_temperature"), damp: g("relative_humidity_2m"), wind: g("wind_speed_10m"), from: g("wind_direction_10m"), gusts: g("wind_gusts_10m"), pressure: g("surface_pressure"), uv: g("uv_index"), most_uv: n(&uv, 0).unwrap_or(0.),
         days: store::list(&day, "time").iter().enumerate().filter_map(|(i, t)| Some((moment(&format!("{}T00:00", t.GetString().ok()?))?.div_euclid(DAY), sky(n(&code, i)? as u32, true).0.into(), n(&low, i)?.round() as i32, n(&high, i)?.round() as i32, n(&wet, i).unwrap_or(0.) as u32))).collect(),
-        rain: store::list(&all, "time").iter().enumerate().filter(|(_, t)| when(t).is_some_and(|t| t > at - 60)).filter_map(|(i, _)| Some(n(&rain, i)? as f32 / 100.)).take(24).collect() })
+        rain: store::list(&all, "time").iter().enumerate().filter(|(_, t)| when(t).is_some_and(|t| t > at)).filter_map(|(i, _)| Some(n(&rain, i)? as f32 / 100.)).take(24).collect() })
 }
 /// The four hours that start after now, by the clock of that city.
-fn next_hours(o: &JsonObject) -> Result<Vec<Hour>> {
+fn next_hours(o: &JsonObject, most: usize) -> Result<Vec<Hour>> {
     let (now, all) = (moment(&store::text(&o.GetNamedObject(h!("current"))?, "time")).unwrap_or(0), o.GetNamedObject(h!("hourly"))?);
     let [warm, code, day] = ["temperature_2m", "weather_code", "is_day"].map(|k| store::list(&all, k));
     let n = |v: &[IJsonValue], i: usize| v.get(i).and_then(|v| v.GetNumber().ok());
-    Ok(store::list(&all, "time").iter().enumerate().filter_map(|(i, t)| Some((moment(&t.GetString().ok()?.to_string()).filter(|t| *t > now)?, sky(n(&code, i)? as u32, n(&day, i)? != 0.).0.into(), n(&warm, i)?.round() as i32))).take(4).collect())
+    Ok(store::list(&all, "time").iter().enumerate().filter_map(|(i, t)| Some((moment(&t.GetString().ok()?.to_string()).filter(|t| *t > now)?, sky(n(&code, i)? as u32, n(&day, i)? != 0.).0.into(), n(&warm, i)?.round() as i32))).take(most).collect())
 }
 /// Also by Open-Meteo.com, from the European Copernicus service.
 // shortcut: the European scale everywhere, the American one when someone there asks for it

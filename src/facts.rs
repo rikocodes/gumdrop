@@ -1,5 +1,5 @@
 //! What the smaller readings know: about this PC, its files, the sky and the web. Each is asked only while it is in the bar, on a thread of its own, and none needs an account or a key.
-use crate::{board::{self, Brief}, calendar::{self, civil, days, weekday, Event, DAY}, details::{Act, Details, Row}, news::Headline, search::{self, Action}, store::{self, Settings}, usage, words::{self, f, t}};
+use crate::{accounts, board::{self, Brief}, calendar::{self, civil, days, weekday, Event, DAY}, details::{Act, Details, Row}, news::Headline, search::{self, Action}, store::{self, Settings}, usage, words::{self, f, t}};
 use std::time::{Duration, Instant};
 use windows::{core::*, Data::Json::*, Networking::Connectivity::*, Win32::{Foundation::*, Globalization::GetUserDefaultGeoName, NetworkManagement::IpHelper::*, Storage::FileSystem::*, System::{Com::CoTaskMemFree, Power::*, SystemInformation::GetTickCount64}, UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT}}};
 
@@ -13,7 +13,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 type Ahead = (i64, String, i32, i32, u32);
 /// The weather beyond the temperature. `rain` is the chance of it in each of the next hours, from 0 to 1.
 #[derive(Clone, Default, Debug)]
-pub struct Outside { pub feels: f64, pub damp: f64, pub wind: f64, pub from: f64, pub gusts: f64, pub pressure: f64, pub uv: f64, pub most_uv: f64, pub days: Vec<Ahead>, pub rain: Vec<f32> }
+pub struct Outside { pub feels: f64, pub damp: f64, pub wind: f64, pub from: f64, pub gusts: f64, pub pressure: f64, pub uv: f64, pub most_uv: f64, pub days: Vec<Ahead>, pub hours: Vec<board::Hour>, pub rain: Vec<f32> }
 #[derive(Clone, Default, Debug)]
 pub struct Link { name: String, wireless: bool, bars: Option<u8>, speed: u64, address: String }
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +23,7 @@ pub struct Quake { size: f64, place: String, at: i64, link: String }
 pub struct Facts {
     pub sky: Option<Outside>, drives: Vec<(String, u64, u64)>, plans: (Vec<(u128, String)>, u128), link: Option<Link>, address: Option<String>, pings: Vec<Option<u32>>, holidays: Option<Vec<(i64, String)>>,
     recent: Option<Vec<String>>, downloads: Option<Vec<String>>, notes: Vec<String>, hacker: Option<Vec<Headline>>, past: Option<Vec<Headline>>, quakes: Option<Vec<Quake>>,
+    stripe: Option<std::result::Result<accounts::Stripe, accounts::Trouble>>, linear: Option<std::result::Result<accounts::Linear, accounts::Trouble>>,
     pub releases: Option<Vec<(String, String, String)>>, pub sites: Option<Vec<(String, Option<u32>)>>,
 }
 /// Puts an answer in its place. False when there was none, so it is asked again before long.
@@ -37,6 +38,8 @@ pub fn source(name: &str, s: &Settings, open: bool) -> Option<(String, Duration,
     Some(match name {
         "drives" => ask!(live(MINUTE), drives(), |f: &mut Facts, v| { f.drives = v; true }),
         "power plan" => ask!(live(MINUTE), plans(), |f: &mut Facts, v| { f.plans = v; true }),
+        "stripe" => ask!(MINUTE * 5, accounts::stripe(), |f: &mut Facts, v| accounts::put(&mut f.stripe, v)),
+        "linear" => ask!(MINUTE * 5, accounts::linear(), |f: &mut Facts, v| accounts::put(&mut f.linear, v)),
         "connection" => ask!(live(MINUTE), link().ok(), |f: &mut Facts, v| { f.link = Some(Option::unwrap_or_default(v)); true }),
         "internet address" => ask!(MINUTE * 30, address(), |f: &mut Facts, v: Option<String>| { let ok = v.is_some(); f.address = Some(v.unwrap_or_default()); ok }),
         "response time" => ask!(live(MINUTE), ping(), |f: &mut Facts, v| { f.pings.push(v); if f.pings.len() > 40 { f.pings.remove(0); } true }),
@@ -127,7 +130,7 @@ fn feasts(t: &str) -> Result<Vec<(i64, String)>> {
     Ok(objects(&JsonArray::Parse(&t.into())?).iter().filter(|o| o.GetNamedBoolean(h!("global")).unwrap_or(true)).filter_map(|o| Some((day(&store::text(o, "date"))?, store::text(o, "localName")))).collect())
 }
 fn objects(a: &JsonArray) -> Vec<JsonObject> { a.into_iter().filter_map(|v| v.GetObject().ok()).collect() }
-fn day(s: &str) -> Option<i64> { let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok(); Some(days(n(0, 4)?, n(5, 7)?, n(8, 10)?)) }
+pub fn day(s: &str) -> Option<i64> { let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok(); Some(days(n(0, 4)?, n(5, 7)?, n(8, 10)?)) }
 /// Earthquakes of 4.5 and more in the last day, by the United States Geological Survey. The strongest come first.
 fn quakes() -> Result<Vec<Quake>> { shaken(&board::get("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson")?) }
 fn shaken(t: &str) -> Result<Vec<Quake>> {
@@ -138,7 +141,7 @@ fn shaken(t: &str) -> Result<Vec<Quake>> {
     Ok(v)
 }
 /// Whatever a click opens has to be a page.
-fn page(link: String) -> Option<String> { link.starts_with("https://").then_some(link) }
+pub fn page(link: String) -> Option<String> { link.starts_with("https://").then_some(link) }
 /// What happened on this day in other years, by Wikipedia in your language.
 fn past(m: i64, d: i64) -> Result<Vec<Headline>> {
     let ask = |kind: &str| -> Result<Vec<Headline>> { years(&board::get(&format!("https://api.wikimedia.org/feed/v1/wikipedia/{}/onthisday/{kind}/{m:02}/{d:02}", ["en", "zh", "it", "fr"][words::lang()]))?, kind) };
@@ -209,6 +212,7 @@ impl Facts {
             "uptime" => say(since(unsafe { GetTickCount64() } / 60_000), t("since Windows started")),
             "drives" => match self.drives.iter().max_by(|a, b| (a.1 as f64 / a.2 as f64).total_cmp(&(b.1 as f64 / b.2 as f64))) { None => wait(), Some((n, used, all)) => { let k = *used as f32 / *all as f32; Brief { part: Some(k), ..say(format!("{n} {:.0}%", k * 100.), f("{} GB free", &[&format!("{:.0}", board::gb(all - used))])) } } },
             "power plan" => match self.plans.0.iter().find(|p| p.0 == self.plans.1) { Some(p) => say(short(&p.1), t("Power plan")), None => wait() },
+            "stripe" | "linear" => accounts::brief(name, &self.stripe, &self.linear),
             "connection" => match &self.link { None => wait(), Some(l) if l.name.is_empty() => say("\u{2014}", t("Not connected")), Some(l) => say(short(&l.name), if let Some(b) = l.bars { f("Signal {} of 5", &[&b]) } else { fast(l.speed) }) },
             "internet address" => match self.address.as_deref() { None => wait(), Some("") => none(), Some(a) => say(a, t("Internet address")) },
             "response time" => match self.pings.last() { None => wait(), Some(None) => none(), Some(Some(ms)) => Brief { widest: "999 ms", ..say(format!("{ms} ms"), t("Response time")) } },
@@ -220,10 +224,11 @@ impl Facts {
             "earthquakes" => match &self.quakes { None => wait(), Some(v) => v.first().map_or_else(none, |q| say(format!("M {:.1}", q.size), q.place.clone())) },
             "releases" => match &self.releases { None => say("\u{2014}", t("Type github and a repository in search")), Some(v) => v.first().map_or_else(none, |r| say(short(&r.1), r.0.clone())) },
             "websites" => match &self.sites { None => say("\u{2014}", t("Type website and an address in search")), Some(v) => match v.iter().find(|s| s.1.is_none()) { Some(s) => Brief { part: Some(1.), ..say(short(host(&s.0)), t("does not answer")) }, None => say(f("{} online", &[&v.len()]), v.iter().map(|s| host(&s.0)).collect::<Vec<_>>().join("  \u{2022}  ")) } },
-            "forecast" | "weather details" | "rain" | "wind" | "uv" => match (&self.sky, name) {
+            "forecast" | "next hours" | "weather details" | "rain" | "wind" | "uv" => match (&self.sky, name) {
                 (None, _) => say("\u{2014}", t("Search \u{201C}weather Rome\u{201D}")),
                 (Some(o), "forecast") => match o.days.get(1) { Some((_, icon, low, high, _)) => say(format!("{icon} {high}\u{B0}"), f("Tomorrow, {}\u{B0} to {}\u{B0}", &[low, high])), None => none() },
                 (Some(o), "weather details") => say(format!("{:.0}\u{B0}", o.feels.round() + 0.), f("Feels like, humidity {}%", &[&o.damp])),
+                (Some(o), "next hours") => o.hours.first().map_or_else(none, |h| say(format!("{} {}\u{B0}", h.1, h.2), f("at {}", &[&board::hour(h.0)]))),
                 (Some(o), "rain") => { let k = o.rain.iter().take(3).fold(0f32, |a, v| a.max(*v)); Brief { widest: "\u{1F327}\u{FE0F} 99%", ..say(format!("\u{1F327}\u{FE0F} {:.0}%", k * 100.), t("Chance of rain in the next three hours")) } }
                 (Some(o), "wind") => say(format!("{:.0} km/h", o.wind), f("From {}, gusts of {} km/h", &[&t(wind(o.from)), &o.gusts.round()])),
                 (Some(o), _) => say(format!("UV {:.0}", o.uv), t(burning(o.uv))),
@@ -246,6 +251,7 @@ impl Facts {
             "uptime" => { let up = (unsafe { GetTickCount64() } / 60_000) as i64; Details { note: f("Since {}", &[&crate::ask::when(now - up, false)]), rows: vec![Row { note: t("Only a restart starts Windows afresh").into(), ..Row::new(t("Good to know"), "") }], ..d } }
             "drives" => Details { big: String::new(), note: String::new(), part: None, rows: self.drives.iter().map(|(n, used, all)| Row { act: run(Action::Open(format!("{n}\\"))), note: f("{} of {} GB", &[&format!("{:.0}", board::gb(*used)), &format!("{:.0}", board::gb(*all))]), part: Some(*used as f32 / *all as f32), ..Row::new(n.clone(), f("{} GB free", &[&format!("{:.0}", board::gb(all - used))])) }).collect(), ..d },
             "power plan" => Details { big: String::new(), note: String::new(), rows: self.plans.0.iter().map(|p| Row { act: Some(Act::Plan(p.0)), ..Row::new(p.1.clone(), if p.0 == self.plans.1 { t("On") } else { "" }) }).collect(), ..d },
+            "stripe" | "linear" => accounts::details(name, d, &self.stripe, &self.linear),
             "connection" => match &self.link { Some(l) if !l.name.is_empty() => Details { big: l.name.clone(), note: if l.wireless { "Wi-Fi" } else { t("Cable") }.into(), rows: l.bars.map(|b| Row { part: Some((b as f32 / 5.).min(0.9)), ..Row::new(t("Signal"), f("{} of 5", &[&b])) }).into_iter().chain([Row::new(t("Speed"), fast(l.speed)), Row { act: run(Action::Copy(l.address.clone())), ..Row::new(t("Address in this network"), l.address.clone()) }]).collect(), ..d }, _ => d },
             "internet address" => match self.address.as_deref() { Some(a) if !a.is_empty() => Details { note: t("What websites see. Asked from ipify.org").into(), rows: vec![Row { act: run(Action::Copy(a.into())), ..Row::new(t("Copy"), "") }], ..d }, _ => d },
             "response time" => {
@@ -262,11 +268,12 @@ impl Facts {
             "earthquakes" => match &self.quakes { Some(v) if !v.is_empty() => Details { title: format!("{}  \u{2022}  USGS", d.title), big: String::new(), note: t("The strongest of the last 24 hours").into(), rows: v.iter().map(|q| Row { act: run(Action::Open(q.link.clone())), note: q.place.clone(), ..Row::new(format!("M {:.1}", q.size), board::hour(q.at)) }).collect(), ..d }, _ => d },
             "releases" => match &self.releases { Some(v) if !v.is_empty() => Details { title: format!("{}  \u{2022}  GitHub", d.title), big: String::new(), note: String::new(), rows: v.iter().map(|r| Row { act: run(Action::Open(r.2.clone())), ..Row::new(r.0.clone(), short(&r.1)) }).collect(), ..d }, None => hint(d, t("Follow a repository\u{2026}"), "github "), _ => d },
             "websites" => match &self.sites { Some(v) => Details { big: String::new(), note: String::new(), part: None, rows: v.iter().map(|(u, ms)| Row { act: run(Action::Open(u.clone())), ..Row::new(host(u), ms.map_or(t("No answer").into(), |m| format!("{m} ms"))) }).chain([Row { act: run(Action::Type("website ")), ..Row::new(t("Add or remove one\u{2026}"), "") }]).collect(), ..d }, None => hint(d, t("Add a website\u{2026}"), "website ") },
-            "forecast" | "weather details" | "rain" | "wind" | "uv" => {
+            "forecast" | "next hours" | "weather details" | "rain" | "wind" | "uv" => {
                 let Some(o) = &self.sky else { return hint(d, t("Choose a place\u{2026}"), "weather ") };
                 let d = Details { title: format!("{}  \u{2022}  {place}  \u{2022}  Open-Meteo", d.title), ..d };
                 match name {
                     "forecast" => Details { big: String::new(), note: String::new(), rows: o.days.iter().map(|(day, icon, low, high, rain)| Row { note: if *rain >= 10 { f("Rain {}%", &[rain]) } else { String::new() }, ..Row::new(if *day == today { t("Today").into() } else { words::day(weekday(*day) as usize).to_string() }, format!("{icon} {low}\u{B0} \u{2013} {high}\u{B0}")) }).collect(), ..d },
+                    "next hours" => Details { big: String::new(), note: String::new(), rows: o.hours.iter().zip(&o.rain).map(|(h, k)| Row { note: if *k >= 0.1 { f("Rain {}%", &[&(k * 100.).round()]) } else { String::new() }, ..Row::new(board::hour(h.0), format!("{} {}\u{B0}", h.1, h.2)) }).collect(), ..d },
                     "rain" => Details { past: o.rain.clone(), ..d },
                     "uv" => Details { rows: vec![Row::new(t("Most today"), format!("{:.0}, {}", o.most_uv, t(burning(o.most_uv)).to_lowercase()))], ..d },
                     "wind" => Details { note: String::new(), rows: vec![Row::new(t("From"), t(wind(o.from))), Row::new(t("Gusts"), format!("{:.0} km/h", o.gusts))], ..d },

@@ -35,13 +35,26 @@ try {
   Use-Nth 1; Check { "do not disturb: $(@(Parts $clock)[1])" } { (Saved).options -contains 'quiet' -and @(Parts $clock)[1] -like '*, on*' }; Use-Nth 1; Check { 'off again' } { (Saved).options -notcontains 'quiet' }
   Use-Nth 2; Check { 'the keyboard comes' } { Get-Process osk -EA 0 } 6; Get-Process osk -EA 0 | Stop-Process -Force -EA 0
   Stop-Bar
+  # ---- Accounts, with keys that nobody has ----
+  $s.bar = @('stripe', 'linear', 'next hours', 'clipboard', 'night light'); Settings $s; Start-Bar 600; $clock = Island 'Clock' $b; [void](Until 15 { @(Parts $clock)[2] -match '\d' })
+  Say "without a key: $(@(Parts $clock)[0..4] -join ' | ')" (@(Parts $clock)[0] -like '*add your key' -and @(Parts $clock)[1] -like '*add your key')
+  Shot 'bar-accounts' $clock 6; Use-Nth 2; Pump 300; Shot 'card-next hours' (Window 'BarBoard') 8; Close-Card
+  foreach ($i in 0, 1) {
+    $n = @('stripe', 'linear')[$i]; Use-Nth $i; Pump 300; Shot "card-$n" (Window 'BarBoard') 8
+    [System.Windows.Forms.Clipboard]::SetText(@('sk_live_awholesecretkey', 'hello')[$i]); Pump 500; Press (Window 'BarBoard') 60 125; Pump 300; Say "${n}: another text is not taken" (@(Parts $clock)[$i] -like '*add your key'); Pump 1800
+    [System.Windows.Forms.Clipboard]::SetText(@('rk_test_notarealkey', 'lin_api_notarealkey')[$i]); Pump 500; Press (Window 'BarBoard') 60 125
+    Check { "${n}: the service refuses it: $(@(Parts $clock)[$i])" } { @(Parts $clock)[$i] -like '*key was refused' } 12; Pump 300; Shot "card-$n-refused" (Window 'BarBoard') 8
+    Say "${n}: Windows keeps it" ("$(cmdkey /list)" -like "*Gumdrop test/$n*"); Say 'and the settings do not' ((Get-Content "$box\settings.json" -Raw) -notmatch 'notarealkey')
+    Press (Window 'BarBoard') 60 164; Check { "${n}: forgotten" } { @(Parts $clock)[$i] -like '*add your key' } 6; Say 'by Windows too' ("$(cmdkey /list)" -notlike "*Gumdrop test/$n*"); Close-Card
+  }
+  Say "no key among the copies: $(@(Parts $clock)[3])" (@(Parts $clock)[3] -like '2 *'); Stop-Bar
   # ---- Search and settings ----
   $s.bar = @(); $s.countdowns = @(); $s.websites = @(); Settings $s; Start-Bar 600; $clock = Island 'Clock' $b
   Ask 'countdown Paris tomorrow'; Check { "typed: $(@(Parts $clock)[0])" } { @(Parts $clock)[0] -like 'Tomorrow Paris' }
   Ask 'website example.com'; Check { "a website: $(@(Parts $clock)[1])" } { (Saved).websites -contains 'https://example.com' -and (Saved).bar -contains 'websites' }
   Ask 'countdown off'; Check { 'gone with the last one' } { (Saved).bar -notcontains 'countdown' }
   Ask 'settings'; [void](Until 3 { Open 'BarSettings' }); $set = Window 'BarSettings'; Use $set 'Widgets, page*'; Pump 300; Shot 'widgets-page' $set 12
-  Say "the page has them all: $(@((Parts $set) -match ', o(n|ff)$').Count)" (@((Parts $set) -match ', o(n|ff)$').Count -ge 64)
+  Say "the page has them all: $(@((Parts $set) -match ', o(n|ff)$').Count)" (@((Parts $set) -match ', o(n|ff)$').Count -ge 68)
   Use $set 'Time since start, off'; Check { "picked: $((Saved).bar)" } { (Saved).bar -contains 'uptime' }; Use $set 'Moon, off'; Pump 400; Shot 'widgets-picked' $set 12
   Use $set 'Time since start, on'; Check { 'and taken out' } { (Saved).bar -notcontains 'uptime' }; [K]::Tap(27); Away
   $r = [N]::Rect($clock); Context $clock ((($r.R - $r.L) * 96 / [N]::GetDpiForWindow($clock)) - 60); Area 'menu' 0 0 $b.Width $b.Height; [K]::Tap(27); [K]::Tap(27); Stop-Bar

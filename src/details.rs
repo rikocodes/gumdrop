@@ -12,7 +12,7 @@ const TICK: u32 = 1; const HOVER: u32 = 2;
 
 /// What a click on a line does. `Run` is anything the search can do too, and a countdown goes away with a right click.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Open(String), Breaks(u32), Run(Action), Plan(u128), Output(String), Bright(f32), Mute, Pomodoro, Countdown(usize), Empty, Alerts }
+pub enum Act { Open(String), Breaks(u32), Run(Action), Plan(u128), Output(String), Bright(f32), Mute, Pomodoro, Countdown(usize), Empty, Alerts, Key(&'static str), Forget(&'static str) }
 /// A line: what it is, how much, more about it below, and how full it is. A to-do has its place in the list, and whether it is done.
 /// A link has the width of the card for its name, on two lines if it needs them.
 #[derive(Clone, Default, PartialEq, Debug)]

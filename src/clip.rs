@@ -131,7 +131,7 @@ pub fn remember(history: &mut Vec<Copied>, now: i64, ready: impl FnOnce() + Send
     Ok(())
 }
 fn add(history: &mut Vec<Copied>, t: String) {
-    if t.trim().is_empty() { return }
+    if t.trim().is_empty() || crate::accounts::whose(&t).is_some() { return } // a key for an account is nobody's business
     let t = Copied::Text(t);
     history.retain(|h| *h != t);
     history.insert(0, t);

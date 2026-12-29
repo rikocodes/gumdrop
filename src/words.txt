@@ -797,3 +797,28 @@ countdown Rome 12 August | 倒数 8月12日去罗马 | conto alla rovescia Roma 
 Counts the days next to the clock | 在时钟旁倒数天数 | Conta i giorni accanto all’orologio | Compte les jours à côté de l’horloge
 website example.com | 网站 example.com | sito example.com | site example.com
 Tells next to the clock whether it still answers | 在时钟旁显示它是否仍有响应 | Dice accanto all’orologio se risponde ancora | Dit à côté de l’horloge s’il répond encore
+Your accounts | 你的账户 | I tuoi account | Vos comptes
+Stripe | Stripe | Stripe | Stripe
+Linear | Linear | Linear | Linear
+Next hours | 未来几小时 | Prossime ore | Prochaines heures
+at {} | {} 时 | alle {} | à {}
+Click to add your key | 点击添加密钥 | Clicca per aggiungere la chiave | Cliquez pour ajouter votre clé
+The key was refused | 密钥被拒绝 | La chiave è stata rifiutata | La clé a été refusée
+{} payments today | 今日 {} 笔付款 | {} pagamenti oggi | {} paiements aujourd’hui
+Balance | 余额 | Saldo | Solde
+On its way | 待入账 | In arrivo | En attente
+The key may not read this | 此密钥无权读取 | La chiave non può leggerlo | La clé ne peut pas lire ceci
+Open Stripe | 打开 Stripe | Apri Stripe | Ouvrir Stripe
+A test key, so none of this is real money | 这是测试密钥，并非真实资金 | Chiave di prova: non sono soldi veri | Clé de test : pas d’argent réel
+Open issues for you | 分配给你的未完成事项 | Issue aperte per te | Tickets ouverts pour vous
+No open issues | 没有未完成事项 | Nessuna issue aperta | Aucun ticket ouvert
+Urgent | 紧急 | Urgente | Urgent
+due {} | {}截止 | entro {} | pour le {}
+It needs a key that you make yourself | 需要你自己创建的密钥 | Serve una chiave creata da te | Il faut une clé que vous créez
+With Read for Balance and Charges | 权限：Balance 与 Charges 只读 | Con Read per Balance e Charges | Avec Read pour Balance et Charges
+With only Read allowed | 仅允许读取 (Read) | Con il solo permesso Read | Avec seulement le droit Read
+1. Make a key | 1. 创建密钥 | 1. Crea una chiave | 1. Créez une clé
+2. Copy it, then click here | 2. 复制后点击此处 | 2. Copiala, poi clicca qui | 2. Copiez-la, puis cliquez ici
+Windows keeps it safe, and it is never shown | 由 Windows 安全保存，绝不显示 | La custodisce Windows, non si vede mai | Gardée par Windows, jamais affichée
+Forget the key | 删除密钥 | Dimentica la chiave | Oublier la clé
+What you copied is not such a key | 复制的内容不是此类密钥 | Quello che hai copiato non è una chiave adatta | Ce que vous avez copié n’est pas une telle clé
