@@ -673,3 +673,4 @@ Keeps the stars of a public repository next to the clock | 在时钟旁显示公
 Dark mode | 深色模式 | Modalità scura | Mode sombre
 Light mode | 浅色模式 | Modalità chiara | Mode clair
 For Windows and its apps | 适用于 Windows 及其应用 | Per Windows e le sue app | Pour Windows et ses applis
+Edge of this screen | 此屏幕的边缘 | Bordo di questo schermo | Bord de cet écran
