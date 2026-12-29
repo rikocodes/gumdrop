@@ -25,6 +25,8 @@ fn keep(t: &str) {
 }
 /// `old` with a line more at its end.
 fn with_line(old: &str, line: &str) -> String { format!("{}{}{line}\r\n", old, if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" }) }
+/// The lines that say something.
+pub fn lines() -> Vec<String> { std::fs::read_to_string(path()).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect() }
 pub fn shown() -> bool { !OPEN.get().is_invalid() }
 /// Writes one line at the end, whether the window is open or not.
 pub fn add(line: &str) {

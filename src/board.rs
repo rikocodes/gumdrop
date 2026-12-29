@@ -2,7 +2,7 @@
 //! Nothing on it updates while it is closed. Only calendars are read then, to announce meetings.
 use crate::words::{self, f, t};
 use crate::{details::{self, Details, Row}, motion::{FOLD, POP, TOUCH}, calendar::{self, civil, days, weekday, Event, DAY}, draw::*, image::Palette, notes::{Inbox, Note}, search::clock, store::{self, Settings}};
-use crate::{github::{self, Repo}, moon};
+use crate::{facts::{self, Facts, Outside}, github::{self, Repo}, moon};
 use std::{collections::{HashMap, HashSet}, sync::{mpsc::*, Arc, Mutex}, time::{Duration, Instant}};
 use windows::{core::*, Data::Json::*, Foundation::Uri, Win32::{Foundation::*, NetworkManagement::IpHelper::*, Networking::WinHttp::*, Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{Com::*, SystemInformation::*, Threading::GetSystemTimes}, UI::WindowsAndMessaging::PostMessageW}};
@@ -28,21 +28,33 @@ pub type Hour = (i64, String, i32);
 pub struct Air { pub index: f64, pub parts: [f64; 4] }
 /// All that is known about the weather in a city.
 #[derive(Clone, Default, Debug)]
-pub struct Sky { card: Card, sun: Vec<(i64, bool)>, hours: Vec<Hour>, air: Option<Air> }
+pub struct Sky { card: Card, sun: Vec<(i64, bool)>, hours: Vec<Hour>, air: Option<Air>, outside: Option<Outside> }
 #[derive(Clone, Default)]
 pub struct Data {
     cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, limits: Vec<crate::limits::Limit>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
     traffic: Vec<u64>, rate: Option<(String, Option<f64>)>, sun: Vec<(i64, bool)>, // the pair of currencies and its rate, and when the sun comes (true) and goes
-    weather: Card, hours: Vec<Hour>, air: Option<Air>, busy: Vec<crate::busy::App>, news: Option<(String, Vec<crate::news::Headline>)>, repos: Option<Vec<Repo>>, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
+    weather: Card, hours: Vec<Hour>, air: Option<Air>, busy: Vec<crate::busy::App>, news: Option<(String, Vec<crate::news::Headline>)>, repos: Option<Vec<Repo>>, events: Vec<Event>, calendar_note: String, own: Vec<Card>, facts: Facts,
 }
-/// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 22] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}"),
-    ("devices", "\u{E702}"), ("currencies", "\u{E8AB}"), ("next event", "\u{E8BF}"), ("to-dos", "\u{E73A}"), ("sun", "\u{E706}"),
-    ("air quality", "\u{EB42}"), ("busiest apps", "\u{E9D9}"), ("headlines", "\u{E736}"), ("breaks", crate::panel::CUP), ("moon", ""), ("github", "\u{E734}")];
+/// A reading for the bar: the name the settings use, its name on the screen, its sign and its place in `GROUPS`.
+pub type Kind = (&'static str, &'static str, &'static str, usize);
+pub const GROUPS: [&str; 6] = ["This PC", "Time and plans", "Weather", "The world", "Files and tools", "Switches"];
+/// All of them. The first five need a look every few seconds, see `run`.
+pub const BRIEF: [Kind; 66] = [
+    ("processor", "Processor", "\u{EEA1}", 0), ("graphics card", "Graphics card", "\u{E950}", 0), ("memory", "Memory", "\u{EEA0}", 0), ("disk", "Disk", "\u{EDA2}", 0), ("network", "Network", "\u{E896}", 0), ("battery", "Battery", "\u{EBA7}", 0), ("devices", "Bluetooth battery", "\u{E702}", 0), ("busiest apps", "Busiest apps", "\u{E9D9}", 0), ("memory apps", "Apps by memory", "\u{E9D9}", 0), ("uptime", "Time since start", "\u{E72C}", 0), ("drives", "Drives", "\u{EDA2}", 0), ("connection", "Connection", "\u{E701}", 0), ("internet address", "Internet address", "\u{EC27}", 0), ("response time", "Response time", "\u{EC4A}", 0), ("power plan", "Power plan", "\u{E945}", 0),
+    ("date", "Date", "\u{E787}", 1), ("world clock", "World clock", "\u{E774}", 1), ("next event", "Next event", "\u{E8BF}", 1), ("today", "Today\u{2019}s events", "\u{E8BF}", 1), ("week", "Week", "\u{E8C0}", 1), ("to-dos", "To-dos", "\u{E73A}", 1), ("timer", "Timer", "\u{E916}", 1), ("pomodoro", "Pomodoro", "\u{E7C1}", 1), ("countdown", "Countdown", "\u{E823}", 1), ("breaks", "Break reminder", crate::panel::CUP, 1), ("screen time", "Screen time", "\u{E916}", 1), ("day progress", "Day progress", "\u{EB05}", 1), ("month progress", "Month progress", "\u{EB05}", 1), ("year progress", "Year progress", "\u{EB05}", 1), ("holidays", "Holidays", "\u{E76E}", 1),
+    ("weather", "Weather", "", 2), ("forecast", "Forecast", "", 2), ("weather details", "Weather details", "\u{E9CA}", 2), ("rain", "Chance of rain", "", 2), ("wind", "Wind", "", 2), ("uv", "UV index", "", 2), ("sun", "Sunrise and sunset", "\u{E706}", 2), ("air quality", "Air quality", "\u{EB42}", 2), ("moon", "Moon", "", 2),
+    ("currencies", "Currencies", "\u{E8AB}", 3), ("headlines", "Headlines", "\u{E736}", 3), ("hacker news", "Hacker News", "\u{E8F3}", 3), ("on this day", "On this day", "\u{E81C}", 3), ("earthquakes", "Earthquakes", "\u{E909}", 3), ("AI limits", "AI limits", "\u{E99A}", 3), ("github", "GitHub", "\u{E734}", 3), ("releases", "GitHub releases", "\u{E8EC}", 3), ("websites", "Websites", "\u{E95E}", 3),
+    ("notes", "Notes", "\u{E70B}", 4), ("clipboard", "Clipboard", "\u{E77F}", 4), ("recent files", "Recent files", "\u{E8A5}", 4), ("downloads", "Downloads", "\u{E896}", 4), ("recycle bin", "Recycle Bin", "\u{E74D}", 4), ("workspaces", "Workspaces", "\u{E737}", 4), ("screenshot", "Screenshot", "\u{E722}", 4), ("colour picker", "Colour picker", "\u{EF3C}", 4), ("on-screen keyboard", "On-screen keyboard", "\u{E765}", 4), ("show desktop", "Show desktop", "\u{E7F4}", 4), ("lock", "Lock", "\u{E72E}", 4),
+    ("volume", "Volume", "\u{E767}", 5), ("microphone", "Microphone", "\u{E720}", 5), ("brightness", "Screen brightness", "\u{E793}", 5), ("keep awake", "Keep awake", crate::panel::CUP, 5), ("do not disturb", "Do not disturb", "\u{EA8F}", 5), ("dark mode", "Dark mode", "\u{E708}", 5), ("notifications", "Notifications", "\u{EA8F}", 5),
+];
 /// The ones that mean something on this PC.
-pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
+pub fn briefs() -> impl Iterator<Item = (usize, &'static Kind)> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
-pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", "devices" => "Bluetooth battery", "currencies" => "Currencies", "next event" => "Next event", "to-dos" => "To-dos", "sun" => "Sunrise and sunset", "air quality" => "Air quality", "busiest apps" => "Busiest apps", "headlines" => "Headlines", "breaks" => "Break reminder", "moon" => "Moon", "github" => "GitHub", _ => "Battery" } }
+pub fn label(name: &str) -> &'static str { BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1) }
+/// The sign in a list. In the bar the weather and the moon are small pictures instead.
+pub fn mark(k: &Kind) -> &'static str { match k.0 { "moon" => "\u{E708}", _ if k.2.is_empty() => "\u{E753}", _ => k.2 } }
+/// The ones that come with the weather of a city.
+pub const SKY: [&str; 8] = ["weather", "sun", "air quality", "forecast", "weather details", "rain", "wind", "uv"];
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -96,9 +108,12 @@ impl Data {
                 Some(_) => Brief { text: "\u{2014}".into(), more: t("No answer").into(), ..Default::default() },
                 None => Brief { text: "\u{2014}".into(), more: t("Type github and a repository in search").into(), ..Default::default() },
             },
+            // The first one is the busiest, and memory is counted apart.
+            "memory apps" => match self.busy.iter().max_by_key(|a| a.memory) { Some(a) => Brief { text: format!("{} {:.1} GB", short(&a.name, 12), gb(a.memory)), more: t("The most memory").into(), ..Default::default() }, None => Brief { text: "\u{2026}".into(), ..Default::default() } },
+            _ if BRIEF.iter().any(|b| b.0 == name) => self.facts.brief(name, &self.events, calendar::now())?,
             _ => { let o = self.own.iter().find(|o| o.title == name)?; Brief { text: text(&o.text), more: name.into(), ..Default::default() } }
         };
-        Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1), ..b })
+        Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.2), ..b })
     }
     /// Everything that is known about one of them, for the card that opens from it. The first lines are what the bar says.
     pub fn details(&self, name: &str) -> Details {
@@ -126,15 +141,16 @@ impl Data {
             }
             "air quality" => match &self.air { Some(a) => Details { title: format!("{}  \u{2022}  Open-Meteo", self.weather.title), part: Some((a.index / 100.).min(1.) as f32), rows: ["Fine dust", "Coarse dust", "Ozone", "Nitrogen dioxide"].iter().zip(a.parts).map(|(n, v)| Row::new(t(n), format!("{v:.0} \u{B5}g/m\u{B3}"))).collect(), ..d }, None => d },
             "busiest apps" => Details { big: String::new(), note: t("Processor and memory").into(), rows: self.busy.iter().map(|a| Row { note: gigabytes(a.memory), part: Some(a.cpu), ..Row::new(a.name.clone(), format!("{:.0}%", a.cpu * 100.)) }).collect(), ..d },
+            "memory apps" => { let mut all = self.busy.clone(); all.sort_by_key(|a| std::cmp::Reverse(a.memory)); let whole = self.memory.1.max(1) as f32; Details { big: String::new(), note: String::new(), rows: all.iter().take(5).map(|a| Row { part: Some(a.memory as f32 / whole), ..Row::new(a.name.clone(), format!("{:.1} GB", gb(a.memory))) }).collect(), ..d } }
             "headlines" => match &self.news { Some((from, v)) if !v.is_empty() => Details { title: format!("{}  \u{2022}  {}", d.title, crate::news::source(from)), big: String::new(), note: String::new(), rows: v.iter().map(|(name, to)| Row { act: Some(details::Act::Open(to.clone())), ..Row::new(name.clone(), "") }).collect(), ..d }, _ => d },
             "moon" => { let [full, new] = moon::next(now).map(|at| crate::ask::due(at.div_euclid(DAY) * DAY, true, now).0); Details { rows: vec![Row::new(t(moon::NAMES[4]), full), Row::new(t(moon::NAMES[0]), new)], ..d } }
             "github" => match &self.repos { Some(v) if !v.is_empty() => Details { big: String::new(), note: String::new(), rows: v.iter().map(|r| Row { act: Some(details::Act::Open(format!("https://github.com/{}", r.name))), ..Row::new(r.says(), "") }).collect(), ..d }, _ => d },
-            _ => match self.own.iter().find(|o| o.title == name) { Some(o) => Details { big: o.text.clone(), note: o.note.clone(), ..d }, None => d },
+            _ => match self.own.iter().find(|o| o.title == name) { Some(o) => Details { big: o.text.clone(), note: o.note.clone(), ..d }, None => self.facts.details(name, d, &self.events, &self.weather.title, now) },
         }
     }
 }
-/// `Look` asks for the weather once. `Seen` is false while a game covers every screen.
-pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Repos(Vec<Option<Repo>>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card) }
+/// `Fact` is an answer to a question of `facts`, and `Again` asks one again now. `Look` asks for the weather once. `Seen` is false while a game covers every screen.
+pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Repos(Vec<Option<Repo>>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card), Fact(String, facts::Put), Again(&'static str) }
 pub type Shared = Arc<Mutex<Data>>;
 
 // ---- Where the numbers come from ----
@@ -161,14 +177,14 @@ const EARLY: i64 = 30; // minutes before a meeting
 fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, changed: impl Fn(), tell: impl Fn(Note)) {
     let (mut open, mut files): (bool, Vec<Own>) = (false, vec![]);
     let mut last: HashMap<String, Instant> = HashMap::new(); // when each source was asked
-    let mut told: HashSet<(i64, String)> = HashSet::new();
+    let (mut told, mut failed): (HashSet<(i64, String)>, HashSet<String>) = Default::default();
     let (mut cpu, mut net, mut card, mut busy) = (None, None, None, None);
     let mut texts: Vec<String> = vec![];
     let (mut read_on, mut seen, mut stale) = (0, true, true); // stale: the widget files are to be read again
     let _ = tx.send(Cmd::Close); // gets the calendars going
     loop {
         // The numbers in the bar are slower than on the board: often enough for a glance.
-        let numbers = seen && set.bar.iter().any(|b| b == "busiest apps" || BRIEF[..5].iter().any(|n| n.0 == b));
+        let numbers = seen && set.bar.iter().any(|b| b == "busiest apps" || b == "memory apps" || BRIEF[..5].iter().any(|n| n.0 == b));
         let bar = if numbers { Some(Duration::from_secs(5)) } else if seen && !set.bar.is_empty() { Some(MINUTE) } else { None };
         // To the minute, but never asleep for long: the clock can change.
         let until = |minutes: i64| {
@@ -190,9 +206,10 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             Some(Cmd::Seen(s)) => { seen = s; (cpu, net) = (None, None); }
             Some(Cmd::Close) => open = false,
             Some(Cmd::Settings(s)) => {
-                if s.city != set.city { last.remove("weather"); let mut d = out.lock().unwrap(); (d.weather, d.sun, d.hours, d.air) = Default::default(); }
+                if s.city != set.city { last.remove("weather"); let mut d = out.lock().unwrap(); (d.weather, d.sun, d.hours, d.air, d.facts.sky) = Default::default(); }
                 if (&s.news, &s.language) != (&set.news, &set.language) { last.remove("headlines"); out.lock().unwrap().news = None; }
-                if s.repos != set.repos { last.remove("github"); out.lock().unwrap().repos = None; }
+                if s.repos != set.repos { last.remove("github"); let mut d = out.lock().unwrap(); d.repos = None; d.facts.releases = None; }
+                if s.sites != set.sites { out.lock().unwrap().facts.sites = None; }
                 if s.money != set.money { last.remove("currencies"); out.lock().unwrap().rate = None; }
                 if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
                 if s.events != set.events { read_on = 0; }
@@ -200,7 +217,10 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
                 told.extend(s.todos.iter().filter(|t| !set.todos.contains(t)).filter_map(|t| Some((t.alarm().filter(|a| *a <= calendar::now())?, t.text.clone()))));
                 set = s;
             }
-            Some(Cmd::Weather(s)) => { let mut d = out.lock().unwrap(); (d.weather, d.hours) = (s.card, s.hours); if !s.sun.is_empty() { d.sun = s.sun; } if s.air.is_some() { d.air = s.air; } }
+            Some(Cmd::Weather(s)) => { let mut d = out.lock().unwrap(); (d.weather, d.hours) = (s.card, s.hours); if !s.sun.is_empty() { d.sun = s.sun; } if s.air.is_some() { d.air = s.air; } if s.outside.is_some() { d.facts.sky = s.outside; } }
+            // One without an answer is asked again in two minutes.
+            Some(Cmd::Fact(k, put)) => if put(&mut out.lock().unwrap().facts) { failed.remove(&k); } else { failed.insert(k); },
+            Some(Cmd::Again(k)) => { last.remove(k); }
             Some(Cmd::News(f, v)) => { let mut d = out.lock().unwrap(); if !v.is_empty() || d.news.as_ref().is_none_or(|o| o.0 != f) { d.news = Some((f, v)); } }
             // One that does not answer keeps its last numbers, unless the list was changed since it was asked.
             Some(Cmd::Repos(v)) => if v.len() == set.repos.len() { let mut d = out.lock().unwrap(); let old = d.repos.take().unwrap_or_default(); d.repos = Some(v.into_iter().zip(&set.repos).filter_map(|(r, n)| r.or_else(|| old.iter().find(|o| o.name.eq_ignore_ascii_case(n)).cloned())).collect()); },
@@ -229,14 +249,15 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             out.lock().unwrap().events = e;
             news = true;
         }
-        let mut due = |k: &str, every: Duration| { let d = last.get(k).is_none_or(|t| t.elapsed() >= every); if d { last.insert(k.into(), Instant::now()); } d };
+        let mut due = |k: &str, every: Duration| { let d = last.get(k).is_none_or(|t| t.elapsed() >= if failed.contains(k) { every.min(MINUTE * 2) } else { every }); if d { last.insert(k.into(), Instant::now()); } d };
         if !set.calendars.is_empty() && due("calendars", MINUTE * 30) {
             let links = set.calendars.clone();
             aside(&tx, move || { let t: Vec<String> = links.iter().filter_map(|l| if l.contains("://") { get(l).ok() } else { std::fs::read_to_string(l).ok() }.filter(|t| t.contains("BEGIN:VCALENDAR"))).collect(); let n = links.len() - t.len(); Cmd::Calendars(t, n) });
         }
         let kept = |n: &str| open || seen && set.bar.iter().any(|b| b == n);
         if open || look || news || seen && !set.bar.is_empty() {
-            if !set.city.is_empty() && (look || ["weather", "sun", "air quality"].iter().any(|n| kept(n))) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or_else(|_| Sky { card: Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }, ..Default::default() }))); }
+            if !set.city.is_empty() && (look || SKY.iter().any(|n| kept(n))) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or_else(|_| Sky { card: Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }, ..Default::default() }))); }
+            if open || seen { for n in &set.bar { if let Some((k, every, ask)) = facts::source(n, &set, open) { if due(&k, every) { aside(&tx, move || Cmd::Fact(k, ask())); } } } }
             // The rate is new once a day. Asking more often only finds it sooner, also after a time without internet.
             if set.bar.iter().any(|b| b == "currencies") && due("currencies", MINUTE * 60) { let (a, b) = pair(&set.money).unwrap_or_else(home_pair); aside(&tx, move || { let r = exchange(&a, &b).ok(); Cmd::Money(format!("{a} {b}"), r) }); }
             for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
@@ -244,7 +265,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             if set.bar.iter().any(|b| b == "AI limits") && due("AI limits", MINUTE - Duration::from_secs(1)) { let l = crate::limits::all(); out.lock().unwrap().limits = l; }
             if seen && set.bar.iter().any(|b| b == "headlines") && due("headlines", MINUTE * 15) { let f = crate::news::feed(&set.news); aside(&tx, move || { let v = crate::news::read(&f).unwrap_or_default(); Cmd::News(f, v) }); }
             if seen && !set.repos.is_empty() && set.bar.iter().any(|b| b == "github") && due("github", MINUTE * 30) { let all = set.repos.clone(); aside(&tx, move || Cmd::Repos(all.iter().map(|n| github::read(n).ok()).collect())); }
-            if numbers && set.bar.iter().any(|b| b == "busiest apps") { if tick || busy.is_none() { let v = busy.get_or_insert_with(crate::busy::Busy::default).look(); if !v.is_empty() { out.lock().unwrap().busy = v; } } } else { busy = None; }
+            if numbers && set.bar.iter().any(|b| b == "busiest apps" || b == "memory apps") { if tick || busy.is_none() { let v = busy.get_or_insert_with(crate::busy::Busy::default).look(); if !v.is_empty() { out.lock().unwrap().busy = v; } } } else { busy = None; }
             // Held only while it is shown.
             if numbers && kept("graphics card") { if tick { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }
             changed();
@@ -264,7 +285,7 @@ pub fn due_at_end(c: &mut Canvas, due: Option<(i64, bool)>, done: bool, b: &Rect
     c.text(&t, rect(b.right - 6. - w, b.top, w, b.bottom - b.top), small, if late { [1., 0.62, 0.2] } else { WHITE }, if late { 1. } else { 0.65 })?;
     Ok(w + 10.)
 }
-fn hour(t: i64) -> String { crate::clock::at(t.rem_euclid(DAY)) }
+pub fn hour(t: i64) -> String { crate::clock::at(t.rem_euclid(DAY)) }
 
 type Cpu = Option<(u64, u64)>;
 /// Asking every network adapter is slow, so `traffic` says whether anyone looks at it.
@@ -300,7 +321,7 @@ fn measure(d: &mut Data, cpu: &mut Cpu, net: &mut Option<(u64, u64, Instant)>, t
     }
 }
 // WinHTTP, because Windows.Web.Http cannot connect to api.open-meteo.com. Bad certificates are still refused.
-fn get(url: &str) -> Result<String> { Ok(String::from_utf8_lossy(&fetch(url)?).into_owned()) }
+pub fn get(url: &str) -> Result<String> { Ok(String::from_utf8_lossy(&fetch(url)?).into_owned()) }
 pub fn fetch(url: &str) -> Result<Vec<u8>> {
     let url = url.replacen("webcal://", "https://", 1);
     let rest = url.strip_prefix("https://").ok_or(E_ACCESSDENIED)?;
@@ -338,14 +359,27 @@ fn weather(city: &str) -> Result<Sky> {
     let mut all: Vec<_> = store::list(&o, "results").iter().filter_map(|r| r.GetObject().ok()).collect();
     if words::lang() > 0 { all.sort_by(|a, b| store::number(b, "population").total_cmp(&store::number(a, "population"))); }
     let Some(p) = all.first() else { return Ok(Sky { card: Card { title: city.into(), text: "\u{2014}".into(), note: t("City not found").into() }, ..Default::default() }) };
-    let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2",
+    let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,surface_pressure,uv_index&hourly=temperature_2m,weather_code,is_day,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,weather_code,uv_index_max,precipitation_probability_max&timezone=auto&forecast_days=7",
         store::number(p, "latitude"), store::number(p, "longitude")))?.into())?;
     let (now, day) = (o.GetNamedObject(h!("current"))?, o.GetNamedObject(h!("daily"))?);
     let of = |k| store::list(&day, k).first().and_then(|v| v.GetNumber().ok()).unwrap_or_default().round() + 0.; // or it could say -0
     let (icon, words) = sky(store::number(&now, "weather_code") as u32, store::number(&now, "is_day") != 0.);
     let mut sun: Vec<(i64, bool)> = [("sunrise", true), ("sunset", false)].iter().flat_map(|(k, up)| store::list(&day, k).into_iter().filter_map(|v| Some((moment(&v.GetString().ok()?.to_string())?, *up)))).collect();
     sun.sort();
-    Ok(Sky { sun, hours: next_hours(&o).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round() + 0.), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
+    Ok(Sky { outside: outside(&o).ok(), sun, hours: next_hours(&o).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round() + 0.), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
+}
+/// The rest of the same answer: the days ahead, the rain of the next hours, and how it feels.
+fn outside(o: &JsonObject) -> Result<Outside> {
+    let [now, day, all] = ["current", "daily", "hourly"].map(|k| o.GetNamedObject(&k.into()));
+    let (now, day, all) = (now?, day?, all?);
+    let n = |v: &[IJsonValue], i: usize| v.get(i).and_then(|v| v.GetNumber().ok());
+    let [code, low, high, wet, uv] = ["weather_code", "temperature_2m_min", "temperature_2m_max", "precipitation_probability_max", "uv_index_max"].map(|k| store::list(&day, k));
+    let (at, rain) = (moment(&store::text(&now, "time")).unwrap_or(0), store::list(&all, "precipitation_probability"));
+    let when = |v: &IJsonValue| moment(&v.GetString().ok()?.to_string());
+    let g = |k| store::number(&now, k);
+    Ok(Outside { feels: g("apparent_temperature"), damp: g("relative_humidity_2m"), wind: g("wind_speed_10m"), from: g("wind_direction_10m"), gusts: g("wind_gusts_10m"), pressure: g("surface_pressure"), uv: g("uv_index"), most_uv: n(&uv, 0).unwrap_or(0.),
+        days: store::list(&day, "time").iter().enumerate().filter_map(|(i, t)| Some((moment(&format!("{}T00:00", t.GetString().ok()?))?.div_euclid(DAY), sky(n(&code, i)? as u32, true).0.into(), n(&low, i)?.round() as i32, n(&high, i)?.round() as i32, n(&wet, i).unwrap_or(0.) as u32))).collect(),
+        rain: store::list(&all, "time").iter().enumerate().filter(|(_, t)| when(t).is_some_and(|t| t > at - 60)).filter_map(|(i, _)| Some(n(&rain, i)? as f32 / 100.)).take(24).collect() })
 }
 /// The four hours that start after now, by the clock of that city.
 fn next_hours(o: &JsonObject) -> Result<Vec<Hour>> {
@@ -361,7 +395,7 @@ fn air(lat: f64, long: f64) -> Result<Air> {
     Ok(Air { index: o.GetNamedNumber(h!("european_aqi"))?, parts: ["pm2_5", "pm10", "ozone", "nitrogen_dioxide"].map(|k| store::number(&o, k)) })
 }
 /// The start of a text that may be too long for the bar.
-fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
+pub fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
 fn gigabytes(n: u64) -> String { if gb(n) < 1. { f("{} MB of memory", &[&(n >> 20)]) } else { f("{} GB of memory", &[&format!("{:.1}", gb(n))]) } }
 /// The names the European Environment Agency gives its steps.
 pub const AIR: [&str; 6] = ["Good", "Fair", "Moderate", "Poor", "Very poor", "Extremely poor"];
@@ -664,7 +698,7 @@ impl Board {
 fn zone_row(r: &Rect, i: usize) -> Rect { rect(r.left + 6., r.top + 6. + i as f32 * 24., r.right - r.left - 12., 24.) }
 pub fn city(zone: &str) -> String { zone.rsplit('/').next().unwrap_or(zone).replace('_', " ") }
 pub fn icons(size: f32) -> Font { Font { size, icons: true, centre: true, bold: false } }
-fn gb(n: u64) -> f64 { n as f64 / (1u64 << 30) as f64 }
+pub fn gb(n: u64) -> f64 { n as f64 / (1u64 << 30) as f64 }
 fn speed(n: u64) -> String { let k = n as f64 / 1000.; if k >= 1000. { format!("{:.1} MB/s", k / 1000.) } else { format!("{k:.0} KB/s") } }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! What opens from a reading next to the clock: only that one thing, with everything that is known about it. It stands in the window of the board.
-use crate::{board::{self, icons}, draw::*, image::Palette, motion::{POP, TOUCH}, words::t};
+use crate::{board::{self, icons}, search::Action, draw::*, image::Palette, motion::{POP, TOUCH}, words::t};
 use windows::core::Result;
 
 pub const WIDTH: f32 = 320.;
@@ -10,9 +10,9 @@ const LINK: f32 = 46.;
 const WHITE: [f32; 3] = [1.; 3];
 const TICK: u32 = 1; const HOVER: u32 = 2;
 
-/// What a click on a line does.
+/// What a click on a line does. `Run` is anything the search can do too, and a countdown goes away with a right click.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Open(String), Breaks(u32) }
+pub enum Act { Open(String), Breaks(u32), Run(Action), Plan(u128), Output(String), Bright(f32), Mute, Pomodoro, Countdown(usize), Empty, Alerts }
 /// A line: what it is, how much, more about it below, and how full it is. A to-do has its place in the list, and whether it is done.
 /// A link has the width of the card for its name, on two lines if it needs them.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -42,7 +42,7 @@ impl Details {
         let ([note, part, past, ..], small) = (self.tops(), Font { size: 12., ..TEXT });
         c.plate(rect(0., 0., WIDTH, self.height()), 24., crate::SHADE, pal)?;
         c.text(&self.title, rect(PAD, 12., ROOM, 20.), Font { bold: true, ..TEXT }, WHITE, 0.8)?;
-        if matches!(hover, board::Hit::Todo(_)) { let s = t("Right-click removes"); let w = c.width(s, small); c.text(s, rect(WIDTH - PAD - w, 12., w + 4., 20.), small, WHITE, 0.6)?; }
+        if matches!(hover, board::Hit::Todo(_)) || matches!(hover, board::Hit::Line(i) if matches!(self.rows.get(i).map(|r| &r.act), Some(Some(Act::Countdown(_))))) { let s = t("Right-click removes"); let w = c.width(s, small); c.text(s, rect(WIDTH - PAD - w, 12., w + 4., 20.), small, WHITE, 0.6)?; }
         c.text(&self.big, rect(PAD, 34., ROOM, 32.), Font { size: 22., bold: true, ..TEXT }, WHITE, 1.)?;
         c.text(&self.note, rect(PAD, note, ROOM, 18.), small, WHITE, 0.65)?;
         let bar = |c: &mut Canvas, y: f32, k: f32| { c.fill(rect(PAD, y, ROOM, 5.), 2.5, WHITE, 0.15)?; c.fill(rect(PAD, y, (ROOM * k.clamp(0., 1.)).max(5.), 5.), 2.5, if k > 0.9 { crate::AMBER } else { pal.accent }, 1.) };

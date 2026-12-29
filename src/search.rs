@@ -22,7 +22,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
     Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour, Dark(bool), Repo(String),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour, Dark(bool), Repo(String), Countdown(Option<store::Typed>), Site(String),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -217,6 +217,14 @@ impl Search {
             v.push(if r.eq_ignore_ascii_case("off") { row(t("Stop following every repository").into(), "", Action::Repo(String::new()), "\u{E734}") }
                 else if let Some(n) = crate::github::named(r) { row(f("Follow {}, or stop following it", &[&n]), t("Its stars, issues and pull requests, asked from GitHub"), Action::Repo(n), "\u{E734}") }
                 else { row(t("Type the owner and the name of a public repository").into(), &f("Such as {}", &[&"microsoft/terminal"]), Action::Nothing, "\u{E734}") });
+        } else if let Some(d) = after(&q, "countdown").filter(|t| !t.is_empty()) {
+            v.push(if d.eq_ignore_ascii_case("off") { row(t("Forget every countdown").into(), "", Action::Countdown(None), "\u{E823}") }
+                else if let Some((title, at, all_day)) = ask::event(d, calendar::now()) { row(f("Count the days to {}", &[&title]), &ask::when(at, all_day), Action::Countdown(Some(store::Typed { title, at, all_day })), "\u{E823}") }
+                else { row(t("Type what you wait for, and its day").into(), &f("Such as {}", &[&format!("Rome {}", words::day_month(12, 7, false))]), Action::Nothing, "\u{E823}") });
+        } else if let Some(u) = after(&q, "website").filter(|t| !t.is_empty()) {
+            v.push(if u.eq_ignore_ascii_case("off") { row(t("Stop watching every website").into(), "", Action::Site(String::new()), "\u{E95E}") }
+                else if let Some(u) = crate::facts::site(u) { row(f("Watch {}, or stop watching it", &[&u]), t("Asks it every five minutes whether it still answers"), Action::Site(u), "\u{E95E}") }
+                else { row(t("Type the address of a website").into(), &f("Such as {}", &[&"example.com"]), Action::Nothing, "\u{E95E}") });
         } else if let Some(m) = after(&q, "currency").or(after(&q, "currencies")) {
             v.push(match board::pair(m) {
                 Some((a, b)) => row(f("Show {} in {}", &[&a, &b]), t("Asks Frankfurter.dev for the daily rate"), Action::Money(format!("{a} {b}")), "\u{E8AB}"),
@@ -243,7 +251,7 @@ impl Search {
             v.extend(self.recent.lock().unwrap().iter().filter(|p| name(p).to_lowercase().contains(&f)).map(|p| Found { title: name(p).into(), note: p.rsplit_once('\\').map_or("", |x| x.0).into(), icon: Picture::App(format!("|{p}")), action: Action::Open(p.clone()) }));
             if v.is_empty() { v.push(row(if f.is_empty() { t("No recent files") } else { t("No recent file matches") }.into(), t("Windows keeps this list, and can be told not to in its privacy settings"), Action::Nothing, "\u{E81C}")); }
         } else if let Some(n) = after(&q, "bar").filter(|n| board::briefs().any(|b| board::called(b.1.0, n))) {
-            v.extend(board::briefs().map(|b| b.1).filter(|b| board::called(b.0, n)).map(|(n, g)| { let (on, name) = (self.bar.iter().any(|b| b == n), t(board::label(n)).to_lowercase()); row(if on { f("Hide {} in the bar", &[&name]) } else { f("Show {} in the bar", &[&name]) }, t("Next to the clock"), Action::Bar(n), if g.is_empty() { "\u{E753}" } else { g }) }));
+            v.extend(board::briefs().map(|b| b.1).filter(|b| board::called(b.0, n)).map(|k| { let n = k.0;  let (on, name) = (self.bar.iter().any(|b| b == n), t(board::label(n)).to_lowercase()); row(if on { f("Hide {} in the bar", &[&name]) } else { f("Show {} in the bar", &[&name]) }, t("Next to the clock"), Action::Bar(n), board::mark(k)) }));
         } else if let Some(n) = after(&q, "name folder").filter(|_| self.folder > 0) {
             v.push(row(if n.is_empty() { t("Name the folder after its apps").into() } else { f("Name the folder {}", &[&n]) }, if n.is_empty() { t("Or type a name") } else { "" }, Action::NameFolder(self.folder, n.into()), "\u{E8B7}"));
         } else if let Some(n) = after(&q, "save workspace").filter(|t| !t.is_empty()) {
@@ -342,6 +350,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E736}"),
     ("github owner/name", "Keeps the stars of a public repository next to the clock", "github ", "\u{E734}"),
+    ("countdown Rome 12 August", "Counts the days next to the clock", "countdown ", "\u{E823}"), ("website example.com", "Tells next to the clock whether it still answers", "website ", "\u{E95E}"),
     ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
     ("10 km in miles", "Lengths, weights, volumes, speeds and temperatures", "", "\u{E8EF}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("currency EUR USD", "Keeps an exchange rate next to the clock", "currency ", "\u{E8AB}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
@@ -391,7 +400,7 @@ pub fn run(a: &Action) {
     }
 }
 /// The files opened last, from the shortcuts that Windows itself keeps. Those that are gone are left out, and so are folders.
-fn opened() -> Vec<String> {
+pub fn opened() -> Vec<String> {
     let Ok(dir) = std::fs::read_dir(format!("{}\\Microsoft\\Windows\\Recent", std::env::var("APPDATA").unwrap_or_default())) else { return vec![] };
     let mut all: Vec<_> = dir.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
     all.sort_by(|a, b| b.cmp(a));

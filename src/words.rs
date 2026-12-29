@@ -6,8 +6,9 @@ use windows::{core::HSTRING, Win32::Globalization::GetUserDefaultUILanguage};
 pub const LANGUAGES: [(&str, &str); 5] = [("", "Windows"), ("en", "English"), ("zh", "\u{4E2D}\u{6587}"), ("it", "Italiano"), ("fr", "Fran\u{E7}ais")];
 const TABLE: &str = include_str!("words.txt");
 /// What starts a command in the search, in English and then in each other language.
-const COMMANDS: [(&str, [&str; 3]); 24] = [
+const COMMANDS: [(&str, [&str; 3]); 26] = [
     ("headlines", ["\u{65B0}\u{95FB}", "notizie", "actualit\u{E9}s"]), ("colour picker", ["\u{53D6}\u{8272}\u{5668}", "contagocce", "pipette"]),
+    ("countdown", ["\u{5012}\u{6570}", "conto alla rovescia", "compte \u{E0} rebours"]), ("website", ["\u{7F51}\u{7AD9}", "sito", "site"]),
     ("currency", ["\u{8D27}\u{5E01}", "valuta", "devise"]),
     ("screen time", ["\u{5C4F}\u{5E55}\u{65F6}\u{95F4}", "tempo di utilizzo", "temps d\u{2019}\u{E9}cran"]),
     ("screenshot", ["\u{622A}\u{56FE}", "schermata", "capture"]),
@@ -197,7 +198,7 @@ mod tests {
                 }
             }
         }
-        let tables = crate::CHOICES.iter().map(|c| c.1).chain(crate::SIZES.map(|s| s.1)).chain(crate::board::BRIEF.map(|b| crate::board::label(b.0))).chain(crate::setup::PAGES).chain(crate::board::AIR).chain(crate::moon::NAMES).chain(["Dark mode", "Light mode"]).chain(crate::airpods::NAMES).chain(crate::setup::ISLANDS).chain(crate::look::LOOKS.iter().map(|l| l.0).filter(|n| *n != "Gumdrop"))
+        let tables = crate::CHOICES.iter().map(|c| c.1).chain(crate::SIZES.map(|s| s.1)).chain(crate::board::BRIEF.map(|b| b.1).into_iter().chain(crate::board::GROUPS).chain(crate::facts::WINDS).chain(crate::facts::SUN).chain(["Day", "Week", "Month", "Year"])).chain(crate::setup::PAGES).chain(crate::board::AIR).chain(crate::moon::NAMES).chain(["Dark mode", "Light mode"]).chain(crate::airpods::NAMES).chain(crate::setup::ISLANDS).chain(crate::look::LOOKS.iter().map(|l| l.0).filter(|n| *n != "Gumdrop"))
             .chain(crate::panel::PAGES.iter().map(|p| p.1)).chain(crate::search::HELP.iter().flat_map(|h| [h.0, h.1])).chain(crate::search::SETTINGS.iter().flat_map(|s| [s.0, s.1]).filter(|s| !s.is_empty()));
         for s in tables { if !table().contains_key(s) { missing.push(s.into()); } }
         assert!(missing.is_empty(), "{missing:#?}");

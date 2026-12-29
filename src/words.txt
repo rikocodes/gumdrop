@@ -675,3 +675,125 @@ Dark mode | 深色模式 | Modalità scura | Mode sombre
 Light mode | 浅色模式 | Modalità chiara | Mode clair
 For Windows and its apps | 适用于 Windows 及其应用 | Per Windows e le sue app | Pour Windows et ses applis
 Edge of this screen | 此屏幕的边缘 | Bordo di questo schermo | Bord de cet écran
+# The many widgets.
+Widgets | 小组件 | Widget | Widgets
+This PC | 此电脑 | Questo PC | Ce PC
+Time and plans | 时间与日程 | Tempo e impegni | Temps et agenda
+The world | 世界 | Il mondo | Le monde
+Files and tools | 文件与工具 | File e strumenti | Fichiers et outils
+Switches | 开关 | Interruttori | Interrupteurs
+Apps by memory | 应用内存占用 | App per memoria | Applis par mémoire
+Time since start | 开机时长 | Tempo dall’avvio | Depuis le démarrage
+Drives | 驱动器 | Unità | Lecteurs
+Connection | 网络连接 | Connessione | Connexion
+Internet address | 公网地址 | Indirizzo internet | Adresse internet
+Response time | 响应时间 | Tempo di risposta | Temps de réponse
+Power plan | 电源计划 | Combinazione energia | Mode d’alimentation
+Today’s events | 今日日程 | Eventi di oggi | Agenda du jour
+Week | 周 | Settimana | Semaine
+Day | 日 | Giorno | Jour
+Month | 月 | Mese | Mois
+Year | 年 | Anno | Année
+Pomodoro | 番茄钟 | Pomodoro | Pomodoro
+Countdown | 倒数日 | Conto alla rovescia | Compte à rebours
+Day progress | 今日进度 | Giorno trascorso | Jour écoulé
+Month progress | 本月进度 | Mese trascorso | Mois écoulé
+Year progress | 今年进度 | Anno trascorso | Année écoulée
+Holidays | 节假日 | Festività | Jours fériés
+Forecast | 天气预报 | Previsioni | Prévisions
+Weather details | 天气详情 | Dettagli meteo | Détails météo
+Chance of rain | 降雨概率 | Probabilità di pioggia | Risque de pluie
+Wind | 风 | Vento | Vent
+UV index | 紫外线指数 | Indice UV | Indice UV
+Hacker News | Hacker News | Hacker News | Hacker News
+On this day | 历史上的今天 | Accadde oggi | Ce jour-là
+Earthquakes | 地震 | Terremoti | Séismes
+GitHub releases | GitHub 发布 | Versioni GitHub | Versions GitHub
+Websites | 网站 | Siti web | Sites web
+Downloads | 下载 | Download | Téléchargements
+Screenshot | 截图 | Schermata | Capture d’écran
+On-screen keyboard | 屏幕键盘 | Tastiera a schermo | Clavier visuel
+Screen brightness | 屏幕亮度 | Luminosità schermo | Luminosité écran
+Volume | 音量 | Volume | Volume
+N | 北 | N | N
+NE | 东北 | NE | NE
+E | 东 | E | E
+SE | 东南 | SE | SE
+S | 南 | S | S
+SW | 西南 | SO | SO
+W | 西 | O | O
+NW | 西北 | NO | NO
+Low | 弱 | Basso | Faible
+High | 强 | Alto | Fort
+Very high | 很强 | Molto alto | Très fort
+Extreme | 极强 | Estremo | Extrême
+The most memory | 占用内存最多 | La più pesante in memoria | La plus gourmande en mémoire
+of the day is over | 今天已过去 | del giorno è passato | du jour est passé
+of the month is over | 本月已过去 | del mese è passato | du mois est passé
+of the year is over | 今年已过去 | dell’anno è passato | de l’année est passé
+Day {} of the year | 今年第 {} 天 | Giorno {} dell’anno | Jour {} de l’année
+until {} | 直到 {} | fino alle {} | jusqu’à {}
+Nothing more today | 今天没有其他安排 | Oggi nient’altro | Plus rien aujourd’hui
+since Windows started | 自 Windows 启动以来 | dall’avvio di Windows | depuis le démarrage de Windows
+{}d {}h | {} 天 {} 小时 | {}g {}h | {} j {} h
+Signal {} of 5 | 信号 {}/5 | Segnale {} su 5 | Signal {} sur 5
+Signal | 信号 | Segnale | Signal
+{} of 5 | {}/5 | {} su 5 | {} sur 5
+Nothing here yet | 这里还没有内容 | Ancora niente qui | Rien ici pour l’instant
+Nothing written yet | 还没有写任何内容 | Ancora niente di scritto | Rien d’écrit pour l’instant
+Type website and an address in search | 在搜索中输入“网站”和网址 | Scrivi sito e un indirizzo nella ricerca | Tapez site et une adresse dans la recherche
+does not answer | 没有响应 | non risponde | ne répond pas
+{} online | {} 个在线 | {} online | {} en ligne
+Tomorrow, {}° to {}° | 明天，{}° 至 {}° | Domani, da {}° a {}° | Demain, de {}° à {}°
+Feels like, humidity {}% | 体感温度，湿度 {}% | Percepita, umidità {}% | Ressenti, humidité {} %
+Chance of rain in the next three hours | 未来三小时的降雨概率 | Probabilità di pioggia nelle prossime tre ore | Risque de pluie dans les trois heures
+From {}, gusts of {} km/h | {}风，阵风 {} km/h | Da {}, raffiche di {} km/h | De {}, rafales de {} km/h
+Follow a repository… | 关注仓库… | Segui un repository… | Suivre un dépôt…
+Add a website… | 添加网站… | Aggiungi un sito… | Ajouter un site…
+Add or remove one… | 添加或移除… | Aggiungi o togli… | Ajouter ou retirer…
+Choose a place… | 选择地点… | Scegli un luogo… | Choisir un lieu…
+{} and {} more | {} 等另外 {} 项 | {} e altri {} | {} et {} de plus
+Since {} | 自 {} 起 | Da {} | Depuis {}
+Good to know | 提示 | Da sapere | Bon à savoir
+Only a restart starts Windows afresh. Turning it off often does not | 只有重启才会重新启动 Windows，关机通常不会 | Solo il riavvio riparte da zero, spegnere spesso no | Seul un redémarrage repart de zéro, pas l’arrêt
+Cable | 有线 | Cavo | Câble
+Speed | 速度 | Velocità | Vitesse
+Address in this network | 局域网地址 | Indirizzo in questa rete | Adresse dans ce réseau
+What websites see. Asked from ipify.org | 网站看到的地址，来自 ipify.org | Quello che vedono i siti. Chiesto a ipify.org | Ce que voient les sites. Demandé à ipify.org
+Copy | 复制 | Copia | Copier
+Average | 平均 | Media | Moyenne
+Lost | 丢失 | Persi | Perdus
+To a server of Cloudflare and back | 往返 Cloudflare 服务器 | Andata e ritorno da un server di Cloudflare | Aller-retour vers un serveur de Cloudflare
+The strongest of the last 24 hours | 过去 24 小时内最强的 | I più forti delle ultime 24 ore | Les plus forts des dernières 24 heures
+Rain {}% | 降雨 {}% | Pioggia {}% | Pluie {} %
+Most today | 今日最高 | Massimo di oggi | Maximum du jour
+From | 风向 | Da | De
+Gusts | 阵风 | Raffiche | Rafales
+Feels like | 体感温度 | Percepita | Ressenti
+Humidity | 湿度 | Umidità | Humidité
+Air pressure | 气压 | Pressione | Pression
+Nothing to count down to yet | 还没有倒数日 | Ancora nessun giorno da aspettare | Aucun jour à attendre
+No microphone | 没有麦克风 | Nessun microfono | Aucun micro
+This screen does not let itself be dimmed | 此屏幕不支持调节亮度 | Questo schermo non si lascia regolare | Cet écran ne se laisse pas régler
+Copied since the bar started | 任务栏启动后复制的内容 | Copiati dall’avvio della barra | Copiés depuis le démarrage de la barre
+A click copies it again | 点击可再次复制 | Un clic copia di nuovo | Un clic copie à nouveau
+Break | 休息 | Pausa | Pause
+Focus {} of {} | 专注 {}/{} | Focus {} di {} | Focus {} sur {}
+25 minutes of focus, then a break of 5 | 专注 25 分钟，然后休息 5 分钟 | 25 minuti di focus, poi 5 di pausa | 25 minutes de focus, puis 5 de pause
+On to the next part | 进入下一阶段 | Passa alla prossima parte | Passer à la suite
+Back to work | 继续工作 | Si torna al lavoro | Au travail
+Add a day… | 添加日子… | Aggiungi un giorno… | Ajouter un jour…
+For an hour | 一小时 | Per un’ora | Pendant une heure
+Until I turn it off | 直到我关闭 | Finché non lo spengo | Jusqu’à ce que je l’arrête
+Open the list of Windows | 打开 Windows 通知列表 | Apri l’elenco di Windows | Ouvrir la liste de Windows
+Forget every countdown | 清除所有倒数日 | Dimentica tutti i conti alla rovescia | Oublier tous les comptes à rebours
+Count the days to {} | 倒数到 {} | Conta i giorni fino a {} | Compter les jours jusqu’à {}
+Type what you wait for, and its day | 输入你期待的事和日期 | Scrivi cosa aspetti e il giorno | Tapez ce que vous attendez, et son jour
+Stop watching every website | 停止监测所有网站 | Smetti di controllare tutti i siti | Ne plus surveiller aucun site
+Watch {}, or stop watching it | 监测 {}，或停止监测 | Controlla {}, o smetti | Surveiller {}, ou arrêter
+Asks it every five minutes whether it still answers | 每五分钟检查它是否仍有响应 | Gli chiede ogni cinque minuti se risponde ancora | Lui demande toutes les cinq minutes s’il répond
+Type the address of a website | 输入网站地址 | Scrivi l’indirizzo di un sito | Tapez l’adresse d’un site
+countdown Rome 12 August | 倒数 8月12日去罗马 | conto alla rovescia Roma 12 agosto | compte à rebours Rome 12 août
+Counts the days next to the clock | 在时钟旁倒数天数 | Conta i giorni accanto all’orologio | Compte les jours à côté de l’horloge
+website example.com | 网站 example.com | sito example.com | site example.com
+Tells next to the clock whether it still answers | 在时钟旁显示它是否仍有响应 | Dice accanto all’orologio se risponde ancora | Dit à côté de l’horloge s’il répond encore
