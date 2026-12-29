@@ -25,7 +25,7 @@ const WHITE: [f32; 3] = [1.; 3];
 pub const CUP: &str = "\u{EC32}"; // coffee, for a PC that stays awake
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Network, Bluetooth, Saver, Awake(usize), Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Close(usize), Reveal, Join, Level(isize, f32), Quiet(isize), None }
+pub enum Hit { Network, Bluetooth, Saver, Awake(usize), Dark, Mute, Volume(f32), Brightness(f32), Tray(usize), Outputs, Page(usize), Back, Switch, Line(usize), Close(usize), Reveal, Join, Level(isize, f32), Quiet(isize), None }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page { Main, Networks, Devices, Outputs, Languages, Apps }
 /// An app that has no room in the bar: a window, or a pinned app that is closed.
@@ -36,7 +36,7 @@ pub struct Panel {
     pub window: HWND, pub open: Option<usize>, pub hover: Hit, pub drag: Hit, pub down: Hit, pub status: Status, pub icons: Vec<Icon>, pub monitor: isize,
     pub page: Page, last: Page, top: f32, // the list slides away while the main page is back already
     pub ask: Option<String>, pub typed: String, pub shown: bool, // the network that wants a password
-    pub awake: Option<Option<i64>>, // the PC stays awake, until this minute or until you turn it off
+    pub dark: bool, pub awake: Option<Option<i64>>, // the PC stays awake, until this minute or until you turn it off
     pub languages: Vec<Layout>, pub language: isize, pub more: Vec<More>, pub folder: isize, pub title: String, pub front: HWND, // the window that had the keyboard before this one
     pub faces: HashMap<isize, ID2D1Bitmap>, // the icons of the apps in the mixer
     pictures: HashMap<usize, ID2D1Bitmap>, // by address of the icon's image
@@ -49,7 +49,7 @@ fn switch() -> Rect { rect(WIDTH - PAD - 48., PAD + 6., 40., 22.) }
 fn back() -> Rect { rect(PAD - 2., PAD, 34., 34.) }
 
 impl Panel {
-    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, awake: None, languages: vec![], language: 0, more: vec![], title: String::new(), folder: 0, front: HWND::default(), faces: HashMap::new(), pictures: HashMap::new() } }
+    pub fn new(window: HWND) -> Self { Self { window, open: None, hover: Hit::None, drag: Hit::None, down: Hit::None, status: Default::default(), icons: vec![], monitor: 0, page: Page::Main, last: Page::Outputs, top: 0., ask: None, typed: String::new(), shown: false, dark: crate::look::dark(), awake: None, languages: vec![], language: 0, more: vec![], title: String::new(), folder: 0, front: HWND::default(), faces: HashMap::new(), pictures: HashMap::new() } }
     pub fn close(&mut self) { self.open = None; self.hover = Hit::None; self.drag = Hit::None; self.icons.clear(); self.pictures.clear(); self.faces.clear(); self.more.clear(); self.folder = 0; self.go(Page::Main); }
     pub fn go(&mut self, p: Page) { self.page = p; if p != Page::Main { self.last = p; self.top = 0.; } self.ask(None); self.hover = Hit::None; }
     pub fn ask(&mut self, name: Option<String>) {
@@ -138,7 +138,8 @@ impl Panel {
     fn cell(&self, i: usize) -> Rect { rect(PAD + (i % PER_ROW) as f32 * CELL, self.rows().2 + (i / PER_ROW) as f32 * CELL, CELL, CELL) }
     fn tiles() -> [Rect; 2] { let w = (WIDTH - PAD * 2. - 8.) / 2.; [rect(PAD, PAD, w, TILE), rect(PAD + w + 8., PAD, w, TILE)] }
 
-    fn small(&self) -> f32 { self.awake_tile().bottom + 8. }
+    fn small(&self) -> f32 { self.dark_tile().bottom + 8. }
+    fn dark_tile(&self) -> Rect { let r = self.awake_tile(); rect(r.left, r.bottom + 8., r.right - r.left, TILE) }
     fn awake_tile(&self) -> Rect { rect(PAD, PAD + (TILE + 8.) * if self.status.saver.is_some() { 2. } else { 1. }, WIDTH - PAD * 2., TILE) }
     /// For an hour, or until you turn it off.
     fn spans(&self) -> [Rect; 2] { let r = self.awake_tile(); [rect(r.right - 152., r.top + 14., 58., 28.), rect(r.right - 88., r.top + 14., 78., 28.)] }
@@ -151,7 +152,7 @@ impl Panel {
         if self.page != Page::Main { return vec![rect(PAD, PAD, WIDTH - PAD * 2., h - PAD - 4.)] }
         let ([a, b], (sound, bright, tray)) = (Self::tiles(), self.rows());
         let row = |y: f32, end: f32| rect(PAD, y, WIDTH - PAD * 2., end - y);
-        [a, b, self.saver().map_or(rect(0., 0., 0., 0.), |s| s.0), self.awake_tile(), row(self.small(), sound), row(sound, bright), row(bright, tray), row(tray, h - 4.)].into_iter().filter(|r| r.bottom - r.top > 1.).collect()
+        [a, b, self.saver().map_or(rect(0., 0., 0., 0.), |s| s.0), self.awake_tile(), self.dark_tile(), row(self.small(), sound), row(sound, bright), row(bright, tray), row(tray, h - 4.)].into_iter().filter(|r| r.bottom - r.top > 1.).collect()
     }
     pub fn hit(&self, x: f32, y: f32) -> Hit {
         let (a, b) = track();
@@ -166,6 +167,7 @@ impl Panel {
         if self.saver().is_some_and(|s| inside(&s.0, x, y)) { return Hit::Saver }
         if let Some(i) = self.spans().iter().position(|r| inside(r, x, y)) { return Hit::Awake(i + 1) }
         if inside(&self.awake_tile(), x, y) { return Hit::Awake(0) }
+        if inside(&self.dark_tile(), x, y) { return Hit::Dark }
         if let Some(i) = (0..PAGES.len()).find(|i| inside(&self.page(*i), x, y)) { return Hit::Page(i) }
         if y >= sound && y < bright && self.status.volume.is_some() { return if x < a - 8. { Hit::Mute } else if x > b + 9. { Hit::Outputs } else { Hit::Volume(v) } }
         if y >= bright && y < tray - 6. && x >= a - 8. && x <= b + 9. { return Hit::Brightness(v) }
@@ -313,6 +315,7 @@ impl Panel {
             c.fill(r, 9., pal.accent, 0.95 * on)?;
             c.text(name, r, Font { size: 12., centre: true, ..TEXT }, if on > 0.5 { pal.back } else { WHITE }, 0.95)?;
         }
+        tile(c, pal, 4, self.dark_tile(), "\u{E708}", t("Dark mode"), if self.dark { t("On") } else { t("Off") }, self.dark, (self.hover == Hit::Dark, self.down == Hit::Dark))?;
         for (i, (g, name, _)) in PAGES.iter().enumerate() {
             let (r, down) = (self.page(i), self.down == Hit::Page(i));
             let over = c.motion.to(OVER, 10 + i as isize, (self.hover == Hit::Page(i)) as u8 as f32, TOUCH);
@@ -420,6 +423,7 @@ mod tests {
         assert_eq!((p.hit(PAD + 5., p.small() + 5.), p.hit(WIDTH - PAD - 5., p.small() + 5.)), (Hit::Page(0), Hit::Page(3)));
         let r = p.awake_tile();
         assert_eq!([r.left + 5., r.right - 120., r.right - 20.].map(|x| p.hit(x, r.top + 20.)), [0, 1, 2].map(Hit::Awake));
+        assert_eq!(p.hit(PAD + 5., p.small() - 12.), Hit::Dark);
         p.drag = Hit::Volume(0.5);
         assert_eq!(p.hit(9999., -50.), Hit::Volume(1.));
     }

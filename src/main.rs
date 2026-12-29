@@ -24,6 +24,8 @@ mod media;
 mod card;
 mod model;
 mod mixer;
+mod moon;
+mod github;
 mod motion;
 mod notes;
 mod graphics;
@@ -2382,6 +2384,7 @@ impl App {
                 let now = self.panel.awake;
                 return self.keep_awake(match i { 0 if now.is_some() => None, 1 if matches!(now, Some(Some(_))) => None, 2 if now == Some(None) => None, 1 => Some(60), _ => Some(0) })
             }
+            panel::Hit::Dark => return self.darken(!self.panel.dark),
             panel::Hit::Level(k, v) => { if let Some(a) = self.voice(k) { (a.volume, a.muted) = (v, v <= 0.); } Level(k, v) }
             panel::Hit::Quiet(k) => { let Some(a) = self.voice(k) else { return }; a.muted = !a.muted; Quiet(k, a.muted) }
             panel::Hit::Bluetooth => return self.panel_page(panel::Page::Devices),
@@ -2414,6 +2417,7 @@ impl App {
         self.draw_panel();
     }
 
+    fn darken(&mut self, dark: bool) { look::darken(dark); self.panel.dark = dark; self.draw_panel(); }
     /// Keeps the PC from sleeping for this many minutes, with 0 until you turn it off. The screen may still go dark.
     fn keep_awake(&mut self, minutes: Option<i64>) {
         use windows::Win32::System::Power::*;
@@ -3018,6 +3022,13 @@ impl App {
             search::Action::Awake(m) => self.keep_awake(*m),
             search::Action::Colour => unsafe { SetTimer(Some(self.control), TIMER_PICK, 350, None); },
             search::Action::Microphone => self.toggle_microphone(),
+            search::Action::Dark(d) => self.darken(*d),
+            search::Action::Repo(r) => {
+                let all = &mut self.settings.repos;
+                if r.is_empty() { all.clear() } else if let Some(i) = all.iter().position(|o| o.eq_ignore_ascii_case(r)) { all.remove(i); } else { all.truncate(github::MOST - 1); all.insert(0, r.clone()); }
+                // Shown as soon as there is one, and gone with the last.
+                if all.is_empty() == self.settings.bar.iter().any(|b| b == "github") { self.toggle_number("github".into()) } else { self.saved() }
+            }
             search::Action::Bar(n) => self.toggle_number(n.to_string()),
             search::Action::Launch(app) => match self.windows.iter().find(|w| spaces::same(&w.app, app)) { Some(w) => bring(w.hwnd), None => spaces::launch(app, SW_SHOWNORMAL) },
             search::Action::Event(title, at, all_day) => {
@@ -3526,7 +3537,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             for b in &mut a.bars { b.wall = shell::palette(b.area); }
             a.restyle();
         }
-        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { let now = look::system(); if now != a.system { a.system = now; a.restyle(); } }
+        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { let now = look::system(); if now != a.system { a.system = now; a.restyle(); } let dark = look::dark(); if dark != a.panel.dark { a.panel.dark = dark; a.draw_panel(); } }
         _ if m == a.taskbar_created && tray::ASKED.swap(false, SeqCst) => {}
         _ if m == a.taskbar_created => { shell::hide_taskbar(); let _ = a.build(); } // Explorer restarted
         _ if m == a.shell_hook => {

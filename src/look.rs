@@ -21,9 +21,21 @@ pub struct System { pub light: bool, pub glass: bool, pub accent: [f32; 3] }
 pub fn system() -> System {
     let read = |place, name| { let (mut v, mut n) = (0u32, 4u32); unsafe { RegGetValueW(HKEY_CURRENT_USER, place, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) }.is_ok().then_some(v) };
     let c = read(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).unwrap_or(0xFFD47800).to_le_bytes(); // red comes first
-    let theme = |name| read(w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), name);
+    let theme = |name| read(THEME, name);
     System { light: theme(w!("SystemUsesLightTheme")) == Some(1), glass: theme(w!("EnableTransparency")) != Some(0), accent: [c[0], c[1], c[2]].map(|c| c as f32 / 255.) }
 }
+/// Whether Windows and its apps are both dark. When only one of them is, that counts as light.
+pub fn dark() -> bool { [w!("SystemUsesLightTheme"), w!("AppsUseLightTheme")].iter().all(|n| { let (mut v, mut s) = (1u32, 4u32); unsafe { RegGetValueW(HKEY_CURRENT_USER, THEME, *n, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut s)) }.is_ok() && v == 0 }) }
+/// Makes Windows and its apps dark or light, as its own page does, and tells every program.
+pub fn darken(dark: bool) {
+    use windows::Win32::{Foundation::{LPARAM, WPARAM}, UI::WindowsAndMessaging::*};
+    let light = !dark as u32;
+    unsafe {
+        for n in [w!("SystemUsesLightTheme"), w!("AppsUseLightTheme")] { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, THEME, n, REG_DWORD.0, Some(&light as *const _ as _), 4); }
+        let _ = SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ImmersiveColorSet").0 as _));
+    }
+}
+const THEME: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 
 impl Look {
     /// Windows has a switch that turns see-through things off everywhere.

@@ -2,6 +2,7 @@
 //! Nothing on it updates while it is closed. Only calendars are read then, to announce meetings.
 use crate::words::{self, f, t};
 use crate::{details::{self, Details, Row}, motion::{FOLD, POP, TOUCH}, calendar::{self, civil, days, weekday, Event, DAY}, draw::*, image::Palette, notes::{Inbox, Note}, search::clock, store::{self, Settings}};
+use crate::{github::{self, Repo}, moon};
 use std::{collections::{HashMap, HashSet}, sync::{mpsc::*, Arc, Mutex}, time::{Duration, Instant}};
 use windows::{core::*, Data::Json::*, Foundation::Uri, Win32::{Foundation::*, NetworkManagement::IpHelper::*, Networking::WinHttp::*, Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{Com::*, SystemInformation::*, Threading::GetSystemTimes}, UI::WindowsAndMessaging::PostMessageW}};
@@ -32,16 +33,16 @@ pub struct Sky { card: Card, sun: Vec<(i64, bool)>, hours: Vec<Hour>, air: Optio
 pub struct Data {
     cpu: Vec<f32>, graphics: Option<(f32, Option<f32>)>, limits: Vec<crate::limits::Limit>, memory: (u64, u64), disk: (u64, u64), net: (u64, u64),
     traffic: Vec<u64>, rate: Option<(String, Option<f64>)>, sun: Vec<(i64, bool)>, // the pair of currencies and its rate, and when the sun comes (true) and goes
-    weather: Card, hours: Vec<Hour>, air: Option<Air>, busy: Vec<crate::busy::App>, news: Option<(String, Vec<crate::news::Headline>)>, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
+    weather: Card, hours: Vec<Hour>, air: Option<Air>, busy: Vec<crate::busy::App>, news: Option<(String, Vec<crate::news::Headline>)>, repos: Option<Vec<Repo>>, events: Vec<Event>, calendar_note: String, own: Vec<Card>,
 }
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
-pub const BRIEF: [(&str, &str); 20] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}"),
+pub const BRIEF: [(&str, &str); 22] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}"),
     ("devices", "\u{E702}"), ("currencies", "\u{E8AB}"), ("next event", "\u{E8BF}"), ("to-dos", "\u{E73A}"), ("sun", "\u{E706}"),
-    ("air quality", "\u{EB42}"), ("busiest apps", "\u{E9D9}"), ("headlines", "\u{E736}"), ("breaks", crate::panel::CUP)];
+    ("air quality", "\u{EB42}"), ("busiest apps", "\u{E9D9}"), ("headlines", "\u{E736}"), ("breaks", crate::panel::CUP), ("moon", ""), ("github", "\u{E734}")];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
-pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", "devices" => "Bluetooth battery", "currencies" => "Currencies", "next event" => "Next event", "to-dos" => "To-dos", "sun" => "Sunrise and sunset", "air quality" => "Air quality", "busiest apps" => "Busiest apps", "headlines" => "Headlines", "breaks" => "Break reminder", _ => "Battery" } }
+pub fn label(name: &str) -> &'static str { match name { "processor" => "Processor", "graphics card" => "Graphics card", "screen time" => "Screen time", "AI limits" => "AI limits", "memory" => "Memory", "disk" => "Disk", "network" => "Network", "weather" => "Weather", "date" => "Date", "world clock" => "World clock", "devices" => "Bluetooth battery", "currencies" => "Currencies", "next event" => "Next event", "to-dos" => "To-dos", "sun" => "Sunrise and sunset", "air quality" => "Air quality", "busiest apps" => "Busiest apps", "headlines" => "Headlines", "breaks" => "Break reminder", "moon" => "Moon", "github" => "GitHub", _ => "Battery" } }
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -89,6 +90,12 @@ impl Data {
             "air quality" => match &self.air { Some(a) => Brief { text: format!("{:.0}", a.index), widest: "99", more: t(clean(a.index)).into(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Air quality").into(), ..Default::default() } },
             "busiest apps" => match self.busy.first() { Some(a) => Brief { text: format!("{} {:.0}%", short(&a.name, 12), a.cpu * 100.), more: gigabytes(a.memory), ..Default::default() }, None => Brief { text: "\u{2026}".into(), ..Default::default() } },
             "headlines" => match &self.news { Some((_, v)) if !v.is_empty() => Brief { text: short(&v[0].0, 28), ..Default::default() }, Some(_) => Brief { text: "\u{2014}".into(), more: t("No answer").into(), ..Default::default() }, None => Brief { text: "\u{2026}".into(), ..Default::default() } },
+            "moon" => { let (p, lit) = moon::phase(calendar::now()); Brief { text: format!("{} {:.0}%", moon::picture(p), lit * 100.), more: t(moon::NAMES[p]).into(), ..Default::default() } }
+            "github" => match &self.repos {
+                Some(v) if !v.is_empty() => Brief { text: github::count(v[0].stars), more: v[0].name.clone(), ..Default::default() },
+                Some(_) => Brief { text: "\u{2014}".into(), more: t("No answer").into(), ..Default::default() },
+                None => Brief { text: "\u{2014}".into(), more: t("Type github and a repository in search").into(), ..Default::default() },
+            },
             _ => { let o = self.own.iter().find(|o| o.title == name)?; Brief { text: text(&o.text), more: name.into(), ..Default::default() } }
         };
         Some(Brief { sign: BRIEF.iter().find(|b| b.0 == name).map_or("", |b| b.1), ..b })
@@ -120,12 +127,14 @@ impl Data {
             "air quality" => match &self.air { Some(a) => Details { title: format!("{}  \u{2022}  Open-Meteo", self.weather.title), part: Some((a.index / 100.).min(1.) as f32), rows: ["Fine dust", "Coarse dust", "Ozone", "Nitrogen dioxide"].iter().zip(a.parts).map(|(n, v)| Row::new(t(n), format!("{v:.0} \u{B5}g/m\u{B3}"))).collect(), ..d }, None => d },
             "busiest apps" => Details { big: String::new(), note: t("Processor and memory").into(), rows: self.busy.iter().map(|a| Row { note: gigabytes(a.memory), part: Some(a.cpu), ..Row::new(a.name.clone(), format!("{:.0}%", a.cpu * 100.)) }).collect(), ..d },
             "headlines" => match &self.news { Some((from, v)) if !v.is_empty() => Details { title: format!("{}  \u{2022}  {}", d.title, crate::news::source(from)), big: String::new(), note: String::new(), rows: v.iter().map(|(name, to)| Row { act: Some(details::Act::Open(to.clone())), ..Row::new(name.clone(), "") }).collect(), ..d }, _ => d },
+            "moon" => { let [full, new] = moon::next(now).map(|at| crate::ask::due(at.div_euclid(DAY) * DAY, true, now).0); Details { rows: vec![Row::new(t(moon::NAMES[4]), full), Row::new(t(moon::NAMES[0]), new)], ..d } }
+            "github" => match &self.repos { Some(v) if !v.is_empty() => Details { big: String::new(), note: String::new(), rows: v.iter().map(|r| Row { act: Some(details::Act::Open(format!("https://github.com/{}", r.name))), ..Row::new(r.says(), "") }).collect(), ..d }, _ => d },
             _ => match self.own.iter().find(|o| o.title == name) { Some(o) => Details { big: o.text.clone(), note: o.note.clone(), ..d }, None => d },
         }
     }
 }
 /// `Look` asks for the weather once. `Seen` is false while a game covers every screen.
-pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card) }
+pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Repos(Vec<Option<Repo>>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card) }
 pub type Shared = Arc<Mutex<Data>>;
 
 // ---- Where the numbers come from ----
@@ -183,6 +192,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             Some(Cmd::Settings(s)) => {
                 if s.city != set.city { last.remove("weather"); let mut d = out.lock().unwrap(); (d.weather, d.sun, d.hours, d.air) = Default::default(); }
                 if (&s.news, &s.language) != (&set.news, &set.language) { last.remove("headlines"); out.lock().unwrap().news = None; }
+                if s.repos != set.repos { last.remove("github"); out.lock().unwrap().repos = None; }
                 if s.money != set.money { last.remove("currencies"); out.lock().unwrap().rate = None; }
                 if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
                 if s.events != set.events { read_on = 0; }
@@ -192,6 +202,8 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             }
             Some(Cmd::Weather(s)) => { let mut d = out.lock().unwrap(); (d.weather, d.hours) = (s.card, s.hours); if !s.sun.is_empty() { d.sun = s.sun; } if s.air.is_some() { d.air = s.air; } }
             Some(Cmd::News(f, v)) => { let mut d = out.lock().unwrap(); if !v.is_empty() || d.news.as_ref().is_none_or(|o| o.0 != f) { d.news = Some((f, v)); } }
+            // One that does not answer keeps its last numbers, unless the list was changed since it was asked.
+            Some(Cmd::Repos(v)) => if v.len() == set.repos.len() { let mut d = out.lock().unwrap(); let old = d.repos.take().unwrap_or_default(); d.repos = Some(v.into_iter().zip(&set.repos).filter_map(|(r, n)| r.or_else(|| old.iter().find(|o| o.name.eq_ignore_ascii_case(n)).cloned())).collect()); },
             // Without an answer the last one stays.
             Some(Cmd::Money(p, r)) => { let mut d = out.lock().unwrap(); if r.is_some() || d.rate.as_ref().is_none_or(|o| o.0 != p) { d.rate = Some((p, r)); } }
             Some(Cmd::Calendars(t, failed)) => {
@@ -231,6 +243,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             if (open || numbers) && (tick || cpu.is_none()) { measure(&mut out.lock().unwrap(), &mut cpu, &mut net, kept("network")); }
             if set.bar.iter().any(|b| b == "AI limits") && due("AI limits", MINUTE - Duration::from_secs(1)) { let l = crate::limits::all(); out.lock().unwrap().limits = l; }
             if seen && set.bar.iter().any(|b| b == "headlines") && due("headlines", MINUTE * 15) { let f = crate::news::feed(&set.news); aside(&tx, move || { let v = crate::news::read(&f).unwrap_or_default(); Cmd::News(f, v) }); }
+            if seen && !set.repos.is_empty() && set.bar.iter().any(|b| b == "github") && due("github", MINUTE * 30) { let all = set.repos.clone(); aside(&tx, move || Cmd::Repos(all.iter().map(|n| github::read(n).ok()).collect())); }
             if numbers && set.bar.iter().any(|b| b == "busiest apps") { if tick || busy.is_none() { let v = busy.get_or_insert_with(crate::busy::Busy::default).look(); if !v.is_empty() { out.lock().unwrap().busy = v; } } } else { busy = None; }
             // Held only while it is shown.
             if numbers && kept("graphics card") { if tick { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }

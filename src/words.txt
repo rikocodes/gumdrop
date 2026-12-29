@@ -652,3 +652,24 @@ Copies the colour of any point on the screen | 复制屏幕上任意一点的颜
 10 km in miles | 10 km = mi | 10 km in miglia | 10 km en miles
 Lengths, weights, volumes, speeds and temperatures | 长度、重量、体积、速度和温度 | Lunghezze, pesi, volumi, velocità e temperature | Longueurs, poids, volumes, vitesses et températures
 Case | 充电盒 | Custodia | Boîtier
+Moon | 月相 | Luna | Lune
+New moon | 新月 | Luna nuova | Nouvelle lune
+Waxing crescent | 蛾眉月 | Luna crescente | Premier croissant
+First quarter | 上弦月 | Primo quarto | Premier quartier
+Waxing gibbous | 盈凸月 | Gibbosa crescente | Gibbeuse croissante
+Full moon | 满月 | Luna piena | Pleine lune
+Waning gibbous | 亏凸月 | Gibbosa calante | Gibbeuse décroissante
+Last quarter | 下弦月 | Ultimo quarto | Dernier quartier
+Waning crescent | 残月 | Luna calante | Dernier croissant
+GitHub | GitHub | GitHub | GitHub
+{}  •  {} stars, {} open issues and pull requests | {}  •  {} 颗星，{} 个未关闭的议题和拉取请求 | {}  •  {} stelle, {} issue e pull request aperte | {}  •  {} étoiles, {} tickets et pull requests ouverts
+Type github and a repository in search | 在搜索中输入 github 和仓库名 | Scrivi github e un repository nella ricerca | Tapez github et un dépôt dans la recherche
+Stop following every repository | 停止关注所有仓库 | Smetti di seguire tutti i repository | Ne plus suivre aucun dépôt
+Follow {}, or stop following it | 关注 {}，或取消关注 | Segui {}, o smetti di seguirlo | Suivre {}, ou ne plus le suivre
+Its stars, issues and pull requests, asked from GitHub | 其星标、议题和拉取请求，向 GitHub 查询 | Le sue stelle, issue e pull request, chieste a GitHub | Ses étoiles, tickets et pull requests, demandés à GitHub
+Type the owner and the name of a public repository | 输入公开仓库的所有者和名称 | Scrivi il proprietario e il nome di un repository pubblico | Tapez le propriétaire et le nom d’un dépôt public
+github owner/name | github 所有者/名称 | github proprietario/nome | github propriétaire/nom
+Keeps the stars of a public repository next to the clock | 在时钟旁显示公开仓库的星标数 | Mostra le stelle di un repository pubblico accanto all’orologio | Garde les étoiles d’un dépôt public à côté de l’horloge
+Dark mode | 深色模式 | Modalità scura | Mode sombre
+Light mode | 浅色模式 | Modalità chiara | Mode clair
+For Windows and its apps | 适用于 Windows 及其应用 | Per Windows e le sue app | Pour Windows et ses applis
