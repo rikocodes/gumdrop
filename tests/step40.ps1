@@ -9,7 +9,7 @@ function Inside($h) { $r = [N]::Rect($h); $r.L -ge $b.Left -and $r.T -ge $b.Top 
 $own = @(Programs 'One', 'Two')
 try {
   # ---- Moon, GitHub, dark mode ----
-  Settings @{ brought = $true; mended = $true; apps = $own; bar = @('moon') }; Start-Bar 600
+  Settings @{ brought = $true; mended = $true; apps = $own; bar = @('moon') }; Start-Bar 600; $clock = Island 'Clock' $b
   Check { "the moon: $((Parts $clock) -join ' | ')" } { (Parts $clock) -match '\d+% (New|Full|First|Last|Waxing|Waning)' }
   Ask 'github microsoft/terminal'; Check { "stars: $((Parts $clock) -join ' | ')" } { (Parts $clock) -like '*k microsoft/terminal*' } 15; Shot 'readings' $clock 10
   Press $clock 40 22; Check { 'the moon opens' } { Open 'BarBoard' }; Pump 500; Shot 'moon' (Window 'BarBoard') 10; [K]::Tap(27); Away
@@ -21,7 +21,7 @@ try {
   Stop-Bar
   # ---- Another edge ----
   foreach ($e in 'left', 'right', 'top') {
-    Settings @{ brought = $true; mended = $true; apps = $own; edge = 'bottom'; edges = @(@{ screen = ''; edge = $e }); bar = @('moon', 'memory') }; Start-Bar 600; Away
+    Settings @{ brought = $true; mended = $true; apps = $own; edge = 'bottom'; edges = @(@{ screen = ''; edge = $e }); bar = @('moon', 'memory') }; Start-Bar 600; $clock = Island 'Clock' $b; Away
     $strip = 60 * [N]::GetDpiForWindow($apps) / 96
     $at = { foreach ($h in $apps, $pill, $clock) { $r = [N]::Rect($h); switch ($e) { 'left' { $r.R -le $b.Left + $strip } 'right' { $r.L -ge $b.Right - $strip } 'top' { $r.B -le $b.Top + $strip } } } }
     Say "${e}: every island is there" (-not ((& $at) -contains $false))

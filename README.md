@@ -56,7 +56,7 @@ Click the clock for the rest of your day.
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
 - In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
-- Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), and a reminder to take a break
+- Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), a reminder to take a break, the moon, and the stars of public GitHub repositories (`github owner/name`)
 - [Your own widgets](examples/widgets/README.md)
 
 </td>
@@ -74,7 +74,7 @@ Press the Win key and type. Over a fullscreen game or video it brings the whole 
 - Sums, timers and the web, and units such as `10 km in miles`
 - To-dos with a time, such as `todo pay rent friday 9am`
 - Text and pictures you copied before, with `clip`
-- `keep awake` and `mute the microphone`
+- `keep awake`, `mute the microphone`, and `dark mode` or `light mode` for all of Windows
 - `colour picker` copies the colour of any point on the screen
 - The microphone in the box starts the voice typing of Windows
 - Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
@@ -103,7 +103,7 @@ Open the quick controls and click the arrow beside the volume.
 | Part | What you get |
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Apps without room in the bar are behind a number, where a cross closes them. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
-| **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. **Keep awake** stops the PC from sleeping, for an hour or until you turn it off. Airplane mode, night light, casting and accessibility open their page in Windows. |
+| **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. **Dark mode** changes Windows and its apps with one click. **Keep awake** stops the PC from sleeping, for an hour or until you turn it off. Airplane mode, night light, casting and accessibility open their page in Windows. |
 | **Bluetooth devices** | When earbuds connect, the pill shows a 3D pair that turns, with the battery. AirPods and some Beats show the left one, the right one and the case apart. Move the mouse over it to turn it yourself. Other devices show their name and battery. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
@@ -142,7 +142,7 @@ What you make is kept as **Yours** while you try the others.
 
 The bar itself can change too:
 
-- Put it at any edge of the screen, hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
+- Put it at any edge of the screen, a different one on each screen if you like (open the settings on that screen), hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
 - Leave out the apps, the pill or the clock: right-click the bar and choose **Show on this screen**. Each screen keeps its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse
@@ -217,6 +217,7 @@ The bar goes online only for these:
 - The artist, title and length of the playing song go to [LRCLIB](https://lrclib.net) to find its lyrics.
 - The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather and the air quality.
 - If you show headlines, they are fetched from the BBC, ANSA or franceinfo, by your language, or from the feed you typed.
+- If you follow repositories, their names go to GitHub every half hour.
 - The voice typing of Windows sends what you say to Microsoft.
 - If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
