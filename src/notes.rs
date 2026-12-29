@@ -9,7 +9,7 @@ use windows::{core::*, UI::Notifications::{Management::*, *}, Win32::{Foundation
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Note { pub title: String, pub body: String, pub code: Option<String>, pub window: isize, pub sign: &'static str, pub id: u32, pub app: String, pub old: bool,
     /// Earbuds get a card of their own, with how full they are.
-    pub buds: bool, pub battery: Option<u8> }
+    pub buds: bool, pub battery: Option<u8>, pub each: crate::airpods::Each }
 pub type Inbox = Arc<Mutex<Vec<Note>>>;
 /// Numbers of those that Windows no longer has.
 pub static GONE: Mutex<Vec<u32>> = Mutex::new(vec![]);

@@ -14,9 +14,9 @@ pub fn start(m: &mut motion::Motion) { m.set(SCALE, 0, 0.6); m.set(COUNT, 0, 0.)
 
 /// The model as it was drawn last: how big, how far turned, in which colour, and when.
 struct Drawn { picture: ID2D1Bitmap, px: u32, turn: f32, accent: [f32; 3], at: f32 }
-pub struct Card { name: String, battery: Option<u8>, model: Model, since: Instant, turned: f32, mouse: Option<f32>, drawn: Option<Drawn> }
+pub struct Card { name: String, battery: Option<u8>, each: crate::airpods::Each, model: Model, since: Instant, turned: f32, mouse: Option<f32>, drawn: Option<Drawn> }
 impl Card {
-    pub fn new(name: String, battery: Option<u8>) -> Self { Self { model: Model::new(&name), name, battery, since: Instant::now(), turned: 0., mouse: None, drawn: None } }
+    pub fn new(name: String, battery: Option<u8>, each: crate::airpods::Each) -> Self { Self { model: Model::new(&name), name, battery, each, since: Instant::now(), turned: 0., mouse: None, drawn: None } }
     pub fn arrives(&self) -> bool { self.since.elapsed().as_secs_f32() < ARRIVES }
     fn turn(&self) -> f32 { self.turned + spin(self.since.elapsed().as_secs_f32()) }
     /// It has turned so far since the last picture that its edge is half a pixel further.
@@ -44,11 +44,25 @@ impl Card {
             line(c, 1., &mut |c| c.text(t("Connected"), rect(left, down + 20., long, 20.), TEXT, WHITE, 0.62))?;
             let Some(full) = self.battery else { return Ok(()) };
             let k = c.motion.from(COUNT, 0, 0., full as f32 / 100., (0.9, 0.)).clamp(0., 1.);
-            let colour = if full <= 20 { AMBER } else { pal.accent };
+            let colour = |full: u8| if full <= 20 { AMBER } else { pal.accent };
+            if self.each.iter().any(|e| e.is_some()) {
+                // Three columns: a name, how full, and a bar. A part that is not there keeps its place.
+                let (one, grown) = ((long - 20.) / 3., k / (full.max(1) as f32 / 100.));
+                return line(c, 2., &mut |c| {
+                    for (i, (name, full)) in crate::airpods::NAMES.iter().zip(self.each).enumerate() {
+                        let (x, part) = (left + i as f32 * (one + 10.), full.unwrap_or(0) as f32 / 100. * grown.min(1.));
+                        c.text(t(name), rect(x, y + 60., one, 16.), Font { size: 11., ..TEXT }, WHITE, 0.62)?;
+                        c.text(&full.map_or("\u{2014}".into(), |_| format!("{:.0}%", part * 100.)), rect(x, y + 74., one, 20.), Font { size: 14., bold: true, ..TEXT }, WHITE, if full.is_some() { 1. } else { 0.4 })?;
+                        c.fill(rect(x, y + 98., one, 5.), 2.5, WHITE, 0.14)?;
+                        if let Some(full) = full { c.fill(rect(x, y + 98., (one * part).max(5.), 5.), 2.5, colour(full), 1.)?; }
+                    }
+                    Ok(())
+                })
+            }
             line(c, 2., &mut |c| {
                 c.text(&format!("{:.0}%", k * 100.), rect(left, y + 60., long, 32.), Font { size: 24., bold: true, ..TEXT }, WHITE, 1.)?;
                 c.fill(rect(left, y + 97., long, 6.), 3., WHITE, 0.14)?;
-                c.fill(rect(left, y + 97., (long * k).max(6.), 6.), 3., colour, 1.)
+                c.fill(rect(left, y + 97., (long * k).max(6.), 6.), 3., colour(full), 1.)
             })
         })
     }
@@ -65,7 +79,7 @@ mod tests {
     #[test] fn turns_and_comes_to_rest() {
         assert!(spin(0.) < -5. && spin(ARRIVES).abs() < 0.2);
         assert!((0..600).map(|i| i as f32 / 60.).all(|s| s < 1.2 || (spin(s + 1. / 60.) - spin(s)).abs() < 0.02)); // no jump from one frame to the next
-        let mut c = Card::new("a".into(), None);
+        let mut c = Card::new("a".into(), None, [None; 3]);
         for x in [Some(10.), Some(20.), None, Some(90.)] { c.mouse(x); }
         assert!((c.turned - 0.14).abs() < 1e-4); // coming back from elsewhere does not turn it
     }
@@ -77,7 +91,7 @@ mod tests {
         let pal = Palette { back: [0.08, 0.09, 0.12], accent: [0.35, 0.6, 1.] };
         for scale in [1., 1.5, 2.] { for rate in [60, 144] {
             let at = RECT { left: 0, top: 0, right: (SIZE.0 * scale) as i32, bottom: (SIZE.1 * scale) as i32 };
-            let mut card = Card::new("My earbuds".into(), Some(64));
+            let mut card = Card::new("My earbuds".into(), Some(64), [None; 3]);
             start(&mut c.motion);
             let (n, mut sum) = ((ARRIVES * rate as f32) as u32, 0.);
             for i in 0..n {
@@ -91,7 +105,7 @@ mod tests {
         } }
         // Both kinds from all around.
         for name in ["My earbuds", "AirPods Pro"] { for n in 0..6 {
-            let mut card = Card::new(name.into(), Some(64));
+            let mut card = Card::new(name.into(), Some(64), if n % 2 == 1 { [Some(65), Some(15), Some(100)] } else { [None; 3] });
             card.turned = n as f32 * std::f32::consts::TAU / 6. - spin(3.); card.since = Instant::now() - std::time::Duration::from_secs(3);
             c.motion.set(SCALE, 0, 1.); c.motion.set(COUNT, 0, 0.64);
             let at = RECT { left: 0, top: 0, right: (SIZE.0 * 2.) as i32, bottom: (SIZE.1 * 2.) as i32 };

@@ -1,6 +1,6 @@
 //! What the pill shows when you rest on it: what is next, what is left to do, and the files you kept.
 use crate::words::{self, f, t};
-use crate::{board::{due_at_end, Card}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, store::{Settings, Todo}};
+use crate::{board::{self, due_at_end, Card}, clock, calendar::{civil, weekday, Event, DAY}, draw::*, image::Palette, motion::{ease_out, FOLD, GLIDE, POP, TOUCH}, notes::Note, stash, store::{Settings, Todo}};
 use std::collections::HashMap;
 use windows::core::Result;
 
@@ -21,12 +21,14 @@ pub const MUTED: &str = "\u{F781}"; // a microphone with a line through it
 const HOVER: u32 = 30; const TICK: u32 = 31; const STRIKE: u32 = 32; const RISE: u32 = 33; const TIP: u32 = 34; const CLOCK: u32 = 35; const CHIP: u32 = 36; const CHOSEN: u32 = 37; const TYPE: u32 = 38; const SAYS: u32 = 40; const CROSS: u32 = 44;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Row { Head, Timer(u32), Stop, Focus, Mic, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Dismiss(usize), Note(usize), Clear, Todo(usize), File(usize), Tip, Back(u8) }
-impl Row { pub fn clicks(self) -> bool { !matches!(self, Row::Head | Row::Event(_) | Row::More | Row::Empty | Row::Tip | Row::Back(_)) } }
+pub enum Row { Head, Hours, Timer(u32), Stop, Focus, Mic, Notes, Layouts, WeekDay(i64), Event(usize), More, Empty, Add, Dismiss(usize), Note(usize), Clear, Todo(usize), File(usize), Tip, Back(u8) }
+impl Row { pub fn clicks(self) -> bool { !matches!(self, Row::Head | Row::Hours | Row::Event(_) | Row::More | Row::Empty | Row::Tip | Row::Back(_)) } }
 /// Read once when the pill opens, so a to-do that is ticked does not jump away from under the mouse.
 #[derive(Default)]
 pub struct Day {
     events: Vec<(String, String)>, more: usize, dots: [usize; 7], todos: Vec<usize>, pub weather: Card,
+    /// The next hours of weather: the minute since 1970 there, a small picture and the degrees.
+    pub hours: Vec<board::Hour>,
     /// The day picked in the week, the first day of that week, and today.
     pub day: i64, week: i64, today: i64,
     /// The list of messages instead of the calendar, and what is being typed.
@@ -68,6 +70,7 @@ impl Day {
         let wide = w - PAD * 2.;
         let (half, mut v, mut y) = ((wide - GAP) / 2., vec![(Row::Head, rect(PAD, 8., wide, HEAD - 8.))], if s.song > 0. { s.song } else { HEAD + 4. });
         let right = PAD + half + GAP;
+        if !s.tight && !self.hours.is_empty() { v.push((Row::Hours, rect(PAD, y, wide, TILE))); y += TILE + GAP; }
         if s.mic { v.push((Row::Mic, rect(PAD, y, wide, TILE))); y += TILE + GAP; }
         let (counting, focus) = (s.counting && !s.focus, s.counting && s.focus);
         if !counting { v.extend(QUICK.iter().enumerate().map(|(i, m)| (Row::Timer(*m), rect(PAD + 10. + i as f32 * 52., y + 26., 48., 22.)))); }
@@ -110,7 +113,7 @@ impl Day {
         (v, y + if s.files > 0 { 8. } else { PAD })
     }
     pub fn draw(&self, c: &mut Canvas, v: &View, rows: &[(Row, Rect)]) -> Result<()> {
-        let shown = |r: &Row| matches!(r, Row::Back(_) | Row::Stop | Row::Focus | Row::Mic | Row::Notes | Row::Layouts);
+        let shown = |r: &Row| matches!(r, Row::Back(_) | Row::Hours | Row::Stop | Row::Focus | Row::Mic | Row::Notes | Row::Layouts);
         // Each line follows the one before it, but a long list does not keep you waiting.
         let come = |r: &Rect| { let n = (r.top / 60.).min(7.); let a = ease_out((v.open - 0.22 - n * 0.055) / 0.38); (a, 10. * (1. - a)) };
         for (row, r) in rows.iter().filter(|r| shown(&r.0)) {
@@ -150,6 +153,15 @@ impl Day {
                 let now = clock::at(minute);
                 let long = now.chars().count() > 5; // with AM or PM
                 c.roll(CLOCK, &now, rect(r.right - 104., r.top, 104., 38.), Font { size: if long { 20. } else { 28. }, bold: true, icons: false, centre: true }, WHITE, 1.)
+            }
+            Row::Hours => {
+                let one = w / self.hours.len().max(1) as f32;
+                for (i, (at, sky, warm)) in self.hours.iter().enumerate() {
+                    let x = r.left + i as f32 * one;
+                    c.text(&clock::at(at.rem_euclid(DAY)), rect(x, r.top + 7., one, 16.), Font { size: 11., ..centre }, WHITE, 0.6)?;
+                    c.text(&format!("{sky} {warm}\u{B0}"), rect(x, r.top + 24., one, 22.), Font { bold: true, centre: true, ..TEXT }, WHITE, 1.)?;
+                }
+                Ok(())
             }
             Row::Back(0) => Self::tile(c, r, "\u{E916}", t("Timer"), t("min"), None, pal.accent),
             Row::Back(_) => Ok(()),
@@ -232,17 +244,16 @@ impl Day {
                 let Some(p) = s.stash.get(i) else { return Ok(()) };
                 let up = c.motion.to(RISE, i as isize, (v.hover == Some(row)) as u8 as f32, GLIDE);
                 let r = rect(r.left + 8., r.top + 8. - up * 2., 28., 28.);
-                match v.icons.get(&format!("|{p}")) { Some(Some(b)) => c.picture(b, r, 0., 1.), _ => c.text("\u{E7C3}", r, Font { size: 20., icons: true, centre: true, bold: false }, WHITE, 0.9) }
+                match v.icons.get(&format!("|{p}")) { Some(Some(b)) => c.picture(b, r, 0., 1.), _ => c.text(if stash::text(p).is_some() { "\u{E8E9}" } else { "\u{E7C3}" }, r, Font { size: 20., icons: true, centre: true, bold: false }, WHITE, 0.9) }
             }
             Row::Tip => {
-                let tip = match v.hover { Some(Row::File(i)) => s.stash.get(i).map_or(String::new(), |p| name(p).into()), _ => count(s.stash.len()) };
+                let tip = match v.hover { Some(Row::File(i)) => s.stash.get(i).map_or(String::new(), |p| stash::name(p)), _ => count(s.stash.len()) };
                 c.roll(TIP, &tip, r, centre, WHITE, 0.65)
             }
         }
     }
 }
-pub fn name(path: &str) -> &str { path.trim_end_matches('\\').rsplit('\\').next().unwrap_or(path) }
-pub fn count(n: usize) -> String { if n == 1 { t("1 file kept").into() } else { f("{} files kept", &[&n]) } }
+pub fn count(n: usize) -> String { if n == 1 { t("1 thing kept").into() } else { f("{} things kept", &[&n]) } }
 
 #[cfg(test)]
 mod tests {
@@ -305,6 +316,7 @@ mod tests {
         for list in [false, true] {
             let mut d = Day::new(&all, &set, now);
             d.list = list;
+            d.hours = (0..4).map(|i| (now + 60 * i, "\u{26C5}".into(), 12 - i as i32 * 5)).collect();
             let (rows, h) = d.rows(Shape { files: 2, mic: true, ..Default::default() }, 380.);
             save(if list { "pill-notes" } else { "pill" }, 380., h, &mut |c| d.draw(c, &View { set: &set, pal: Palette::default(), icons: &icons, notes: &[], open: 1., hover: None, now, left: None, focus: false, counting: "", used: "", muted: list }, &rows));
         }
@@ -320,7 +332,7 @@ mod tests {
         }
     }
     #[test] fn nothing_overlaps() {
-        let mut d = Day { events: vec![Default::default(); 2], todos: vec![0], ..Default::default() };
+        let mut d = Day { events: vec![Default::default(); 2], todos: vec![0], hours: vec![Default::default(); 4], ..Default::default() };
         for (files, song, list, counting) in [(0, 0., false, false), (9, 0., true, false), (16, 172., false, true), (1, 172., true, true)] {
             d.list = list;
             for tight in [false, true] {

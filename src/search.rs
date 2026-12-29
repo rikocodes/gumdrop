@@ -6,6 +6,8 @@ use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Power::SetSuspend
 
 pub const WIDTH: f32 = 600.;
 const INPUT: f32 = 52.;
+/// The microphone at the end of the line.
+pub const VOICE: Rect = Rect { left: WIDTH - 50., top: 8., right: WIDTH - 14., bottom: 44. };
 const ROW: f32 = 44.;
 const ROWS: usize = 7;
 const FILES: usize = 4;
@@ -14,13 +16,13 @@ const CELL: (f32, f32) = (96., 86.);
 const FOOT: f32 = 52.;
 const WHITE: [f32; 3] = [1.; 3];
 // Names for the things that move.
-const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u32 = 6; const LABEL: u32 = 7;
+const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u32 = 6; const LABEL: u32 = 7; const VOICED: u32 = 8;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
-    Todo(store::Todo), Weather(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone,
+    Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Walls, Choose(usize), Awake(Option<i64>), Microphone, Colour,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -38,7 +40,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub awake: bool, pub mic: Option<bool>, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub sure: bool, // folder: the one that gets a name, sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub awake: bool, pub mic: Option<bool>, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub over: bool, pub sure: bool, // over: the mouse is on the microphone, folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -48,7 +50,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, awake: false, mic: None, time: None, sure: false };
+        let s = Self { window, query: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, awake: false, mic: None, time: None, over: false, sure: false };
         s.load_apps();
         s
     }
@@ -127,7 +129,9 @@ impl Search {
         let glyph = |title: String, note: &str, action, g| Found { title, note: note.into(), action, icon: Picture::Glyph(g) };
         let sum = ask::sum(&q);
         let typed = words::typed(&q);
-        let plain = sum.is_none() && ask::timer(&typed).is_none(); // sums and timers are not file names
+        let unit = ask::convert(&q);
+        let plain = sum.is_none() && unit.is_none() && ask::timer(&typed).is_none(); // sums and timers are not file names
+        if let Some((n, u)) = unit { self.found.push(glyph(format!("{n} {u}"), t("Enter copies the answer"), Action::Copy(n), "\u{E8EF}")); }
         if let Some(a) = sum { self.found.push(glyph(a.clone(), t("Enter copies the answer"), Action::Copy(a), "\u{E8EF}")); }
         if let Some(d) = ask::timer(&typed) { self.found.push(if typed.starts_with("focus") { glyph(f("Focus for {}", &[&clock(d)]), t("Messages wait until it is over"), Action::Focus(d), "\u{E708}") } else { glyph(f("Start a timer for {}", &[&clock(d)]), t("Shows in the pill"), Action::Timer(d), "\u{E916}") }); }
         // Windows' own capture: an area, a window or a screen. What it copies lands in the clipboard history here too.
@@ -156,6 +160,8 @@ impl Search {
         if let (Some(muted), Some(r)) = (self.mic, rank(t("Mute the microphone"), &q).or_else(|| rank("Mute the microphone", &q)).or_else(|| rank(t("Unmute the microphone"), &q))) {
             hits.push((r * 2, glyph(if muted { t("Unmute the microphone") } else { t("Mute the microphone") }.into(), t("In every app"), Action::Microphone, if muted { "\u{E720}" } else { MUTED })));
         }
+        hits.extend(rank(t("Wallpapers"), &q).map(|r| (r * 2, glyph(t("Wallpapers").into(), t("Thousands of free pictures for your desktop"), Action::Walls, "\u{E91B}"))));
+        hits.extend(rank(t("Colour picker"), &q).or_else(|| rank("Color picker", &q)).map(|r| (r * 2, glyph(t("Colour picker").into(), t("Copies the colour of any point on the screen"), Action::Colour, "\u{EF3C}"))));
         hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(f("Open {}", &[&n]), t("Workspace"), Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
         // With a time it can only be an event. "USA today" may well be an app, so that offer comes last.
@@ -203,6 +209,10 @@ impl Search {
         } else if let Some(c) = after(&q, "weather").filter(|t| !t.is_empty()) {
             if c.eq_ignore_ascii_case("off") { v.push(row(t("Turn the weather off").into(), "", Action::Weather(String::new()), "\u{E753}")); }
             else { v.push(row(f("Show the weather for {}", &[&c]), t("Sends the city to Open-Meteo.com"), Action::Weather(c.into()), "\u{E753}")); }
+        } else if let Some(l) = after(&q, "headlines").filter(|t| !t.is_empty()) {
+            v.push(if l.starts_with("https://") { row(t("Show the headlines of this feed").into(), l, Action::News(l.into()), "\u{E900}") }
+                else if l.eq_ignore_ascii_case("off") { row(t("Back to the usual headlines").into(), "", Action::News(String::new()), "\u{E900}") }
+                else { row(t("Paste the address of a news feed").into(), t("RSS or Atom, starting with https://"), Action::Nothing, "\u{E900}") });
         } else if let Some(m) = after(&q, "currency").or(after(&q, "currencies")) {
             v.push(match board::pair(m) {
                 Some((a, b)) => row(f("Show {} in {}", &[&a, &b]), t("Asks Frankfurter.dev for the daily rate"), Action::Money(format!("{a} {b}")), "\u{E8AB}"),
@@ -250,10 +260,13 @@ impl Search {
         c.text("\u{E721}", rect(16., 0., 24., INPUT), icons(16.), pal.accent, 1.)?;
         let big = Font { size: 16., ..TEXT };
         let hint = self.query.is_empty();
-        c.text(if hint { t("Search apps, files and the web, or type ? for more") } else { &self.query }, rect(50., 0., WIDTH - 70., INPUT), big, WHITE, if hint { 0.5 } else { 1. })?;
+        c.text(if hint { t("Search apps, files and the web, or type ? for more") } else { &self.query }, rect(50., 0., VOICE.left - 56., INPUT), big, WHITE, if hint { 0.5 } else { 1. })?;
         let x = if hint { 50. } else { 51. + c.width(&self.query, big) };
         let x = c.motion.to(CARET, 0, x, (0.09, 0.));
-        if x < WIDTH - 20. { c.fill(rect(x - 1., 16., 1.5, 20.), 0.5, pal.accent, 1.)?; }
+        if x < VOICE.left - 4. { c.fill(rect(x - 1., 16., 1.5, 20.), 0.5, pal.accent, 1.)?; }
+        let over = c.motion.to(VOICED, 0, self.over as u8 as f32, TOUCH);
+        c.fill(VOICE, 12., WHITE, 0.09 * over)?;
+        c.text("\u{E720}", VOICE, icons(15.), WHITE, 0.65 + 0.35 * over)?;
         c.clip(rect(0., 0., WIDTH, h - 4.), |c| if self.home() { self.start(c, pal) } else { self.rows(c, pal) })
     }
     fn start(&self, c: &mut Canvas, pal: Palette) -> Result<()> {
@@ -323,6 +336,10 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E900}"),
+    ("wallpapers", "Thousands of free pictures for your desktop", "wallpapers", "\u{E91B}"),
+    ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
+    ("10 km in miles", "Lengths, weights, volumes, speeds and temperatures", "", "\u{E8EF}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("currency EUR USD", "Keeps an exchange rate next to the clock", "currency ", "\u{E8AB}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),
 ];
 /// Letters and digits stay, everything else is written as its bytes, so a search can never change the address.

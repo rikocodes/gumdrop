@@ -1,9 +1,18 @@
-//! Files dropped on the pill, kept at hand. Only their addresses are remembered: the files themselves stay where they are.
+//! Files and pieces of text dropped on the pill, kept at hand. Of a file only the address is remembered: it stays where it is.
 use crate::{with, Hit};
 use std::cell::RefCell;
-use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::ScreenToClient, System::{Com::*, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::Shell::*}};
+use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::ScreenToClient, System::{Com::*, Memory::*, Ole::*, SystemServices::MODIFIERKEYS_FLAGS}, UI::Shell::*}};
 
 pub const MOST: usize = 16;
+/// What a kept text starts with in the list. No path can.
+const TEXT: &str = "text|";
+const LONGEST: usize = 20_000;
+/// The text itself, when it is one.
+pub fn text(p: &str) -> Option<&str> { p.strip_prefix(TEXT) }
+/// What it is called: the end of a path, or the start of a text.
+pub fn name(p: &str) -> String { match text(p) { Some(t) => t.split_whitespace().take(12).collect::<Vec<_>>().join(" ").chars().take(60).collect(), None => p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p).into() } }
+/// How a dropped text goes into the list. None for nothing, and for more than belongs in a settings file.
+fn kept(t: &str) -> Option<String> { let t = t.trim_end_matches('\0').trim(); (!t.is_empty() && t.len() <= LONGEST).then(|| format!("{TEXT}{t}")) }
 
 /// Takes files dropped on one pill.
 #[implement(IDropTarget)]
@@ -69,10 +78,18 @@ impl IDropTarget_Impl for Bin_Impl {
 }
 pub fn accept_bin(apps: HWND) { unsafe { if let Err(e) = RegisterDragDrop(apps, &IDropTarget::from(Bin(apps, Default::default()))) { eprintln!("bin: {e}"); } } }
 pub fn accept(pill: HWND) { unsafe { if let Err(e) = RegisterDragDrop(pill, &IDropTarget::from(Pill)) { eprintln!("drop: {e}"); } } }
+const fn format(kind: CLIPBOARD_FORMAT) -> FORMATETC { FORMATETC { cfFormat: kind.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 } }
+/// The files, or else the text. A program that offers both, like a browser with a picture, means the file.
 fn files(d: &IDataObject) -> Vec<String> {
-    let want = FORMATETC { cfFormat: CF_HDROP.0, dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
     unsafe {
-        let Ok(mut m) = d.GetData(&want) else { return vec![] };
+        let Ok(mut m) = d.GetData(&format(CF_HDROP)) else {
+            let Ok(mut m) = d.GetData(&format(CF_UNICODETEXT)) else { return vec![] };
+            let (p, n) = (GlobalLock(m.u.hGlobal) as *const u16, GlobalSize(m.u.hGlobal) / 2);
+            let t = if p.is_null() { String::new() } else { let all = std::slice::from_raw_parts(p, n); String::from_utf16_lossy(&all[..all.iter().position(|c| *c == 0).unwrap_or(n)]) };
+            let _ = GlobalUnlock(m.u.hGlobal);
+            ReleaseStgMedium(&mut m);
+            return kept(&t).into_iter().collect()
+        };
         let h = HDROP(m.u.hGlobal.0);
         let v = (0..DragQueryFileW(h, u32::MAX, None)).map(|i| {
             let mut b = vec![0u16; DragQueryFileW(h, i, None) as usize + 1];
@@ -83,11 +100,22 @@ fn files(d: &IDataObject) -> Vec<String> {
         v
     }
 }
-/// Carries a kept file out to another program. It returns when the mouse button comes up, so nothing may be borrowed here.
+fn as_data(t: &str) -> Result<IDataObject> {
+    unsafe {
+        let d: IDataObject = SHCreateDataObject(None, None, None)?;
+        let w: Vec<u16> = t.encode_utf16().chain([0]).collect();
+        let m = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2)?;
+        std::ptr::copy_nonoverlapping(w.as_ptr(), GlobalLock(m) as *mut u16, w.len());
+        let _ = GlobalUnlock(m);
+        d.SetData(&format(CF_UNICODETEXT), &STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: m }, ..Default::default() }, true)?;
+        Ok(d)
+    }
+}
+/// Carries a kept file or text out to another program. It returns when the mouse button comes up, so nothing may be borrowed here.
 pub fn carry(path: &str) {
     unsafe {
-        let r = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None).and_then(|i| i.BindToHandler::<_, IDataObject>(None, &BHID_DataObject))
-            .and_then(|d| SHDoDragDrop(None, &d, None, DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0)));
+        let d = match text(path) { Some(t) => as_data(t), None => SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None).and_then(|i| i.BindToHandler::<_, IDataObject>(None, &BHID_DataObject)) };
+        let r = d.and_then(|d| SHDoDragDrop(None, &d, None, DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_LINK.0)));
         if let Err(e) = r { eprintln!("carry: {e}"); }
     }
 }
@@ -100,6 +128,13 @@ mod tests {
     #[test] fn never_moves() {
         let all = DROPEFFECT(7);
         assert_eq!((answer(all, true), answer(DROPEFFECT_COPY, true), answer(DROPEFFECT_MOVE, true), answer(all, false)), (DROPEFFECT_LINK, DROPEFFECT_COPY, DROPEFFECT_NONE, DROPEFFECT_NONE));
+    }
+    #[test] fn keeps_text() {
+        let k = kept(" let a = 1;\n  let b = 2;\r\n\0").unwrap();
+        assert_eq!((text(&k), name(&k).as_str()), (Some("let a = 1;\n  let b = 2;"), "let a = 1; let b = 2;"));
+        assert_eq!((kept(" \n"), kept(&"a".repeat(LONGEST + 1)), text(r"C:\a.txt"), name(r"C:\b\a.txt").as_str()), (None, None, None, "a.txt"));
+        unsafe { let _ = OleInitialize(None); }
+        assert_eq!(files(&as_data("let a = 1;").unwrap()), ["text|let a = 1;"]); // out and in again
     }
     #[test] fn gone_or_only_unplugged() { assert!(there(r"C:\Windows\explorer.exe") && !there(r"C:\no such file") && there(r"\\server\x")); }
 }

@@ -12,8 +12,10 @@ fn property<const N: usize>(node: u32, key: &DEVPROPKEY) -> Option<[u8; N]> {
     let r = unsafe { CM_Get_DevNode_PropertyW(node, key, &mut kind, Some(b.as_mut_ptr()), &mut n, 0) };
     (r == CR_SUCCESS && n as usize == N).then_some(b)
 }
-/// Every Bluetooth part Windows knows: the device it belongs to, and its battery in percent.
-pub fn parts() -> Vec<(GUID, Option<u8>)> {
+/// The model in the address of something Apple made: "BTHENUM\{...}_VID&0001004c_PID&200e\...".
+fn apple(id: &str) -> Option<u16> { let id = id.to_ascii_uppercase(); u16::from_str_radix(id.split_once("VID&0001004C_PID&")?.1.get(..4)?, 16).ok() }
+/// Every Bluetooth part Windows knows: the device it belongs to, its battery in percent, and the model if Apple made it.
+pub fn parts() -> Vec<(GUID, Option<u8>, Option<u16>)> {
     let mut v = vec![];
     for kind in [w!("BTHENUM"), w!("BTHLE"), w!("BTHLEDevice"), w!("BTHHFENUM")] {
         unsafe {
@@ -22,10 +24,11 @@ pub fn parts() -> Vec<(GUID, Option<u8>)> {
             let mut b = vec![0u16; n as usize];
             if CM_Get_Device_ID_ListW(kind, &mut b, CM_GETIDLIST_FILTER_ENUMERATOR) != CR_SUCCESS { continue }
             for id in b.split(|c| *c == 0).filter(|s| !s.is_empty()) {
+                let model = apple(&String::from_utf16_lossy(id));
                 let id: Vec<u16> = id.iter().copied().chain([0]).collect();
                 let mut node = 0;
                 if CM_Locate_DevNodeW(&mut node, PCWSTR(id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS { continue }
-                if let Some(g) = property::<16>(node, &DEVPKEY_Device_ContainerId) { v.push((std::mem::transmute::<[u8; 16], GUID>(g), property::<1>(node, &BATTERY).map(|b| b[0]))); }
+                if let Some(g) = property::<16>(node, &DEVPKEY_Device_ContainerId) { v.push((std::mem::transmute::<[u8; 16], GUID>(g), property::<1>(node, &BATTERY).map(|b| b[0]), model)); }
             }
         }
     }
@@ -56,7 +59,9 @@ static LAST: Mutex<Option<(GUID, Instant)>> = Mutex::new(None);
 /// Call when a sound device became usable. Slow, so it needs a thread of its own.
 pub fn joined(id: &str) -> Option<Note> {
     let (name, thing, sign) = device(id).ok()?;
-    if !parts().iter().any(|p| p.0 == thing) { return None } // not Bluetooth
+    let all = parts();
+    if !all.iter().any(|p| p.0 == thing) { return None } // not Bluetooth
+    let model = all.iter().filter(|p| p.0 == thing).find_map(|p| p.2);
     {
         // One headset shows up as several sound devices.
         let mut l = LAST.lock().unwrap();
@@ -67,12 +72,15 @@ pub fn joined(id: &str) -> Option<Note> {
     let mut full = None;
     for _ in 0..4 { std::thread::sleep(Duration::from_millis(1200)); full = parts().iter().filter(|p| p.0 == thing).find_map(|p| p.1); if full.is_some() { break } }
     let buds = sign == "\u{E7F6}" && crate::model::buds(&name);
-    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign, buds, battery: full, ..Default::default() })
+    let each = model.map_or([None; 3], crate::airpods::hear);
+    let full = full.or(each[0].into_iter().chain(each[1]).min());
+    Some(Note { title: name, body: full.map_or(t("connected").into(), |b| f("{}% battery", &[&b])), sign, buds, battery: full, each, ..Default::default() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn made_by_apple() { assert_eq!((apple(r"BTHENUM\{0000110b-0000-1000-8000-00805f9b34fb}_VID&0001004c_PID&200e\7&1"), apple(r"BTHENUM\{0000110b}_VID&00010075_PID&A013\7&1")), (Some(0x200E), None)); }
     /// Prints counts and percentages only, no names: cargo test phones -- --ignored --nocapture
     #[test] #[ignore] fn reads_this_pc() {
         let p = parts();

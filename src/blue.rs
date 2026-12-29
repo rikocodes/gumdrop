@@ -1,11 +1,13 @@
 //! The Bluetooth devices paired with this PC, and connecting the ones that play sound. Windows is only asked while the list is on screen.
-use crate::{phones, status::Cmd};
+use crate::{airpods, phones, status::Cmd};
 use std::{sync::mpsc::Sender, time::Duration};
 use windows::{core::*, Devices::Enumeration::*, Foundation::{IPropertyValue, TypedEventHandler}, Win32::{Media::{Audio::*, KernelStreaming::*}, System::Com::*}};
 
 /// `sound` marks the ones Windows can connect on request. Mice, keyboards and phones connect by themselves.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Device { pub id: String, pub name: String, pub sign: &'static str, pub on: bool, pub sound: bool, pub battery: Option<u8>, pub thing: GUID }
+pub struct Device { pub id: String, pub name: String, pub sign: &'static str, pub on: bool, pub sound: bool, pub battery: Option<u8>, pub thing: GUID,
+    /// Each side and the case, for the few that tell.
+    pub each: airpods::Each }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Paired { pub all: Vec<Device>, pub known: bool, /// The device that is changing, and whether it should end up connected.
     pub busy: Option<(String, bool)>, pub failed: Option<String> }
@@ -43,7 +45,13 @@ impl Blue {
         if self.reading { self.again = true; return }
         self.reading = true;
         let t = self.tell.clone();
-        std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } let _ = t.send(Cmd::Blue(News::Found(paired().unwrap_or_default()))); });
+        std::thread::spawn(move || {
+            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            let (all, ask) = paired().unwrap_or_default();
+            let _ = t.send(Cmd::Blue(News::Found(all)));
+            for m in &ask { airpods::hear(*m); }
+            if !ask.is_empty() { let _ = t.send(Cmd::Blue(News::Changed)); }
+        });
     }
     pub fn hear(&mut self, n: News) {
         match n {
@@ -75,11 +83,12 @@ impl Blue {
 fn sounds(all: &IMMDeviceEnumerator) -> Result<Vec<(IMMDevice, GUID)>> {
     unsafe { let c = all.EnumAudioEndpoints(eAll, DEVICE_STATE(DEVICE_STATEMASK_ALL))?; Ok((0..c.GetCount()?).filter_map(|i| { let d = c.Item(i).ok()?; let g = phones::thing(&d).ok()?; Some((d, g)) }).collect()) }
 }
-fn paired() -> Result<Vec<Device>> {
+/// All of them, and the connected models that are to be listened to.
+fn paired() -> Result<(Vec<Device>, Vec<u16>)> {
     let found = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(PROTOCOLS), &wanted(), DeviceInformationKind::AssociationEndpoint)?.join()?;
     let sounds = sounds(&unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?).unwrap_or_default();
     let parts = phones::parts();
-    let mut v: Vec<Device> = vec![];
+    let (mut v, mut ask): (Vec<Device>, Vec<u16>) = (vec![], vec![]);
     for d in found {
         let p = d.Properties()?;
         let get = |k: &str| p.Lookup(&HSTRING::from(k)).and_then(|v| v.cast::<IPropertyValue>());
@@ -91,11 +100,14 @@ fn paired() -> Result<Vec<Device>> {
         let _ = get(CATEGORY).and_then(|v| v.GetStringArray(&mut kinds));
         let sound = sounds.iter().any(|s| s.1 == thing);
         let kinds = kinds.iter().map(|k| k.to_string()).collect::<Vec<_>>().join(" ");
-        v.push(Device { id: d.Id()?.to_string(), name: d.Name()?.to_string(), sign: sign(&kinds, sound), on, sound, battery: parts.iter().filter(|p| p.0 == thing).find_map(|p| p.1), thing });
+        let mut each = [None; 3];
+        if let Some(m) = parts.iter().filter(|p| p.0 == thing && on && sound).find_map(|p| p.2) { let (e, old) = airpods::known(m); each = e; if old { ask.push(m); } }
+        let battery = parts.iter().filter(|p| p.0 == thing).find_map(|p| p.1).or(each[0].into_iter().chain(each[1]).min());
+        v.push(Device { id: d.Id()?.to_string(), name: d.Name()?.to_string(), sign: sign(&kinds, sound), on, sound, battery, thing, each });
     }
     v.retain(|d| !d.name.trim().is_empty());
     v.sort_by_key(|d| (!d.on, d.name.to_lowercase()));
-    Ok(v)
+    Ok((v, ask))
 }
 /// What to say when a device came or went, with its sign. Mice and keyboards do that all day to save their battery.
 /// Headphones that come are announced with their battery, in phones.rs.
@@ -133,7 +145,7 @@ fn ask(thing: GUID, to: bool) -> Result<usize> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    pub fn fake(name: &str, sign: &'static str, on: bool, sound: bool, battery: Option<u8>) -> Device { Device { id: name.into(), name: name.into(), sign, on, sound, battery, thing: GUID::zeroed() } }
+    pub fn fake(name: &str, sign: &'static str, on: bool, sound: bool, battery: Option<u8>) -> Device { Device { id: name.into(), name: name.into(), sign, on, sound, battery, thing: GUID::zeroed(), each: [None; 3] } }
     #[test] fn a_request_ends_when_it_worked_or_took_too_long() {
         let mut b = Blue::new(std::sync::mpsc::channel().0);
         let d = |on| vec![fake("a", "", on, true, None)];
@@ -151,7 +163,7 @@ pub mod tests {
         assert_eq!(p.charged().iter().map(|d| d.says()).collect::<Vec<_>>(), ["Mouse  \u{2022}  15% battery", "Buds  \u{2022}  80% battery"]);
     }
     #[test] fn comes_and_goes() {
-        let d = |id: &str, sign, on, sound| Device { id: id.into(), name: id.into(), sign, on, sound, battery: None, thing: GUID::zeroed() };
+        let d = |id: &str, sign, on, sound| fake(id, sign, on, sound, None);
         let p = |all: Vec<Device>| Paired { all, known: true, ..Default::default() };
         let (pad, off) = (p(vec![d("Pad", "\u{E7FC}", true, false)]), p(vec![d("Pad", "\u{E7FC}", false, false)]));
         let news = |a: &Paired, b: &Paired| news(a, b).map(Device::says);
@@ -164,7 +176,7 @@ pub mod tests {
     #[test] #[ignore] fn paired_here() {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
         let t = std::time::Instant::now();
-        let v = paired().unwrap();
+        let v = paired().unwrap().0;
         println!("{} paired, read in {:?}", v.len(), t.elapsed());
         for d in &v { println!("name {} letters, sign {:x}, connected {}, sound {}, battery {:?}", d.name.len(), d.sign.chars().next().unwrap() as u32, d.on, d.sound, d.battery); }
         let (tx, rx) = std::sync::mpsc::channel();

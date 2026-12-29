@@ -95,7 +95,7 @@ fn parent(pid: u32) -> Option<u32> {
     }
 }
 /// A program's own description, such as "Google Chrome" for chrome.exe. Store apps have a name in the Start menu.
-fn name(app: &str) -> String {
+pub fn name(app: &str) -> String {
     let Some((id, exe)) = app.split_once('|') else { return t("System sounds").into() };
     let said = || -> Result<String> { unsafe {
         let p = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(exe), None)?.GetString(&PKEY_FileDescription)?;

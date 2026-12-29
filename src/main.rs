@@ -41,6 +41,11 @@ mod shell;
 mod skin;
 mod spaces;
 mod startup;
+mod airpods;
+mod busy;
+mod news;
+mod picker;
+mod walls;
 mod stash;
 mod status;
 mod store;
@@ -96,6 +101,7 @@ const TIMER_HOVER: usize = 3;
 const TIMER_PROGRESS: usize = 4;
 const TIMER_TICK: usize = 5;
 const TIMER_NOTE: usize = 6;
+const TIMER_PICK: usize = 20; // the search box is gone, so the screens can be read for the colour picker
 const TIMER_CARD: usize = 19; // the slow sway of the thing on the card
 const TIMER_CLIP: usize = 7;
 const TIMER_SOUND: usize = 8;
@@ -123,6 +129,7 @@ const MSG_REEL: u32 = WM_APP + 12;
 const MSG_UPDATE: u32 = WM_APP + 13;
 const MSG_QUIT: u32 = WM_APP + 14; // from setup, which knows this number
 const MSG_BIN: u32 = WM_APP + 17; // something in the Recycle Bin changed
+const MSG_WALLS: u32 = WM_APP + 19; // the wallpaper browser has something new
 const MSG_BINNED: u32 = WM_APP + 18; // and what is in it now
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
@@ -131,6 +138,10 @@ const LOUD: f32 = 26.; // how much taller the song is with the volume of its app
 const LINE_AT: (f32, f32) = (138., OPEN.0 - 156.); // where the line of the song starts, and how long it is
 const NUMBERS: usize = 6; // readings next to the clock
 const LISTED: usize = 100; // where an app's own list starts among the menu's numbers
+/// The minutes between two breaks that can be chosen. The third is the usual.
+const EVERY: [u32; 4] = [20, 30, 45, 60];
+/// The first of the readings in the menu.
+const BRIEFS: usize = 1300;
 const KEEP: usize = 20; // notes you can scroll back through
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -181,6 +192,11 @@ struct App {
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, slide: Option<Slide>, seek: Option<f32>, turning: bool, player: Option<mixer::Voice>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
+    walls: walls::Walls,
+    /// While a colour is picked: what the screens showed, the window over them, and the loupe.
+    picker: Option<picker::Picker>, glass: HWND, loupe: HWND,
+    /// Minutes at the PC since the last break, and when they were counted.
+    worked: (u32, Instant),
     focus: bool, held_back: usize, note_until: Option<Instant>, melted: Option<(shade::Cells, shade::Cells)>, drift: f32, phase: f32, beat: f32, signal: Option<[f32; 3]>, meter: Option<IAudioMeterInformation>, sound: [f32; 4], loudest: f32, began: Instant,
     used: Vec<listen::Use>, // the microphone or the camera, and the name of the app
     light: Option<u8>, // how bright the screen of a laptop is
@@ -595,7 +611,7 @@ impl App {
     }
     /// Something of this bar is open, or has the keyboard.
     fn in_use(&self, b: usize) -> bool {
-        self.busy || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some() || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here
+        self.busy || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some() || self.walls.open.is_some() || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here
             || self.day.typing.is_some() || self.keyed.is_some_and(|k| self.bars[b].islands.contains(&k.0))
     }
     /// The Windows key brings a bar over a fullscreen window too, until nothing of it is in use.
@@ -669,6 +685,7 @@ impl App {
             if covered != self.bars[i].covered { self.bars[i].covered = covered; let _ = self.feed.send(board::Cmd::Seen(self.bars.iter().any(|b| !b.covered))); self.arm_tick(); self.arm_sound(); self.show(i); self.draw(i, Kind::Pill); self.draw(i, Kind::Clock); }
         }
         self.take_volume();
+        if self.switcher.open && self.switcher.prune(&now) { if self.switcher.shown.is_empty() && self.switcher.query.is_empty() { self.end_switch(false) } else { self.draw_switcher(true) } }
         // Keep the order icons first appeared in, instead of front to back.
         let mut next: Vec<_> = self.windows.iter().filter_map(|w| now.iter().find(|n| n.hwnd == w.hwnd).cloned()).collect();
         next.extend(now.into_iter().rev().filter(|n| !self.windows.iter().any(|w| w.hwnd == n.hwnd)));
@@ -1140,6 +1157,7 @@ impl App {
             else if w == self.board.window { self.move_board(&what); }
             else if w == self.search.window { self.draw_search(); }
             else if w == self.setup.window { self.draw_setup(); }
+            else if w == self.walls.window { self.draw_walls(); }
             else if w == self.switcher.window && self.switcher.open { self.draw_switcher(false); }
             else if w == self.peek.window && self.peek.open { self.draw_peek(false); }
         }
@@ -1192,7 +1210,7 @@ impl App {
         if let Some(mut a) = self.arriving.take() {
             a.k = (a.k + dt / a.seconds).min(1.);
             if a.k >= 1. {
-                if a.window == self.panel.window { self.draw_panel(); } else if a.window == self.board.window { self.draw_board(); } else if a.window == self.setup.window { self.draw_setup(); } else { self.draw_search(); }
+                if a.window == self.panel.window { self.draw_panel(); } else if a.window == self.board.window { self.draw_board(); } else if a.window == self.setup.window { self.draw_setup(); } else if a.window == self.walls.window { self.draw_walls(); } else { self.draw_search(); }
             } else {
                 let out = self.edge.out();
                 let k = motion::ease_out(a.k);
@@ -1219,7 +1237,7 @@ impl App {
             a.k -= dt / a.seconds;
             if a.k <= 0. {
                 unsafe { let _ = ShowWindow(self.ghost, SW_HIDE); }
-                if self.panel.open.is_none() && self.board.open.is_none() && self.searching.is_none() && self.setup.open.is_none() && !self.switcher.open && !self.peek.open { let _ = self.canvas.resize(self.small.0, self.small.1); }
+                if self.panel.open.is_none() && self.board.open.is_none() && self.searching.is_none() && self.setup.open.is_none() && self.walls.open.is_none() && !self.switcher.open && !self.peek.open { let _ = self.canvas.resize(self.small.0, self.small.1); }
             } else {
                 let (w, h) = ((a.at.right - a.at.left) as f32 / a.scale, (a.at.bottom - a.at.top) as f32 / a.scale);
                 let r = self.canvas.paint(self.ghost, a.at, 0., a.scale, |c| { c.moved(motion::mix(0.96, 1., a.k), a.from, (0., 0.), a.k, |c| { c.piece(&a.shot, rect(0., 0., w, h), 0., a.scale); c.panes(&a.panes, 0.) }); Ok(()) });
@@ -1304,9 +1322,9 @@ impl App {
         if h.is_none() { self.day.typing = None; }
         self.open = h;
         if let Some(b) = h.and_then(|h| self.find(h)).map(|f| f.0) {
-            { let d = self.board_data.lock().unwrap(); self.day = day::Day::new(d.events(), &self.settings, calendar::now()); self.day.weather = d.weather().clone(); }
+            { let d = self.board_data.lock().unwrap(); self.day = day::Day::new(d.events(), &self.settings, calendar::now()); (self.day.weather, self.day.hours) = (d.weather().clone(), d.hours().to_vec()); }
             let _ = self.feed.send(board::Cmd::Look);
-            for p in self.settings.stash.clone() { self.load_icon(format!("|{p}"), self.bars[b].scale); }
+            for p in self.settings.stash.clone().into_iter().filter(|p| stash::text(p).is_none()) { self.load_icon(format!("|{p}"), self.bars[b].scale); }
         }
         self.want_voices();
         self.arm_sound();
@@ -1578,7 +1596,7 @@ impl App {
             Hit::Number(i) if self.numbers.get(i).is_some_and(|n| n.id != pin_id("date")) => self.toggle_details(h, i),
             Hit::Clock | Hit::Number(_) => self.toggle_board(h),
             Hit::Row(Row::Todo(i)) => { if let Some(t) = self.settings.todos.get_mut(i) { t.done ^= true; self.saved(); self.say(); } }
-            Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell(t("That file is gone").into()); } },
+            Hit::Row(Row::File(i)) => if let Some(p) = self.settings.stash.get(i).cloned() { if let Some(t) = stash::text(&p) { clip::copy(t); self.set_open(None); self.tell(words::t("Copied").into()) } else if stash::there(&p) { self.set_open(None); search::run(&search::Action::Open(p)) } else { self.unkeep(&p); self.tell(t("That file is gone").into()); } },
             Hit::Row(r) => self.use_row(h, r),
             Hit::Previous => { let _ = self.send.send(Cmd::Previous); }
             Hit::Toggle => { let _ = self.send.send(Cmd::Toggle); }
@@ -1679,6 +1697,11 @@ impl App {
                 v
             }
         }
+    }
+    fn wall_parts(&self) -> Vec<access::Part> {
+        let (mut w, s) = (RECT::default(), self.walls.open.and_then(|b| self.bars.get(b)).map_or(1., |b| b.scale));
+        unsafe { let _ = GetWindowRect(self.walls.window, &mut w); }
+        self.walls.parts().into_iter().map(|(_, name, r)| access::Part { name, at: pixels(w, s, rect(r.left + SHADE, r.top + SHADE, r.right - r.left, r.bottom - r.top)) }).collect()
     }
     fn setup_parts(&self) -> Vec<access::Part> {
         let (mut w, s) = (RECT::default(), self.setup_bar().map_or(1., |b| b.scale));
@@ -1925,7 +1948,7 @@ impl App {
     fn binning(&mut self, apps: HWND, on: bool) { if self.binning != on { self.binning = on; if on { self.hovered(apps, Hit::Bin) } else { self.hovered(HWND::default(), Hit::None) } } }
     fn keep(&mut self, files: Vec<String>) {
         let Some(first) = files.first() else { return };
-        let said = if files.len() == 1 { f("Kept {}", &[&day::name(first)]) } else { f("Kept {} files", &[&files.len()]) };
+        let said = if files.len() == 1 { f("Kept {}", &[&stash::name(first)]) } else { f("Kept {} files", &[&files.len()]) };
         let s = &mut self.settings.stash;
         s.retain(|p| !files.contains(p));
         s.splice(0..0, files);
@@ -1983,7 +2006,7 @@ impl App {
     /// What a device says about itself. Earbuds show themselves too.
     fn present(&mut self, d: &blue::Device) {
         self.tell_with(d.says(), d.sign);
-        if d.sign == "\u{E7F6}" && model::buds(&d.name) { self.put_card(card::Card::new(d.name.clone(), d.battery)); self.arm_note(5_000); } else { self.arm_note(3_000); }
+        if d.sign == "\u{E7F6}" && model::buds(&d.name) { self.put_card(card::Card::new(d.name.clone(), d.battery, d.each)); self.arm_note(5_000); } else { self.arm_note(3_000); }
     }
     fn put_card(&mut self, c: card::Card) {
         self.card = Some(c);
@@ -2015,7 +2038,7 @@ impl App {
         self.arm_note(if code { 1000 } else { 7_000 });
         if self.settings.skin.arrive != skin::Arrive::Light { self.signal(None); }
         let n = &self.notes[i];
-        if n.buds { let c = card::Card::new(n.title.clone(), n.battery); return self.put_card(c) }
+        if n.buds { let c = card::Card::new(n.title.clone(), n.battery, n.each); return self.put_card(c) }
         self.say();
     }
     /// Goes to the app that sent it. Windows does not tell which message inside the app it was about.
@@ -2141,6 +2164,7 @@ impl App {
             // The one that is empty first. The others are under the mouse, and a click shows them.
             "devices" => match self.panel.status.paired.charged()[..] { [] => board::Brief { sign: "\u{E702}", text: "\u{2014}".into(), more: t("No connected device tells its battery").into(), ..Default::default() }, ref all => board::Brief { sign: all[0].sign, text: format!("{}%", all[0].battery.unwrap_or(0)), more: all.iter().take(3).map(|d| format!("{} {}%", d.name, d.battery.unwrap_or(0))).collect::<Vec<_>>().join("  \u{2022}  "), ..Default::default() } },
             "to-dos" => { let mut left = self.settings.todos.iter().filter(|t| !t.done); let first = left.next(); board::Brief { sign: "\u{E73A}", text: (first.is_some() as usize + left.count()).to_string(), more: first.map_or(t("All done").into(), |t| t.text.chars().take(40).collect()), ..Default::default() } }
+            "breaks" => board::Brief { sign: panel::CUP, text: self.to_break(), widest: "60 min", more: t("until a break").into(), ..Default::default() },
             n => d.brief(n)?,
         }))).filter(|n| !n.1.text.is_empty()).collect() };
         let new: Vec<Number> = shown.into_iter().map(|(id, show)| {
@@ -2455,9 +2479,27 @@ impl App {
                 let note = if all.is_empty() { t("Search \u{201C}todo buy milk\u{201D} to add one").into() } else if all.len() > board::TODOS { f("{} more", &[&(all.len() - board::TODOS)]) } else { String::new() };
                 details::Details { note, rows, ..d }
             }
-            "devices" => { let (big, note) = more(name); details::Details { big, note, ..d } }
+            "devices" => {
+                let rows: Vec<_> = self.panel.status.paired.charged().into_iter().map(|b| details::Row { note: airpods::says(&b.each), part: b.battery.map(|b| b as f32 / 100.), ..details::Row::new(b.name.clone(), format!("{}%", b.battery.unwrap_or(0))) }).collect();
+                let (big, note) = if rows.is_empty() { more(name) } else { Default::default() };
+                details::Details { big, note, rows, ..d }
+            }
+            "breaks" => details::Details { big: self.to_break(), note: t("Three minutes away from the PC count as a break").into(), rows: EVERY.iter().map(|m| Row { act: Some(details::Act::Breaks(*m)), ..Row::new(f("Every {} minutes", &[m]), if *m == self.every() { t("On") } else { "" }) }).collect(), ..d },
             _ => d,
         }
+    }
+    fn every(&self) -> u32 { if self.settings.breaks == 0 { EVERY[2] } else { self.settings.breaks } }
+    fn to_break(&self) -> String { f("{} min", &[&self.every().saturating_sub(self.worked.0)]) }
+    /// Once a minute. Time away from the PC, or a PC that slept, is a break already.
+    fn count_work(&mut self) {
+        let slept = std::mem::replace(&mut self.worked.1, Instant::now()).elapsed() > Duration::from_secs(300);
+        if slept || usage::away() || shell::locked() || !self.settings.bar.iter().any(|b| b == "breaks") { self.worked.0 = 0; return }
+        self.worked.0 += 1;
+        // Not in the middle of a game, a film or a focus. It waits until that is over.
+        if self.worked.0 < self.every() || self.focus || self.bars.iter().all(|b| b.covered) { return }
+        self.worked.0 = 0;
+        self.inbox.lock().unwrap().push(Note { title: t("Time for a break").into(), body: t("Look away from the screen and move a little").into(), sign: panel::CUP, ..Default::default() });
+        self.receive();
     }
     fn open_board(&mut self, b: usize) {
         self.close_search();
@@ -2537,6 +2579,11 @@ impl App {
             Day(d) => self.board.day = d,
             Timer(m) => self.start_timer(Duration::from_secs(m as u64 * 60)),
             StopTimer => self.stop_timer(),
+            Line(i) => match self.board.one.as_ref().and_then(|d| d.rows.get(i)?.act.clone()) {
+                Some(details::Act::Open(l)) => { self.close_board(); return search::run(&search::Action::Open(l)) }
+                Some(details::Act::Breaks(m)) => { self.settings.breaks = m; self.saved(); self.read_numbers(); self.draw_all(Kind::Clock); }
+                Option::None => return,
+            },
             Alerts => { self.close_board(); return press(&[VK_LWIN, VK_N]) }
             _ => return,
         }
@@ -2550,7 +2597,7 @@ impl App {
         if b.last().is_some_and(|n| n == "screen time") && !self.settings.has("time") { self.choose(10); }
         let b = &self.settings.bar;
         if b.iter().any(|n| n == "world clock") && self.settings.clocks.is_empty() { self.tell(t("Search \u{201C}clock London\u{201D} to pick a place").into()); }
-        if more && self.settings.city.is_empty() && self.settings.bar.last().is_some_and(|n| n == "sun" || n == "weather") { self.tell(t("Search \u{201C}weather Rome\u{201D} to pick a place").into()); }
+        if more && self.settings.city.is_empty() && self.settings.bar.last().is_some_and(|n| ["sun", "weather", "air quality"].contains(&n.as_str())) { self.tell(t("Search \u{201C}weather Rome\u{201D} to pick a place").into()); }
         self.saved();
         if more && self.bars.get(self.here()).is_some_and(|b| !b.covered && !self.settings.layout_on(&b.name).off[2] && self.numbers.len() > b.fit.numbers) { self.tell(t("Not everything fits in the bar on this screen").into()); }
     }
@@ -2659,7 +2706,7 @@ impl App {
             (Ask::Copy | Ask::Restore, Err(e)) => { eprintln!("copy: {e}"); return self.tell(t(if what == Ask::Copy { "The copy could not be saved" } else { "That is not a copy of the settings" }).into()) }
             (Ask::Share | Ask::Look, Err(e)) => { eprintln!("look: {e}"); return self.tell(t(if what == Ask::Share { "The look could not be saved" } else { "That is not a look of Gumdrop" }).into()) }
             (Ask::Look, Ok(Some(new))) => return self.wear_look(new),
-            (Ask::Copy | Ask::Share, _) => return self.tell(f("Saved {}", &[&day::name(&from.to_string_lossy())])),
+            (Ask::Copy | Ask::Share, _) => return self.tell(f("Saved {}", &[&stash::name(&from.to_string_lossy())])),
             (Ask::Restore, Ok(Some(new))) => return self.wear(new),
             _ => {}
         }
@@ -2725,7 +2772,7 @@ impl App {
     fn speak(&mut self) {
         if !words::follow(&self.settings) { return }
         self.canvas.forget_fonts();
-        for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
+        for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings")), (self.walls.window, h("Wallpapers"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
         let _ = self.build();
         self.read_numbers();
     }
@@ -2749,6 +2796,36 @@ impl App {
         self.leave(self.setup.window, (setup::WIDTH / 2., ht / 2.), App::draw_setup);
         self.setup.close();
         self.arm_away();
+    }
+    fn open_walls(&mut self) {
+        if self.bars.is_empty() { return }
+        if self.walls.open.is_some() { return focus(self.walls.window) }
+        let b = self.here();
+        self.walls.show(b);
+        let pal = self.bars[b].palette;
+        self.arrive(self.walls.window, (walls::WIDTH / 2., walls::HEIGHT / 2.), 0.24, vec![rect(0., 0., walls::WIDTH, walls::HEIGHT)], pal, App::draw_walls);
+    }
+    fn close_walls(&mut self) {
+        if self.walls.open.is_none() { return }
+        self.leave(self.walls.window, (walls::WIDTH / 2., walls::HEIGHT / 2.), App::draw_walls);
+        self.walls.close();
+        self.arm_away();
+    }
+    fn draw_walls(&mut self) {
+        if self.busy(self.walls.window) { return }
+        let Some(b) = self.walls.open.and_then(|i| self.bars.get(i)) else { return };
+        let (s, area, pal) = (b.scale, b.area, b.palette);
+        self.canvas.motion.window = self.walls.window.0 as isize;
+        let (w, h) = ((walls::WIDTH * s) as i32, (walls::HEIGHT * s) as i32);
+        let (x, y) = ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2);
+        let p = &self.walls;
+        if let Err(e) = self.canvas.paint(p.window, RECT { left: x, top: y, right: x + w, bottom: y + h }, SHADE, s, |c| p.draw(c, pal)) { eprintln!("wallpapers: {e}"); }
+        self.animate();
+    }
+    fn use_walls(&mut self, hit: walls::Hit) {
+        if hit == walls::Hit::Close { return self.close_walls() }
+        if let Some(page) = self.walls.use_it(hit) { self.close_walls(); return search::run(&search::Action::Open(page)) }
+        self.draw_walls();
     }
     /// The bar whose colours and size it has. That screen may have lost its bar since.
     fn setup_bar(&self) -> Option<&Bar> { self.bars.get(self.setup.open?).or(self.bars.first()) }
@@ -2963,6 +3040,7 @@ impl App {
             search::Action::Todo(t) => { self.settings.todos.push(t.clone()); self.saved(); }
             search::Action::NameFolder(f, n) => { let v = &mut self.settings.folders; v.retain(|o| o.0 != *f); if !n.is_empty() { v.push((*f, n.clone())); } self.saved(); self.draw_all(Kind::Apps); }
             search::Action::Money(m) => { self.settings.money = m.clone(); if self.settings.bar.iter().any(|b| b == "currencies") { self.saved(); } else { self.toggle_number("currencies".into()); } }
+            search::Action::News(l) => { self.settings.news = l.clone(); if l.is_empty() || self.settings.bar.iter().any(|b| b == "headlines") { self.saved(); } else { self.toggle_number("headlines".into()); } }
             search::Action::Weather(c) => { self.settings.city = c.clone(); self.saved(); }
             search::Action::Calendar(l) => { let c = &mut self.settings.calendars; if l.is_empty() { c.clear() } else if !c.contains(l) { c.push(l.clone()) } self.saved(); }
             search::Action::Clock(z) => { let c = &mut self.settings.clocks; if !c.contains(z) { c.insert(0, z.clone()); c.truncate(3); } self.saved(); }
@@ -2975,8 +3053,10 @@ impl App {
             search::Action::DeleteSpace(n) => { self.settings.spaces.retain(|s| s.name != *n); self.saved(); }
             search::Action::OpenSpace(n) => self.open_space(n),
             search::Action::Setup => self.open_setup(),
+            search::Action::Walls => self.open_walls(),
             search::Action::Choose(i) => self.choose(*i),
             search::Action::Awake(m) => self.keep_awake(*m),
+            search::Action::Colour => unsafe { SetTimer(Some(self.control), TIMER_PICK, 350, None); },
             search::Action::Microphone => self.toggle_microphone(),
             search::Action::Bar(n) => self.toggle_number(n.to_string()),
             search::Action::Launch(app) => match self.windows.iter().find(|w| spaces::same(&w.app, app)) { Some(w) => bring(w.hwnd), None => spaces::launch(app, SW_SHOWNORMAL) },
@@ -3009,6 +3089,37 @@ impl App {
         self.draw_search();
     }
 
+    // ---- Colour picker ----
+    /// Covers the screens with a window that nobody sees and that takes the click, so nothing below it is pressed.
+    fn pick_colour(&mut self) {
+        unsafe { let _ = KillTimer(Some(self.control), TIMER_PICK); }
+        match picker::Picker::new() { Ok(p) => self.picker = Some(p), Err(e) => return eprintln!("colours: {e}") }
+        let Some(r) = self.picker.as_ref().map(|p| p.all()) else { return };
+        unsafe {
+            let _ = SetLayeredWindowAttributes(self.glass, COLORREF(0), 1, LWA_ALPHA);
+            let _ = SetWindowPos(self.glass, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_SHOWWINDOW);
+            focus(self.glass);
+            let _ = ShowWindow(self.loupe, SW_SHOWNOACTIVATE);
+        }
+        self.draw_loupe();
+    }
+    fn draw_loupe(&mut self) {
+        let mut p = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); }
+        let (Some(k), b) = (&self.picker, &self.bars[self.here()]) else { return };
+        let (s, area, pal) = (b.scale, b.area, b.palette);
+        let size = ((picker::SIZE.0 * s) as i32, (picker::SIZE.1 * s) as i32);
+        if let Err(e) = self.canvas.paint(self.loupe, picker::place(p, size, (24. * s) as i32, area), SHADE, s, |c| k.draw(c, pal, p)) { eprintln!("loupe: {e}"); }
+    }
+    /// Copies the colour under the mouse, or lets it be.
+    fn end_picker(&mut self, copy: bool) {
+        let Some(k) = self.picker.take() else { return };
+        let mut p = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); let _ = ShowWindow(self.glass, SW_HIDE); let _ = ShowWindow(self.loupe, SW_HIDE); }
+        let _ = self.canvas.resize(self.small.0, self.small.1);
+        if let Some(c) = k.colour(p.x, p.y).filter(|_| copy) { let c = picker::hex(c); clip::copy(&c); self.tell_with(f("Copied {}", &[&c]), "\u{EF3C}"); }
+    }
+
     // ---- Alt+Tab ----
     fn switch(&mut self, what: usize, c: u16) {
         if !self.switcher.open {
@@ -3024,12 +3135,15 @@ impl App {
                 keys::UP => self.switcher.step(-row),
                 keys::DOWN => self.switcher.step(row),
                 keys::CHAR => self.switcher.typed(char::from_u32(c as u32)),
+                keys::NUMBER if !self.switcher.query.is_empty() => self.switcher.typed(char::from_digit(c as u32, 10)),
+                keys::NUMBER => { if c == 0 || c as usize > self.switcher.shown.len() { return } self.switcher.at = c as usize - 1; return self.end_switch(true) }
+                keys::CLOSE => { if let Some(w) = self.switcher.chosen() { self.close_window(w); } return }
                 keys::BACK => self.switcher.typed(None),
                 keys::COMMIT => return self.end_switch(true),
                 _ => return self.end_switch(false),
             }
         }
-        let moved = matches!(what, keys::CHAR | keys::BACK) || self.switcher.grid == Default::default();
+        let moved = matches!(what, keys::CHAR | keys::BACK | keys::NUMBER) || self.switcher.grid == Default::default();
         self.draw_switcher(moved);
     }
     fn draw_switcher(&mut self, moved: bool) {
@@ -3080,9 +3194,9 @@ fn pixels(area: RECT, s: f32, r: Rect) -> RECT {
     RECT { left: l, top: t, right: l + ((r.right - r.left) * s).round() as i32, bottom: t + ((r.bottom - r.top) * s).round() as i32 }
 }
 /// For screen readers. Nothing when the bar is in the middle of something.
-pub fn parts(h: HWND) -> Vec<access::Part> { with(|a| if h == a.setup.window { a.setup_parts() } else { a.stops(h).into_iter().map(|(_, name, r)| access::Part { name, at: a.on_desktop(h, r) }).collect() }).unwrap_or_default() }
-pub fn focused(h: HWND) -> Option<usize> { with(|a| if h == a.setup.window { a.setup.key } else { a.keyed.filter(|k| k.0 == h).map(|k| k.1) }).flatten() }
-pub fn use_part(h: HWND, n: usize, click: bool) { with(|a| { if h == a.setup.window { a.setup.key_to(&a.settings, n); if let (true, Some(p)) = (click, a.setup.parts(&a.settings).get(n)) { a.use_setup(p.0) } return a.draw_setup() } allow(); if !click { a.key_to(h, n) } else if let Some(s) = a.stops(h).get(n) { a.use_stop(h, s.0) } }); }
+pub fn parts(h: HWND) -> Vec<access::Part> { with(|a| if h == a.setup.window { a.setup_parts() } else if h == a.walls.window { a.wall_parts() } else { a.stops(h).into_iter().map(|(_, name, r)| access::Part { name, at: a.on_desktop(h, r) }).collect() }).unwrap_or_default() }
+pub fn focused(h: HWND) -> Option<usize> { with(|a| if h == a.setup.window { a.setup.key } else if h == a.walls.window { a.walls.key } else { a.keyed.filter(|k| k.0 == h).map(|k| k.1) }).flatten() }
+pub fn use_part(h: HWND, n: usize, click: bool) { with(|a| { if h == a.setup.window { a.setup.key_to(&a.settings, n); if let (true, Some(p)) = (click, a.setup.parts(&a.settings).get(n)) { a.use_setup(p.0) } return a.draw_setup() } if h == a.walls.window { a.walls.key = Some(n); if let (true, Some(p)) = (click, a.walls.parts().get(n)) { return a.use_walls(p.0) } return a.draw_walls() } allow(); if !click { a.key_to(h, n) } else if let Some(s) = a.stops(h).get(n) { a.use_stop(h, s.0) } }); }
 /// Windows only lets the program with the latest input change the front window, so send an empty one first.
 fn allow() { unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32); } }
 fn focus(h: HWND) { allow(); unsafe { let _ = SetForegroundWindow(h); } }
@@ -3177,6 +3291,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
                 }
                 add(m, 14, words::t("Remove the folder, keep its apps"));
             }
+            Under::File(p) if stash::text(p).is_some() => add(m, 5, words::t("Remove from the pill")),
             Under::File(_) => { add(m, 4, words::t("Show in its folder")); add(m, 5, words::t("Remove from the pill")); }
             Under::Start => {
                 // The list Windows itself shows here, read from the same shortcuts.
@@ -3200,7 +3315,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         // The bar's own choices step aside for what was clicked.
         let own = if matches!(under, Under::Nothing) { m } else { line(m); let o = CreatePopupMenu().unwrap_or(m); let _ = AppendMenuW(m, MF_POPUP, o.0 as usize, w!("Gumdrop")); o };
         if let Ok(show) = CreatePopupMenu() {
-            for (i, (n, _)) in board::briefs() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, 20 + i, &words::h(board::label(n))); }
+            for (i, (n, _)) in board::briefs() { let _ = AppendMenuW(show, if bar.iter().any(|b| b == n) { MF_CHECKED } else { MF_STRING }, BRIEFS + i, &words::h(board::label(n))); }
             let _ = AppendMenuW(own, MF_POPUP, show.0 as usize, &words::h("Show in the bar"));
         }
         if let Ok(sizes) = CreatePopupMenu() {
@@ -3247,6 +3362,7 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         add(own, 38, words::t("Notes"));
         if let Some(o) = &*update::NEW.lock().unwrap() { let _ = AppendMenuW(own, MF_STRING, 59, &HSTRING::from(f("Update to Gumdrop {}", &[&o.version]))); }
         add(own, 18, words::t("Settings"));
+        add(own, 90, words::t("Wallpapers"));
         add(own, 2, words::t("Quit and bring back the Windows taskbar"));
         let _ = SetForegroundWindow(h); // without this the menu stays open when you click elsewhere
         let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
@@ -3274,11 +3390,12 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (n @ 10..=13, _) => { with(|a| a.resize(SIZES[n as usize - 10].0)); }
             (36, Under::App(i, _)) => { with(|a| a.ask_file(Ask::Icon(i.app))); }
             (37, Under::App(i, _)) => { with(|a| a.wear_icon(&i.app, None)); }
-            (n @ 20..=35, _) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - 20) { a.toggle_number(b.0.into()) }); }
+            (n, _) if (BRIEFS..BRIEFS + board::BRIEF.len()).contains(&(n as usize)) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - BRIEFS) { a.toggle_number(b.0.into()) }); }
             (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| a.choose(n as usize - CHOICE)); }
             (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| a.keep_icon(icons[n as usize - TRAY].0.clone())); }
             (2, _) => PostQuitMessage(0),
             (18, _) => { with(App::open_setup); }
+            (90, _) => { with(App::open_walls); }
             (38, _) => { with(App::open_notes); }
             (59, _) => { with(App::update); }
             (58, _) => { with(|a| a.place_home(at)); }
@@ -3340,8 +3457,9 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         let s = String::from_utf8_lossy(std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize)).into_owned();
         let mut w = s.split('|');
         let (sign, name, battery) = (w.next().unwrap_or(""), w.next().unwrap_or("").to_string(), w.next().and_then(|b| b.parse().ok()));
+        let each: airpods::Each = std::array::from_fn(|_| w.next().and_then(|b| b.parse().ok()));
         let Some(sign) = ["\u{E7F6}", "\u{E7F5}", "\u{E962}", "\u{E92E}", "\u{E7FC}", "\u{E8EA}"].into_iter().find(|s| *s == sign) else { return LRESULT(0) };
-        with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default() }); } a.told = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.told.is_none()) { a.present(&d); } });
+        with(|a| { { let mut s = a.status.lock().unwrap(); s.paired.known = true; s.paired.all.retain(|d| d.name != name); s.paired.all.push(blue::Device { id: name.clone(), name, sign, on: true, sound: false, battery, thing: Default::default(), each }); } a.told = None; a.status_changed(); let d = a.panel.status.paired.all.last().cloned(); if let (Some(d), true) = (d, a.told.is_none()) { a.present(&d); } });
         return LRESULT(1) } }
     // A look that was opened from its file.
     if m == WM_COPYDATA { let c = &*(l.0 as *const COPYDATASTRUCT); if c.dwData == LOOK && !c.lpData.is_null() {
@@ -3372,7 +3490,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
     if m == MSG_KEY { if let Some((h, hit, p)) = with(|a| { let m = a.asks_menu(w.0, l.0 as usize)?; a.call(a.find(m.0)?.0); Some(m) }).flatten() { focus(h); menu(h, hit, p); return LRESULT(0) } }
     with(|a| match m {
         WM_TIMER => match w.0 {
-            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); }
+            TIMER_CLOCK => { a.count_time(GetForegroundWindow()); a.count_work(); if let Some(u) = &mut a.usage { u.minute(); } a.read_bin(); a.read_language(); a.read_numbers(); a.read_devices(); a.draw_all(Kind::Clock); if a.playing().is_none() { a.say(); } a.arm_clock(); a.draw_board(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); }
             // Goes on until they fit, so a build that failed is tried again.
             TIMER_SCREENS => if a.outdated() { let _ = a.build(); } else { let _ = KillTimer(Some(h), TIMER_SCREENS); },
             TIMER_LYRIC => { a.draw_all(Kind::Pill); a.arm_lyric(); }
@@ -3391,6 +3509,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             // Without a song nothing in the open pill changes by the second. A countdown has its own timer.
             TIMER_PROGRESS => if a.playing().is_some() { if let Some((b, k)) = a.open.and_then(|h| a.find(h)) { a.draw(b, k); } },
             TIMER_PEEK => a.open_peek(),
+            TIMER_PICK => a.pick_colour(),
             TIMER_UNPEEK => a.close_peek(),
             TIMER_AWAY => a.leave_edge(),
             TIMER_SHUT => a.offer(),
@@ -3423,13 +3542,14 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_DESKS => { let d = desks::read(); if d != a.desks { a.desks = d; a.draw_all(Kind::Apps); a.refresh(); } }
         MSG_BOARD => {
             if a.read_numbers() { a.draw_all(Kind::Clock); }
-            if a.open.is_some() { { let d = a.board_data.lock().unwrap(); a.day.next(d.events(), calendar::now()); a.day.weather = d.weather().clone(); } a.draw_all(Kind::Pill); }
+            if a.open.is_some() { { let d = a.board_data.lock().unwrap(); a.day.next(d.events(), calendar::now()); (a.day.weather, a.day.hours) = (d.weather().clone(), d.hours().to_vec()); } a.draw_all(Kind::Pill); }
             a.draw_board();
         }
         // Programs copy in several steps, so wait until they are done.
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         // Deleting many files says so for each of them.
+        MSG_WALLS => { a.walls.update(&a.canvas); if a.walls.open.is_some() { a.draw_walls(); } }
         MSG_SHOT => clip::collect(&mut a.history),
         MSG_USED => a.read_used(w.0 == 1),
         MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
@@ -3469,6 +3589,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 unsafe extern "system" fn search_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let row = |a: &App| a.searching.and_then(|i| { let (x, y) = local(l, a.bars.get(i)?.scale, SHADE); a.search.row(x, y) });
+    let voice = |l: LPARAM| with(|a| a.searching.and_then(|i| a.bars.get(i)).is_some_and(|b| { let (x, y) = local(l, b.scale, SHADE); inside(&search::VOICE, x, y) })).unwrap_or(false);
     match m {
         WM_KEYDOWN => { with(|a| {
             match VIRTUAL_KEY(w.0 as u16) {
@@ -3486,8 +3607,14 @@ unsafe extern "system" fn search_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
         WM_CHAR if w.0 == 16 => { with(App::pin); } // Ctrl+P
         WM_MOUSEWHEEL => { with(|a| { a.search.wheel(if (w.0 >> 16) as i16 > 0 { -1 } else { 1 }); a.draw_search(); }); }
         WM_CHAR if !matches!(w.0, 9 | 13 | 27) => { with(|a| { a.search.typed(w.0 as u16); a.draw_search(); }); }
-        WM_MOUSEMOVE => { with(|a| if let Some(r) = row(a).filter(|r| *r != a.search.at) { a.search.at = r; a.search.sure = false; a.draw_search(); }); }
-        WM_LBUTTONUP => { with(|a| if let Some(r) = row(a) { a.search.at = r; a.search_go(); }); }
+        WM_MOUSEMOVE => { let v = voice(l); with(|a| {
+            if v != a.search.over { a.search.over = v; a.draw_search(); }
+            if let Some(r) = row(a).filter(|r| *r != a.search.at) { a.search.at = r; a.search.sure = false; a.draw_search(); }
+        }); }
+        WM_LBUTTONUP => {
+            if voice(l) { press(&[VK_LWIN, VK_H]); } // Windows' own voice typing, which writes where the keyboard does
+            else { with(|a| if let Some(r) = row(a) { a.search.at = r; a.search_go(); }); }
+        }
         WM_ACTIVATE if w.0 & 0xFFFF == 0 => { with(App::close_search); }
         _ => return DefWindowProcW(h, m, w, l),
     }
@@ -3549,6 +3676,37 @@ unsafe extern "system" fn board_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     }
     LRESULT(0)
 }
+unsafe extern "system" fn walls_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let hit = |a: &App| a.walls.open.and_then(|i| a.bars.get(i)).map_or(walls::Hit::None, |b| { let (x, y) = local(l, b.scale, SHADE); a.walls.hit(x, y) });
+    match m {
+        WM_KEYDOWN => { with(|a| {
+            let back = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            match VIRTUAL_KEY(w.0 as u16) {
+                VK_ESCAPE => return a.close_walls(),
+                VK_RETURN => { if let Some(h) = a.walls.enter() { return a.use_walls(h) } return a.draw_walls() }
+                VK_TAB => a.walls.step(if back { -1 } else { 1 }, 0),
+                VK_LEFT => a.walls.step(-1, 0),
+                VK_RIGHT => a.walls.step(1, 0),
+                VK_UP => a.walls.step(0, -1),
+                VK_DOWN => a.walls.step(0, 1),
+                VK_NEXT => a.walls.wheel(false),
+                VK_PRIOR => a.walls.wheel(true),
+                _ => return,
+            }
+            a.draw_walls();
+            if let Some(k) = a.walls.key { access::moved(h, k); }
+        }); }
+        WM_CHAR if !matches!(w.0, 9 | 13 | 27) => { with(|a| { a.walls.typed(w.0 as u16); a.draw_walls(); }); }
+        WM_MOUSEWHEEL => { with(|a| { a.walls.wheel((w.0 >> 16) as i16 > 0); a.walls.hover = walls::Hit::None; a.draw_walls(); }); }
+        WM_MOUSEMOVE => { tell_leave(h); with(|a| { let n = hit(a); if n != a.walls.hover { a.walls.hover = n; a.draw_walls(); } }); }
+        WM_MOUSELEAVE => { with(|a| { a.walls.hover = walls::Hit::None; a.draw_walls(); }); }
+        WM_LBUTTONUP => { with(|a| { let n = hit(a); a.use_walls(n) }); }
+        WM_ACTIVATE if w.0 & 0xFFFF == 0 => { with(App::close_walls); }
+        WM_GETOBJECT if l.0 as i32 == windows::Win32::UI::Accessibility::UiaRootObjectId => return access::answer(h, w, l),
+        _ => return DefWindowProcW(h, m, w, l),
+    }
+    LRESULT(0)
+}
 unsafe extern "system" fn setup_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let hit = |a: &App| a.setup_bar().map_or(setup::Hit::None, |b| { let (x, y) = local(l, b.scale, SHADE); a.setup.hit(&a.settings, x, y) });
     let mouse = || { let mut p = POINT::default(); let _ = GetCursorPos(&mut p); p };
@@ -3596,10 +3754,18 @@ unsafe extern "system" fn setup_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     LRESULT(0)
 }
 unsafe extern "system" fn switcher_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let at = |a: &App| local(l, a.bars[a.here()].scale, 0.);
     match m {
+        WM_MOUSEMOVE => { tell_leave(h); with(|a| {
+            let (x, y) = at(a);
+            let over = a.switcher.card_at(x, y).filter(|i| inside(&a.switcher.cross(*i), x, y));
+            if over != a.switcher.over { a.switcher.over = over; a.draw_switcher(false); }
+        }); }
+        WM_MOUSELEAVE => { with(|a| if a.switcher.open && a.switcher.over.take().is_some() { a.draw_switcher(false); }); }
         WM_LBUTTONUP => { with(|a| {
-            let s = a.bars[a.here()].scale;
-            if let Some(i) = a.switcher.card_at((l.0 as i16) as f32 / s, ((l.0 >> 16) as i16) as f32 / s) { a.switcher.at = i; a.end_switch(true); }
+            let (x, y) = at(a);
+            let Some(i) = a.switcher.card_at(x, y) else { return };
+            if inside(&a.switcher.cross(i), x, y) { a.close_window(a.switcher.shown[i].hwnd) } else { a.switcher.at = i; a.end_switch(true); }
         }); }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
@@ -3644,6 +3810,24 @@ unsafe extern "system" fn edge_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     }
     LRESULT(0)
 }
+unsafe extern "system" fn glass_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_MOUSEMOVE => { with(App::draw_loupe); }
+        WM_LBUTTONUP => { with(|a| a.end_picker(true)); }
+        WM_KEYDOWN if w.0 as u16 == VK_RETURN.0 => { with(|a| a.end_picker(true)); }
+        WM_KEYDOWN if w.0 as u16 == VK_ESCAPE.0 => { with(|a| a.end_picker(false)); }
+        // One pixel at a time, which a hand on a mouse cannot do.
+        WM_KEYDOWN => {
+            let (x, y) = match VIRTUAL_KEY(w.0 as u16) { VK_LEFT => (-1, 0), VK_RIGHT => (1, 0), VK_UP => (0, -1), VK_DOWN => (0, 1), _ => return LRESULT(0) };
+            let mut p = POINT::default();
+            if GetCursorPos(&mut p).is_ok() { let _ = SetCursorPos(p.x + x, p.y + y); }
+        }
+        WM_RBUTTONUP => { with(|a| a.end_picker(false)); }
+        WM_ACTIVATE if w.0 & 0xFFFF == 0 => { with(|a| a.end_picker(false)); }
+        _ => return DefWindowProcW(h, m, w, l),
+    }
+    LRESULT(0)
+}
 unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { DefWindowProcW(h, m, w, l) }
 
 fn main() -> Result<()> {
@@ -3669,9 +3853,12 @@ fn main() -> Result<()> {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(control), hInstance: inst.into(), lpszClassName: hub_class, ..Default::default() });
         let hub = CreateWindowExW(Default::default(), hub_class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: inst.into(), lpszClassName: w!("BarGhost"), ..Default::default() });
-        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box), (w!("BarSettings"), setup_box)] {
+        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box), (w!("BarSettings"), setup_box), (w!("BarWallpapers"), walls_box)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst.into(), hCursor: cursor, style: CS_DBLCLKS, lpszClassName: name, ..Default::default() });
         }
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(glass_box), hInstance: inst.into(), hCursor: LoadCursorW(None, IDC_CROSS)?, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), lpszClassName: w!("BarGlass"), ..Default::default() });
+        let glass = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarGlass"), &h("Colour picker"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let loupe = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let search = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSearch"), &h("Search"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let switch = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarSwitcher"), &h("Switch window"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let peek = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("BarPeek"), &h("Previews"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
@@ -3679,6 +3866,7 @@ fn main() -> Result<()> {
         let quick = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarPanel"), &h("Quick controls"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let wide = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarBoard"), &h("Board"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let options = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSettings"), &h("Gumdrop settings"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
+        let gallery = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarWallpapers"), &h("Wallpapers"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         clock::follow(&settings);
@@ -3710,7 +3898,7 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, slide: None, seek: None, turning: false, player: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], called: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), walls: walls::Walls::new(gallery, hub, MSG_WALLS), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, picker: None, glass, loupe, worked: (0, Instant::now()), note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;

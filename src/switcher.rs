@@ -35,9 +35,17 @@ impl Grid {
 
 impl Switcher {
     pub fn new(window: HWND) -> Self { Self { window, open: false, query: String::new(), all: vec![], shown: vec![], at: 0, thumbs: vec![], grid: Default::default(), peek: false, over: None } }
-    /// The previews above an icon: only these windows, nothing to type, and a cross to close each.
+    /// The previews above an icon: only these windows, and nothing to type.
     pub fn peek(window: HWND) -> Self { Self { peek: true, ..Self::new(window) } }
     pub fn show(&mut self, windows: Vec<Window>) { self.shown = windows; self.open = true; self.at = usize::MAX; }
+    /// Leaves out the windows that are gone. True when there were any.
+    pub fn prune(&mut self, there: &[Window]) -> bool {
+        let n = self.shown.len();
+        self.all.retain(|w| there.iter().any(|t| t.hwnd == w.hwnd));
+        self.shown.retain(|w| there.iter().any(|t| t.hwnd == w.hwnd));
+        self.at = self.at.min(self.shown.len().saturating_sub(1));
+        self.shown.len() < n
+    }
     pub fn cross(&self, i: usize) -> Rect { let r = self.grid.card(i); rect(r.right - 30., r.top + 3., 26., 26.) }
     pub fn open(&mut self, back: bool, recent: &[HWND]) {
         self.all = shell::windows();
@@ -49,7 +57,7 @@ impl Switcher {
         self.at = 0;
         self.step(if back { -1 } else { 1 });
     }
-    pub fn close(&mut self) { self.clear(); self.open = false; self.all.clear(); self.shown.clear(); }
+    pub fn close(&mut self) { self.clear(); self.open = false; self.over = None; self.all.clear(); self.shown.clear(); }
     fn clear(&mut self) { for t in self.thumbs.drain(..) { unsafe { let _ = DwmUnregisterThumbnail(t); } } }
     pub fn step(&mut self, by: isize) { if !self.shown.is_empty() { self.at = (self.at as isize + by).rem_euclid(self.shown.len() as isize) as usize; } }
     pub fn typed(&mut self, c: Option<char>) {
@@ -85,11 +93,11 @@ impl Switcher {
                 c.picture(b, rect((r.left + r.right) / 2. - 18., r.top + TITLE + (r.bottom - r.top - TITLE) / 2. - 22., 36., 36.), 0., 0.9)?;
             }
             c.text(&shell::title(w.hwnd), rect(r.left + 32., r.top, r.right - r.left - if self.peek { 66. } else { 40. }, TITLE), Font { size: 12., ..TEXT }, WHITE, 0.95)?;
-            if self.peek {
-                let (r, over) = (self.cross(i), c.motion.to(3, w.hwnd.0 as isize, (self.over == Some(i)) as u8 as f32, crate::motion::TOUCH));
-                c.fill(r, 8., [0.90, 0.25, 0.25], 0.9 * over)?;
-                c.text("\u{E8BB}", r, Font { size: 9., icons: true, centre: true, bold: false }, WHITE, 0.35 + 0.35 * on + 0.3 * over)?;
-            }
+            let (cross, over) = (self.cross(i), c.motion.to(3, w.hwnd.0 as isize, (self.over == Some(i)) as u8 as f32, crate::motion::TOUCH));
+            c.fill(cross, 8., [0.90, 0.25, 0.25], 0.9 * over)?;
+            c.text("\u{E8BB}", cross, Font { size: 9., icons: true, centre: true, bold: false }, WHITE, 0.35 + 0.35 * on + 0.3 * over)?;
+            // The key that goes there. While something is typed, numbers are part of it.
+            if !self.peek && self.query.is_empty() && i < 9 { c.text(&(i + 1).to_string(), rect(cross.left - 14., r.top, 14., TITLE), Font { size: 11., centre: true, bold: true, ..TEXT }, WHITE, 0.45 + 0.35 * on)?; }
         }
         Ok(())
     }

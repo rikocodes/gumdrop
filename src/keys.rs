@@ -31,6 +31,12 @@ pub const MENU: usize = 15;
 pub const CAPS: usize = 16;
 /// A volume key, in LPARAM.
 pub const SOUND: usize = 17;
+/// A number typed while the switcher is up, in LPARAM.
+pub const NUMBER: usize = 18;
+/// Delete, while the switcher is up.
+pub const CLOSE: usize = 19;
+/// The number on a key, also where a keyboard needs Shift for its numbers.
+fn number(vk: VIRTUAL_KEY) -> Option<u16> { match vk.0 { k @ 0x30..=0x39 => Some(k - 0x30), k @ 0x60..=0x69 => Some(k - 0x60), _ => None } }
 /// True while the volume keys are for us.
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 /// What a key means together with Win. The others stay with Windows.
@@ -118,6 +124,8 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
         VK_UP => send(UP, 0),
         VK_DOWN => send(DOWN, 0),
         VK_BACK => send(BACK, 0),
+        VK_DELETE => send(CLOSE, 0),
+        k if number(k).is_some() => send(NUMBER, number(k).unwrap_or(0)),
         VK_RETURN => { SWITCHING.store(false, SeqCst); send(COMMIT, 0) }
         VK_ESCAPE => { SWITCHING.store(false, SeqCst); send(CANCEL, 0) }
         _ => unsafe {
@@ -133,6 +141,7 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn numbers() { assert_eq!((number(VIRTUAL_KEY(0x31)), number(VK_NUMPAD9), number(VK_A)), (Some(1), Some(9), None)); }
     #[test] fn with_the_windows_key() {
         let k = |c: u8, s, t, a| with_win(VIRTUAL_KEY(c as u16), s, t, a);
         assert_eq!((k(b'1', false, false, false), k(b'0', false, false, false)), (Some((PICK, 0)), Some((PICK, 9))));

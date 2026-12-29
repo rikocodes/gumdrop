@@ -22,6 +22,41 @@ pub fn timer(q: &str) -> Option<Duration> {
     (any && (1. ..=86_400.).contains(&secs)).then(|| Duration::from_secs_f64(secs))
 }
 
+/// Every unit: how it is written in the answer, how else it is typed, what it measures, and how many of the smallest it is.
+const UNITS: &[(&str, &str, u8, f64)] = &[
+    ("mm", "millimeter millimeters millimetre millimetres millimetri", 0, 0.001), ("cm", "centimeter centimeters centimetre centimetres centimetri \u{5398}\u{7C73}", 0, 0.01), ("m", "meter meters metre metres metro metri \u{7C73}", 0, 1.),
+    ("km", "kilometer kilometers kilometre kilometres chilometri \u{516C}\u{91CC}", 0, 1000.), ("in", "inch inches pouce pouces pollice pollici \u{82F1}\u{5BF8} \"", 0, 0.0254), ("ft", "foot feet pied pieds piede piedi \u{82F1}\u{5C3A} '", 0, 0.3048),
+    ("yd", "yard yards iarde", 0, 0.9144), ("mi", "mile miles mille milles miglio miglia \u{82F1}\u{91CC}", 0, 1609.344), ("nmi", "", 0, 1852.),
+    ("mg", "", 1, 0.001), ("g", "gram grams gramme grammes grammi \u{514B}", 1, 1.), ("kg", "kilo kilos kilogram kilograms kilogrammes chili \u{516C}\u{65A4}", 1, 1000.), ("t", "ton tons tonne tonnes tonnellate \u{5428}", 1, 1e6),
+    ("oz", "ounce ounces once \u{76CE}\u{53F8}", 1, 28.349523125), ("lb", "lbs pound pounds livre livres libbra libbre \u{78C5}", 1, 453.59237), ("st", "stone", 1, 6350.29318),
+    ("ml", "milliliter milliliters millilitres millilitri", 2, 0.001), ("cl", "", 2, 0.01), ("dl", "", 2, 0.1), ("l", "liter liters litre litres litro litri \u{5347}", 2, 1.), ("tsp", "teaspoon teaspoons", 2, 0.00492892159375), ("tbsp", "tablespoon tablespoons", 2, 0.01478676478125),
+    ("floz", "", 2, 0.0295735295625), ("cup", "cups", 2, 0.2365882365), ("pt", "pint pints", 2, 0.473176473), ("qt", "quart quarts", 2, 0.946352946), ("gal", "gallon gallons galloni \u{52A0}\u{4ED1}", 2, 3.785411784),
+    ("km/h", "kmh kph", 3, 1.), ("mph", "", 3, 1.609344), ("m/s", "", 3, 3.6), ("kn", "knot knots n\u{153}uds nodi", 3, 1.852),
+    ("m\u{B2}", "m2 sqm", 4, 1.), ("km\u{B2}", "km2", 4, 1e6), ("ha", "hectare hectares ettari", 4, 1e4), ("ft\u{B2}", "ft2 sqft", 4, 0.09290304), ("ac", "acre acres acri", 4, 4046.8564224),
+    ("KB", "", 5, 1e3), ("MB", "", 5, 1e6), ("GB", "", 5, 1e9), ("TB", "", 5, 1e12), ("KiB", "", 5, 1024.), ("MiB", "", 5, 1048576.), ("GiB", "", 5, 1073741824.), ("TiB", "", 5, 1099511627776.),
+    ("\u{B0}C", "c celsius \u{6444}\u{6C0F}\u{5EA6}", 9, 0.), ("\u{B0}F", "f fahrenheit \u{534E}\u{6C0F}\u{5EA6}", 9, 0.), ("K", "kelvin", 9, 0.),
+];
+/// "10 km in miles": the answer and its unit. Cups, pints and gallons are the American ones.
+pub fn convert(q: &str) -> Option<(String, &'static str)> {
+    let q = q.trim().to_lowercase();
+    let n = q.find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | '-')))?;
+    let v: f64 = commas(&q[..n]).iter().collect::<String>().parse().ok()?;
+    let w: Vec<&str> = q[n..].split_whitespace().collect();
+    let unit = |t: &str| UNITS.iter().find(|u| u.0.to_lowercase() == t || u.1.split(' ').any(|n| n == t && !t.is_empty()));
+    let (from, to) = match w[..] { [a, b] => (a, b), [a, "in" | "to" | "into" | "en" | "a" | "\u{E0}" | "=" | "\u{7B49}\u{4E8E}" | "\u{6362}\u{6210}", b] => (a, b), _ => return None };
+    let (from, to) = (unit(from)?, unit(to)?);
+    if from.2 != to.2 || from.0 == to.0 { return None }
+    let r = if from.2 == 9 {
+        let kelvin = match from.0 { "K" => v, "\u{B0}C" => v + 273.15, _ => (v - 32.) / 1.8 + 273.15 };
+        match to.0 { "K" => kelvin, "\u{B0}C" => kelvin - 273.15, _ => (kelvin - 273.15) * 1.8 + 32. }
+    } else { v * from.3 / to.3 };
+    // Four figures that count, and never fewer than the whole number.
+    let digits = if r == 0. { 0 } else { (3 - r.abs().log10().floor() as i32).clamp(0, 9) as usize };
+    let s = format!("{r:.digits$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
+    Some((if s == "-0" { "0".into() } else { s }, to.0))
+}
+
 /// "Gym Fri 7am": the title, when it starts (minutes since 1970) and whether it takes the whole day. `now` is the local clock.
 pub fn event(q: &str, now: i64) -> Option<(String, i64, bool)> {
     let q = words::spaced(q);
@@ -107,17 +142,18 @@ fn hour(w: &[String], bare: bool) -> Option<(i64, usize)> {
     (h < 24 && m < 60).then_some((h * 60 + m, n))
 }
 
+/// Without spaces, and with a point before the decimals: "1,200" groups thousands, "1,5" is a decimal comma.
+fn commas(q: &str) -> Vec<char> {
+    let b: Vec<char> = q.chars().collect();
+    b.iter().enumerate().filter_map(|(i, c)| match c {
+        ',' => (b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count() != 3).then_some('.'),
+        c => (!c.is_whitespace()).then_some(*c),
+    }).collect()
+}
 /// The answer, or None when the text is not a complete sum.
 pub fn sum(q: &str) -> Option<String> {
     let q = q.to_lowercase().replace(" of ", " * ").replace(['×', 'x'], "*").replace('÷', "/");
-    let b: Vec<char> = q.chars().collect();
-    let mut s: Vec<char> = vec![];
-    for (i, c) in b.iter().enumerate() {
-        if *c == ',' {
-            // "1,200" groups thousands, "1,5" is a decimal comma.
-            if b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count() != 3 { s.push('.'); }
-        } else if !c.is_whitespace() { s.push(*c) }
-    }
+    let s = commas(&q);
     if !s.iter().skip(1).any(|c| "+-*/^%".contains(*c)) { return None }
     let mut p = Sum { s, i: 0 };
     let v = p.add()?.0;
@@ -165,6 +201,12 @@ impl Sum {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn converts() {
+        for (q, a) in [("10 km in miles", "6.214 mi"), ("10km mi", "6.214 mi"), ("1,5 m to cm", "150 cm"), ("1,200 m in km", "1.2 km"), ("100 c in f", "212 \u{B0}F"), ("32 f to c", "0 \u{B0}C"), ("-40 c f", "-40 \u{B0}F"), ("2 gb in mb", "2000 MB"), ("123456 m in cm", "12345600 cm")] {
+            assert_eq!(convert(q).map(|(n, u)| format!("{n} {u}")).as_deref(), Some(a), "{q}");
+        }
+        for q in ["10 km in kg", "10 km", "km in m", "10 km in km", "10 people in rome", "", "3 in 4"] { assert_eq!(convert(q), None, "{q}"); }
+    }
     #[test] fn sums() {
         for (q, a) in [("18% of 240", "43.2"), ("240 × 18%", "43.2"), ("2+3*4", "14"), ("(2+3)*4", "20"), ("-2^2", "-4"), ("2^-1", "0.5"), ("0.1+0.2", "0.3"),
             ("240 + 10%", "264"), ("1,200/4", "300"), ("1,5*2", "3"), ("10/4", "2.5"), ("3 x 7", "21"), ("5-5", "0"), ("2^40", "1099511627776")] {
