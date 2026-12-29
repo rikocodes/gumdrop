@@ -63,8 +63,8 @@ try {
   Press (($c.Z - 40) * $k) $c.Mid
   Stop-Bar; Start-Bar; Again; $now = Row
   Say "after a restart: $($places), $(Order)" ((Order) -eq ($was.Name -join ' ') -and -not (0..2 | Where-Object { [Math]::Abs($was[$_].A - $now[$_].A) -gt 6 }))
-  # The menu puts them back: Position, then the line that starts with a P.
-  $p = Isle 'Clock'; Point (($p.Z - 40) * $k) $p.Mid; Pump 100; Button 8; Button 16; Pump 500; foreach ($n in 'p', 'p') { [System.Windows.Forms.SendKeys]::SendWait($n); Pump 400 }; Point ($b.Width / 2) 200; Pump 900
+  # The menu puts them back: Position (the first of two that start with a P), then the line that starts with a P.
+  $p = Isle 'Clock'; Point (($p.Z - 40) * $k) $p.Mid; Pump 100; Button 8; Button 16; Pump 500; foreach ($n in 'p', '{RIGHT}', 'p') { [System.Windows.Forms.SendKeys]::SendWait($n); Pump 400 }; Point ($b.Width / 2) 200; Pump 900
   Say "the menu puts them back: $((Saved).places -join ', ')" ((Order) -eq 'Apps Now Clock' -and [Math]::Abs((Isle 'Apps').A - 6) -lt 1.5 -and [Math]::Abs((Isle 'Clock').Z - $home0[2].Z) -lt 1.5)
   Stop-Bar
   # Every order on a small and a big screen, with everything on. Out of the middle the pill leaves more room for the apps.

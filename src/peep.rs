@@ -158,6 +158,7 @@ unsafe fn show(w: HWND, path: String, front: HWND) {
     let _ = ShowWindow(w, SW_SHOWNA);
     if let View::Handler(h) = &new.view { if h.SetWindow(w, &inside).and_then(|_| h.DoPreview()).is_err() { eprintln!("preview: that file cannot be shown"); } let _ = h.SetRect(&inside); }
     SHOWN.set(Some(new));
+    let _ = InvalidateRect(Some(w), None, false); // a preview program can let it paint before its name is known
     OPEN.store(true, SeqCst);
     SetTimer(Some(w), 1, 150, None);
 }
