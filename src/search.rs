@@ -61,7 +61,7 @@ impl Search {
             unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
             let ready = || unsafe { let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0)); };
             if let Ok(a) = installed() { *out.lock().unwrap() = a; ready(); }
-            let r = opened(); // slower, so the apps go first
+            let r = opened(40); // slower, so the apps go first
             *recent.lock().unwrap() = r;
             ready();
         });
@@ -423,14 +423,14 @@ pub fn run(a: &Action) {
     }
 }
 /// The files opened last, from the shortcuts that Windows itself keeps. Those that are gone are left out, and so are folders.
-pub fn opened() -> Vec<String> {
+pub fn opened(most: usize) -> Vec<String> {
     let Ok(dir) = std::fs::read_dir(format!("{}\\Microsoft\\Windows\\Recent", std::env::var("APPDATA").unwrap_or_default())) else { return vec![] };
     let mut all: Vec<_> = dir.flatten().filter(|f| f.path().extension().is_some_and(|e| e == "lnk")).filter_map(|f| Some((f.metadata().ok()?.modified().ok()?, f.path()))).collect();
     all.sort_by(|a, b| b.cmp(a));
     let mut v: Vec<String> = vec![];
     for (_, l) in all.into_iter().take(120) {
         if let Some(p) = target(&l).filter(|p| !v.contains(p) && std::path::Path::new(p).is_file()) { v.push(p); }
-        if v.len() == 40 { break }
+        if v.len() == most { break }
     }
     v
 }
@@ -541,7 +541,7 @@ pub const SETTINGS: &[(&str, &str, &str)] = &[
 mod tests {
     use super::*;
     /// Only counts, so no names of files are printed. cargo test recent_files -- --ignored --nocapture
-    #[test] #[ignore] fn recent_files() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } let t = std::time::Instant::now(); let v = opened(); println!("{} files in {} ms", v.len(), t.elapsed().as_millis()); assert!(v.iter().all(|p| std::path::Path::new(p).is_file())); }
+    #[test] #[ignore] fn recent_files() { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } let t = std::time::Instant::now(); let v = opened(40); println!("{} files in {} ms", v.len(), t.elapsed().as_millis()); assert!(v.iter().all(|p| std::path::Path::new(p).is_file())); }
     #[test] fn ranking() {
         assert_eq!(rank("Discord", "discord"), Some(0));
         assert_eq!(rank("Discord", "dis"), Some(1));

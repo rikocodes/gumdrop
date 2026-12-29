@@ -2556,7 +2556,7 @@ impl App {
         self.close_panel();
         self.board.open = Some(b);
         self.board.today();
-        let _ = self.feed.send(board::Cmd::Open);
+        let _ = self.feed.send(board::Cmd::Open(self.board.one.as_ref().map(|d| d.name.clone())));
         self.fill_board();
         self.arrive(self.board.window, self.board_from(b), 0.34, self.board.pieces(&self.settings), self.bars[b].palette, App::draw_board);
     }

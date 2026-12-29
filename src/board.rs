@@ -155,8 +155,8 @@ impl Data {
         }
     }
 }
-/// `Fact` is an answer to a question of `facts`, and `Again` asks one again now. `Look` asks for the weather once. `Seen` is false while a game covers every screen.
-pub enum Cmd { Open, Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Repos(Vec<Option<Repo>>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card), Fact(String, facts::Put), Again(&'static str) }
+/// `Open` tells which reading a card is about, or None for the whole board. `Fact` is an answer to a question of `facts`, and `Again` asks one again now. `Look` asks for the weather once. `Seen` is false while a game covers every screen.
+pub enum Cmd { Open(Option<String>), Close, Look, Seen(bool), Settings(Settings), Weather(Sky), News(String, Vec<crate::news::Headline>), Repos(Vec<Option<Repo>>), Money(String, Option<f64>), Calendars(Vec<String>, usize), Own(usize, Card), Fact(String, facts::Put), Again(&'static str) }
 pub type Shared = Arc<Mutex<Data>>;
 
 // ---- Where the numbers come from ----
@@ -179,9 +179,10 @@ fn aside(tx: &Sender<Cmd>, f: impl FnOnce() -> Cmd + Send + 'static) {
 }
 const MINUTE: Duration = Duration::from_secs(60);
 const EARLY: i64 = 30; // minutes before a meeting
+const CALM: Duration = Duration::from_secs(4); // a little less than the pause between two looks in the bar
 
 fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, changed: impl Fn(), tell: impl Fn(Note)) {
-    let (mut open, mut files): (bool, Vec<Own>) = (false, vec![]);
+    let (mut open, mut one, mut files): (bool, Option<String>, Vec<Own>) = (false, None, vec![]);
     let mut last: HashMap<String, Instant> = HashMap::new(); // when each source was asked
     let (mut told, mut failed): (HashSet<(i64, String)>, HashSet<String>) = Default::default();
     let (mut cpu, mut net, mut card, mut busy) = (None, None, None, None);
@@ -207,10 +208,10 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
         let got = match wait { Some(w) => match rx.recv_timeout(w) { Ok(c) => Some(c), Err(RecvTimeoutError::Timeout) => None, Err(_) => return }, None => match rx.recv() { Ok(c) => Some(c), Err(_) => return } };
         let tick = got.is_none();
         match got {
-            Some(Cmd::Open) => { open = true; stale = true; (cpu, net) = (None, None); }
+            Some(Cmd::Open(n)) => { (open, one) = (true, n); stale = true; (cpu, net) = (None, None); }
             Some(Cmd::Look) => look = true,
             Some(Cmd::Seen(s)) => { seen = s; (cpu, net) = (None, None); }
-            Some(Cmd::Close) => open = false,
+            Some(Cmd::Close) => (open, one) = (false, None),
             Some(Cmd::Settings(s)) => {
                 if s.city != set.city { last.remove("weather"); let mut d = out.lock().unwrap(); (d.weather, d.sun, d.hours, d.air, d.facts.sky) = Default::default(); }
                 if (&s.news, &s.language) != (&set.news, &set.language) { last.remove("headlines"); out.lock().unwrap().news = None; }
@@ -261,10 +262,12 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             let links = set.calendars.clone();
             aside(&tx, move || { let t: Vec<String> = links.iter().filter_map(|l| if l.contains("://") { get(l).ok() } else { std::fs::read_to_string(l).ok() }.filter(|t| t.contains("BEGIN:VCALENDAR"))).collect(); let n = links.len() - t.len(); Cmd::Calendars(t, n) });
         }
+        // Only the reading that a card is about is asked every two seconds. The others stay as calm as in the bar.
+        let live = |n: &str| one.as_deref() == Some(n);
         let kept = |n: &str| open || seen && set.bar.iter().any(|b| b == n);
         if open || look || news || seen && !set.bar.is_empty() {
             if !set.city.is_empty() && (look || SKY.iter().any(|n| kept(n))) && due("weather", MINUTE * 20) { let c = set.city.clone(); aside(&tx, move || Cmd::Weather(weather(&c).unwrap_or_else(|_| Sky { card: Card { title: c, text: "\u{2014}".into(), note: t("No answer").into() }, ..Default::default() }))); }
-            if open || seen { for n in &set.bar { if let Some((k, every, ask)) = facts::source(n, &set, open) { if due(&k, every) { aside(&tx, move || Cmd::Fact(k, ask())); } } } }
+            if open || seen { for n in &set.bar { if let Some((k, every, ask)) = facts::source(n, &set, live(n)) { if due(&k, every) { aside(&tx, move || Cmd::Fact(k, ask())); } } } }
             // The rate is new once a day. Asking more often only finds it sooner, also after a time without internet.
             if set.bar.iter().any(|b| b == "currencies") && due("currencies", MINUTE * 60) { let (a, b) = pair(&set.money).unwrap_or_else(home_pair); aside(&tx, move || { let r = exchange(&a, &b).ok(); Cmd::Money(format!("{a} {b}"), r) }); }
             for (i, f) in files.iter().enumerate() { if kept(&f.title) && due(&f.key, f.every) { let f = f.clone(); aside(&tx, move || Cmd::Own(i, f.ask())); } }
@@ -272,9 +275,9 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             if set.bar.iter().any(|b| b == "AI limits") && due("AI limits", MINUTE - Duration::from_secs(1)) { let l = crate::limits::all(); out.lock().unwrap().limits = l; }
             if seen && set.bar.iter().any(|b| b == "headlines") && due("headlines", MINUTE * 15) { let f = crate::news::feed(&set.news); aside(&tx, move || { let v = crate::news::read(&f).unwrap_or_default(); Cmd::News(f, v) }); }
             if seen && !set.repos.is_empty() && set.bar.iter().any(|b| b == "github") && due("github", MINUTE * 30) { let all = set.repos.clone(); aside(&tx, move || Cmd::Repos(all.iter().map(|n| github::read(n).ok()).collect())); }
-            if numbers && set.bar.iter().any(|b| b == "busiest apps" || b == "memory apps") { if tick || busy.is_none() { let v = busy.get_or_insert_with(crate::busy::Busy::default).look(); if !v.is_empty() { out.lock().unwrap().busy = v; } } } else { busy = None; }
+            if numbers && set.bar.iter().any(|b| b == "busiest apps" || b == "memory apps") { if busy.is_none() || tick && (live("busiest apps") || live("memory apps") || due("busy", CALM)) { let v = busy.get_or_insert_with(crate::busy::Busy::default).look(); if !v.is_empty() { out.lock().unwrap().busy = v; } } } else { busy = None; }
             // Held only while it is shown.
-            if numbers && kept("graphics card") { if tick { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }
+            if numbers && kept("graphics card") { if tick && (live("graphics card") || due("card", CALM)) { let g = card.get_or_insert_with(crate::graphics::Graphics::new).look(); out.lock().unwrap().graphics = Some(g); } } else { card = None; }
             changed();
         }
         let now = calendar::now();
@@ -717,6 +720,28 @@ fn speed(n: u64) -> String { let k = n as f64 / 1000.; if k >= 1000. { format!("
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What each question to this PC costs: cargo test --release cost_of_questions -- --ignored --nocapture
+    #[test] #[ignore] fn cost_of_questions() {
+        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        let used = || { let mut n = 0u64; unsafe { let _ = windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(windows::Win32::System::Threading::GetCurrentThread(), &mut n); } n };
+        let (t, c) = (Instant::now(), used());
+        while t.elapsed().as_millis() < 200 {}
+        let ghz = (used() - c) as f64 / t.elapsed().as_nanos() as f64;
+        let cost = |name: &str, times: u32, f: &mut dyn FnMut()| { f(); let (t, c) = (Instant::now(), used()); for _ in 0..times { f(); } println!("{name:>16}: {:8.3} ms of processor, {:8.3} ms to wait", (used() - c) as f64 / ghz / 1e6 / times as f64, t.elapsed().as_secs_f64() * 1e3 / times as f64); };
+        let s = Settings::default();
+        for n in ["drives", "power plan", "connection", "recent files", "downloads", "notes"] { cost(n, 10, &mut || { let _ = (facts::source(n, &s, true).unwrap().2)(); }); }
+        let (mut d, mut cpu, mut net) = (Data::default(), None, None);
+        cost("numbers", 50, &mut || measure(&mut d, &mut cpu, &mut net, false));
+        cost("with network", 50, &mut || measure(&mut d, &mut cpu, &mut net, true));
+        let mut b = crate::busy::Busy::default();
+        cost("busiest apps", 20, &mut || { b.look(); });
+        let mut g = crate::graphics::Graphics::new();
+        cost("graphics card", 20, &mut || { g.look(); });
+        cost("AI limits", 10, &mut || { crate::limits::all(); });
+        cost("open windows", 20, &mut || { crate::shell::windows(); });
+        cost("all in words", 20, &mut || for k in BRIEF { let _ = d.brief(k.0); });
+        cost("a copy", 100, &mut || { let _ = std::hint::black_box(d.clone()); });
+    }
     #[test] fn own_widget() {
         let v = JsonValue::Parse(h!(r#"{"n": 12.345, "items": [{"name": "a"}, {"name": "b"}], "ok": true}"#)).unwrap();
         assert_eq!(fill("{n} of {items.1.name} {ok} {nope.x} {", &v), "12.35 of b true ? {");

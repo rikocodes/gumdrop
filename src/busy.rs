@@ -11,7 +11,7 @@ type Process = (u32, String, u64, u64);
 pub struct Busy { last: Option<(Instant, HashMap<u32, u64>)>, names: HashMap<String, String> }
 
 fn processes() -> Vec<Process> {
-    let (mut b, mut n) = (vec![0u64; 64 << 10], 0u32); // u64, so what Windows writes there is aligned
+    let (mut b, mut n) = (vec![0u64; 256 << 10], 0u32); // u64, so what Windows writes there is aligned. Two megabytes, so Windows need not be asked twice, and what it leaves empty costs nothing
     loop {
         let r = unsafe { NtQuerySystemInformation(SystemProcessInformation, b.as_mut_ptr() as _, (b.len() * 8) as u32, &mut n) };
         if r == STATUS_INFO_LENGTH_MISMATCH && b.len() < 8 << 20 { b.resize(n as usize / 8 * 5 / 4 + 1024, 0); continue }
