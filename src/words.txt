@@ -651,27 +651,4 @@ colour picker | 取色器 | contagocce | pipette
 Copies the colour of any point on the screen | 复制屏幕上任意一点的颜色 | Copia il colore di qualsiasi punto dello schermo | Copie la couleur de n’importe quel point de l’écran
 10 km in miles | 10 km = mi | 10 km in miglia | 10 km en miles
 Lengths, weights, volumes, speeds and temperatures | 长度、重量、体积、速度和温度 | Lunghezze, pesi, volumi, velocità e temperature | Longueurs, poids, volumes, vitesses et températures
-Wallpapers | 壁纸 | Sfondi | Fonds d’écran
-wallpapers | 壁纸 | sfondi | fonds d’écran
-Thousands of free pictures for your desktop | 数千张免费桌面图片 | Migliaia di immagini gratuite per il desktop | Des milliers d’images gratuites pour votre bureau
-Search pictures | 搜索图片 | Cerca immagini | Chercher des images
-Surprise me | 随机一张 | Sorprendimi | Surprenez-moi
-Put the old one back | 换回原来的壁纸 | Rimetti quello di prima | Remettre l’ancien
-Looking for pictures… | 正在查找图片… | Ricerca delle immagini… | Recherche d’images…
-Getting the picture… | 正在获取图片… | Scarico l’immagine… | Téléchargement de l’image…
-Free pictures from Wikimedia Commons | 来自维基共享资源的免费图片 | Immagini gratuite da Wikimedia Commons | Images gratuites de Wikimedia Commons
-Unknown author | 作者未知 | Autore sconosciuto | Auteur inconnu
-On your desktop: {} | 当前壁纸：{} | Sul desktop: {} | Sur votre bureau : {}
-The picture library does not answer. Try again in a moment | 图片库没有响应，请稍后再试 | La raccolta di immagini non risponde. Riprova tra poco | La bibliothèque d’images ne répond pas. Réessayez dans un instant
-No pictures found. English words find the most | 未找到图片。使用英文词能找到最多 | Nessuna immagine trovata. Le parole inglesi trovano di più | Aucune image trouvée. Les mots anglais en trouvent le plus
-That picture could not be fetched. Try again or pick another | 无法获取该图片。请重试或另选一张 | Impossibile scaricare l’immagine. Riprova o scegline un’altra | Impossible de télécharger cette image. Réessayez ou choisissez-en une autre
-The old wallpaper is not there any more | 原来的壁纸已不存在 | Lo sfondo di prima non c’è più | L’ancien fond d’écran n’existe plus
-Landscapes | 风景 | Paesaggi | Paysages
-Mountains | 山 | Montagne | Montagnes
-Cities | 城市 | Città | Villes
-Buildings | 建筑 | Edifici | Bâtiments
-Flowers | 花 | Fiori | Fleurs
-Birds | 鸟 | Uccelli | Oiseaux
-Evening | 黄昏 | Sera | Soir
-Space | 太空 | Spazio | Espace
 Case | 充电盒 | Custodia | Boîtier

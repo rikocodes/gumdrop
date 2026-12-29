@@ -1,8 +1,8 @@
-﻿# What came with the version after 0.9.0: the keys of Alt+Tab, text in the pill, both sides of earbuds, the converter, the new readings, the colour picker and the wallpaper browser. Uses the real mouse and keys and hangs other wallpapers, so only in the sandbox: sandbox.ps1 -Run step38 -Net. About three minutes.
+﻿# What came with the version after 0.9.0: the keys of Alt+Tab, text in the pill, both sides of earbuds, the converter, the new readings and the colour picker. Uses the real mouse and keys, so only in the sandbox: sandbox.ps1 -Run step38 -Net. About a minute.
 param([string]$Exe = "$PSScriptRoot\..\target\release\gumdrop.exe", [string]$Out = "$PSScriptRoot\..\target\snap")
-if ($env:USERNAME -ne 'WDAGUtilityAccount') { 'FAIL it changes the wallpaper, run this in the sandbox'; exit 1 }
+if ($env:USERNAME -ne 'WDAGUtilityAccount') { 'FAIL it closes browsers, run this in the sandbox'; exit 1 }
 . "$PSScriptRoot\real.ps1" -Exe $Exe -Out $Out
-Add-Type 'using System;using System.Runtime.InteropServices;using System.Text;public class W{[StructLayout(LayoutKind.Sequential)]struct C{public IntPtr d;public int n;public IntPtr p;}[DllImport("user32.dll")]static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,ref C l);public static void Say(IntPtr h,int what,string s){var b=Encoding.UTF8.GetBytes(s);var c=new C{d=(IntPtr)what,n=b.Length,p=Marshal.AllocHGlobal(b.Length)};Marshal.Copy(b,0,c.p,b.Length);SendMessageW(h,0x4A,IntPtr.Zero,ref c);Marshal.FreeHGlobal(c.p);}[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern bool SystemParametersInfoW(uint a,uint n,StringBuilder s,uint f);public static string Paper(){var s=new StringBuilder(500);SystemParametersInfoW(0x73,500,s,0);return s.ToString();}[DllImport("user32.dll")]public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);public static void Down(byte k){keybd_event(k,0,0,UIntPtr.Zero);}public static void Up(byte k){keybd_event(k,0,2,UIntPtr.Zero);}}'
+Add-Type 'using System;using System.Runtime.InteropServices;using System.Text;public class W{[StructLayout(LayoutKind.Sequential)]struct C{public IntPtr d;public int n;public IntPtr p;}[DllImport("user32.dll")]static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,ref C l);public static void Say(IntPtr h,int what,string s){var b=Encoding.UTF8.GetBytes(s);var c=new C{d=(IntPtr)what,n=b.Length,p=Marshal.AllocHGlobal(b.Length)};Marshal.Copy(b,0,c.p,b.Length);SendMessageW(h,0x4A,IntPtr.Zero,ref c);Marshal.FreeHGlobal(c.p);}[DllImport("user32.dll")]public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);public static void Down(byte k){keybd_event(k,0,0,UIntPtr.Zero);}public static void Up(byte k){keybd_event(k,0,2,UIntPtr.Zero);}}'
 function Open($class) { $w = Window $class; $w -and [N]::IsWindowVisible($w) }
 function Click-On($h, $like) {
   $p = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition) | Where-Object { $like -is [int] -or $_.Current.Name -like $like } | Select-Object -First 1 -Skip $(if ($like -is [int]) { $like } else { 0 })
@@ -47,15 +47,7 @@ try {
   [System.Windows.Forms.Clipboard]::SetText('else'); Put 300 250; Ask 'colour picker'; Check { 'the picker opens' } { Open 'BarGlass' }; Put 301 250; Pump 200; Area 'picker' 150 100 500 400; [K]::Mouse(2); Pump 40; [K]::Mouse(4); Pump 300
   Check { "a click copies the colour: $(Clip)" } { (Clip) -eq '#12ABCD' }; Say 'and the screens are free again' (-not (Open 'BarGlass')); Area 'picked' 0 ($b.Height - 80) $b.Width 80
   Ask 'colour picker'; [void](Until 3 { Open 'BarGlass' }); [K]::Tap(27); Check { 'Esc leaves it' } { -not (Open 'BarGlass') }; Say 'without copying' ((Clip) -eq '#12ABCD'); $f.Close()
-  # ---- Wallpapers ----
-  $was = [W]::Paper(); "     before: $was"; Ask 'wallpapers'; $w = Window 'BarWallpapers'; Say 'the browser opens' (Open 'BarWallpapers'); $pics = { @((Parts $w) -match "$([char]0x2022)").Count }
-  Check { "a page of pictures: $(& $pics)" } { (& $pics) -eq 12 } 70; Pump 5000; Shot 'walls' $w 12
-  Point $w 100 200; Pump 200; Shot 'walls-hover' $w 12; Press $w 100 200; Check { "a click hangs one: $([W]::Paper())" } { [W]::Paper() -like '*wallpapers\now-*' } 40
-  Check { "who made it is shown: $((Parts $w) -like 'On your desktop*')" } { @((Parts $w) -like 'On your desktop*').Count }; $first = [W]::Paper(); Area 'walls-hung' 0 0 $b.Width $b.Height
-  Click-On $w 'Surprise me'; Check { "another by surprise: $([W]::Paper())" } { [W]::Paper() -ne $first -and [W]::Paper() -like '*now-*' } 70; Pump 500; Say 'only the last one is kept' (@(Get-ChildItem "$box\wallpapers\now-*.*" -Exclude now.txt).Count -eq 1)
-  Click-On $w 'Put the old one back'; Check { "the old one is back: $([W]::Paper())" } { [W]::Paper() -eq $was -or [W]::Paper() -like '*wallpapers\old-*' -or [W]::Paper() -like '*\TranscodedWallpaper' } 10; Check { 'and there is no way back to offer' } { -not @((Parts $w) -like 'Put the old*').Count }; Area 'walls-back' 0 0 $b.Width $b.Height
-  [System.Windows.Forms.SendKeys]::SendWait('lighthouse'); [K]::Tap(13); Pump 1500; Check { "words find some: $(& $pics)" } { (& $pics) -ge 4 } 70; Pump 4000; Shot 'walls-search' $w 12
-  [K]::Tap(27); Check { 'Esc closes it' } { -not (Open 'BarWallpapers') }; Say 'the bar still runs' (-not $bar.HasExited)
+  Say 'the bar still runs' (-not $bar.HasExited)
   Stop-Bar
   # ---- Earbuds, told to a second bar as in step31 ----
   $bar = Start-Process $Exe -ArgumentList '--beside' -PassThru; Pump 2500; $pill = Island 'Now' $b; [W]::Say([N]::Of($bar.Id, 'BarBeside', '')[0], 2, "$([char]0xE7F6)|My earbuds|64|70|64|38"); Pump 2200; Shot 'earbuds-sides' $pill 10; $r = [N]::Rect($pill); Say 'the card of earbuds opens' ($r.B - $r.T -gt 90)

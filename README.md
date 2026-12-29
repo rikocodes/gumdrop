@@ -76,7 +76,6 @@ Press the Win key and type. Over a fullscreen game or video it brings the whole 
 - Text and pictures you copied before, with `clip`
 - `keep awake` and `mute the microphone`
 - `colour picker` copies the colour of any point on the screen
-- `wallpapers` opens thousands of free pictures for your desktop, with who made each one, a surprise, and a way back to the old one
 - The microphone in the box starts the voice typing of Windows
 - Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
 - Type `?` to see every command
@@ -218,7 +217,7 @@ The bar goes online only for these:
 - The artist, title and length of the playing song go to [LRCLIB](https://lrclib.net) to find its lyrics.
 - The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather and the air quality.
 - If you show headlines, they are fetched from the BBC, ANSA or franceinfo, by your language, or from the feed you typed.
-- While the wallpaper browser is open, the pictures and what you search there come from [Wikimedia Commons](https://commons.wikimedia.org). The voice typing of Windows sends what you say to Microsoft.
+- The voice typing of Windows sends what you say to Microsoft.
 - If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
 - GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.

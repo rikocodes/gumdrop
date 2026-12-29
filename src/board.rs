@@ -348,7 +348,7 @@ fn air(lat: f64, long: f64) -> Result<Air> {
     Ok(Air { index: o.GetNamedNumber(h!("european_aqi"))?, parts: ["pm2_5", "pm10", "ozone", "nitrogen_dioxide"].map(|k| store::number(&o, k)) })
 }
 /// The start of a text that may be too long for the bar.
-pub fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
+fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
 fn gigabytes(n: u64) -> String { if gb(n) < 1. { f("{} MB of memory", &[&(n >> 20)]) } else { f("{} GB of memory", &[&format!("{:.1}", gb(n))]) } }
 /// The names the European Environment Agency gives its steps.
 pub const AIR: [&str; 6] = ["Good", "Fair", "Moderate", "Poor", "Very poor", "Extremely poor"];

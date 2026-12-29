@@ -22,7 +22,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
     Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Walls, Choose(usize), Awake(Option<i64>), Microphone, Colour,
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -160,7 +160,6 @@ impl Search {
         if let (Some(muted), Some(r)) = (self.mic, rank(t("Mute the microphone"), &q).or_else(|| rank("Mute the microphone", &q)).or_else(|| rank(t("Unmute the microphone"), &q))) {
             hits.push((r * 2, glyph(if muted { t("Unmute the microphone") } else { t("Mute the microphone") }.into(), t("In every app"), Action::Microphone, if muted { "\u{E720}" } else { MUTED })));
         }
-        hits.extend(rank(t("Wallpapers"), &q).map(|r| (r * 2, glyph(t("Wallpapers").into(), t("Thousands of free pictures for your desktop"), Action::Walls, "\u{E91B}"))));
         hits.extend(rank(t("Colour picker"), &q).or_else(|| rank("Color picker", &q)).map(|r| (r * 2, glyph(t("Colour picker").into(), t("Copies the colour of any point on the screen"), Action::Colour, "\u{EF3C}"))));
         hits.extend(self.spaces.iter().filter_map(|n| Some((rank(n, &q)? * 2, glyph(f("Open {}", &[&n]), t("Workspace"), Action::OpenSpace(n.clone()), "\u{E737}")))));
         hits.sort_by_key(|h| (h.0, h.1.title.chars().count()));
@@ -337,7 +336,6 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E736}"),
-    ("wallpapers", "Thousands of free pictures for your desktop", "wallpapers", "\u{E91B}"),
     ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
     ("10 km in miles", "Lengths, weights, volumes, speeds and temperatures", "", "\u{E8EF}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("currency EUR USD", "Keeps an exchange rate next to the clock", "currency ", "\u{E8AB}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),

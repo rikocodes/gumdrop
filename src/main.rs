@@ -45,7 +45,6 @@ mod airpods;
 mod busy;
 mod news;
 mod picker;
-mod walls;
 mod stash;
 mod status;
 mod store;
@@ -129,7 +128,6 @@ const MSG_REEL: u32 = WM_APP + 12;
 const MSG_UPDATE: u32 = WM_APP + 13;
 const MSG_QUIT: u32 = WM_APP + 14; // from setup, which knows this number
 const MSG_BIN: u32 = WM_APP + 17; // something in the Recycle Bin changed
-const MSG_WALLS: u32 = WM_APP + 19; // the wallpaper browser has something new
 const MSG_BINNED: u32 = WM_APP + 18; // and what is in it now
 const FOCUS: u64 = 25 * 60; // seconds
 const CODE: f32 = 45.; // seconds a login code stays
@@ -192,7 +190,6 @@ struct App {
     setup: setup::Setup, system: look::System, picture: Option<(ID2D1Bitmap, bool)>, worn: Worn, raw: Option<(String, image::Image)>, picked: Arc<std::sync::Mutex<Option<(Ask, std::path::PathBuf, std::io::Result<Option<store::Settings>>)>>>, reel: Vec<(Rc<image::Image>, u32)>, turn: usize, shown: usize, wound: Arc<std::sync::Mutex<Vec<Wound>>>, // your picture in the pill, which file it is and whether for dark words, one that was just chosen, and the frames of a moving one: which comes next, which one shows, and those that were just read
     settings: store::Settings, board: board::Board, feed: std::sync::mpsc::Sender<board::Cmd>, board_data: board::Shared, history: Vec<clip::Copied>,
     pressed: (HWND, Hit), drag: Option<Drag>, slide: Option<Slide>, seek: Option<f32>, turning: bool, player: Option<mixer::Voice>, gone: Vec<(isize, String, HMONITOR)>, names: RefCell<HashMap<String, String>>, signs: HashMap<isize, tray::Sign>, badges: HashMap<isize, ID2D1Bitmap>, arriving: Option<Scene>, leaving: Option<Scene>, ghost: HWND,
-    walls: walls::Walls,
     /// While a colour is picked: what the screens showed, the window over them, and the loupe.
     picker: Option<picker::Picker>, glass: HWND, loupe: HWND,
     /// Minutes at the PC since the last break, and when they were counted.
@@ -611,7 +608,7 @@ impl App {
     }
     /// Something of this bar is open, or has the keyboard.
     fn in_use(&self, b: usize) -> bool {
-        self.busy || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some() || self.walls.open.is_some() || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here
+        self.busy || self.panel.open == Some(b) || self.board.open == Some(b) || self.searching == Some(b) || self.setup.open.is_some() || self.peek.open || self.drag.is_some() || self.slide.is_some() || self.drop_here
             || self.day.typing.is_some() || self.keyed.is_some_and(|k| self.bars[b].islands.contains(&k.0))
     }
     /// The Windows key brings a bar over a fullscreen window too, until nothing of it is in use.
@@ -1157,7 +1154,6 @@ impl App {
             else if w == self.board.window { self.move_board(&what); }
             else if w == self.search.window { self.draw_search(); }
             else if w == self.setup.window { self.draw_setup(); }
-            else if w == self.walls.window { self.draw_walls(); }
             else if w == self.switcher.window && self.switcher.open { self.draw_switcher(false); }
             else if w == self.peek.window && self.peek.open { self.draw_peek(false); }
         }
@@ -1210,7 +1206,7 @@ impl App {
         if let Some(mut a) = self.arriving.take() {
             a.k = (a.k + dt / a.seconds).min(1.);
             if a.k >= 1. {
-                if a.window == self.panel.window { self.draw_panel(); } else if a.window == self.board.window { self.draw_board(); } else if a.window == self.setup.window { self.draw_setup(); } else if a.window == self.walls.window { self.draw_walls(); } else { self.draw_search(); }
+                if a.window == self.panel.window { self.draw_panel(); } else if a.window == self.board.window { self.draw_board(); } else if a.window == self.setup.window { self.draw_setup(); } else { self.draw_search(); }
             } else {
                 let out = self.edge.out();
                 let k = motion::ease_out(a.k);
@@ -1237,7 +1233,7 @@ impl App {
             a.k -= dt / a.seconds;
             if a.k <= 0. {
                 unsafe { let _ = ShowWindow(self.ghost, SW_HIDE); }
-                if self.panel.open.is_none() && self.board.open.is_none() && self.searching.is_none() && self.setup.open.is_none() && self.walls.open.is_none() && !self.switcher.open && !self.peek.open { let _ = self.canvas.resize(self.small.0, self.small.1); }
+                if self.panel.open.is_none() && self.board.open.is_none() && self.searching.is_none() && self.setup.open.is_none() && !self.switcher.open && !self.peek.open { let _ = self.canvas.resize(self.small.0, self.small.1); }
             } else {
                 let (w, h) = ((a.at.right - a.at.left) as f32 / a.scale, (a.at.bottom - a.at.top) as f32 / a.scale);
                 let r = self.canvas.paint(self.ghost, a.at, 0., a.scale, |c| { c.moved(motion::mix(0.96, 1., a.k), a.from, (0., 0.), a.k, |c| { c.piece(&a.shot, rect(0., 0., w, h), 0., a.scale); c.panes(&a.panes, 0.) }); Ok(()) });
@@ -1697,11 +1693,6 @@ impl App {
                 v
             }
         }
-    }
-    fn wall_parts(&self) -> Vec<access::Part> {
-        let (mut w, s) = (RECT::default(), self.walls.open.and_then(|b| self.bars.get(b)).map_or(1., |b| b.scale));
-        unsafe { let _ = GetWindowRect(self.walls.window, &mut w); }
-        self.walls.parts().into_iter().map(|(_, name, r)| access::Part { name, at: pixels(w, s, rect(r.left + SHADE, r.top + SHADE, r.right - r.left, r.bottom - r.top)) }).collect()
     }
     fn setup_parts(&self) -> Vec<access::Part> {
         let (mut w, s) = (RECT::default(), self.setup_bar().map_or(1., |b| b.scale));
@@ -2772,7 +2763,7 @@ impl App {
     fn speak(&mut self) {
         if !words::follow(&self.settings) { return }
         self.canvas.forget_fonts();
-        for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings")), (self.walls.window, h("Wallpapers"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
+        for (w, name) in [(self.search.window, h("Search")), (self.switcher.window, h("Switch window")), (self.panel.window, h("Quick controls")), (self.board.window, h("Board")), (self.setup.window, h("Gumdrop settings"))] { unsafe { let _ = SetWindowTextW(w, &name); } }
         let _ = self.build();
         self.read_numbers();
     }
@@ -2796,36 +2787,6 @@ impl App {
         self.leave(self.setup.window, (setup::WIDTH / 2., ht / 2.), App::draw_setup);
         self.setup.close();
         self.arm_away();
-    }
-    fn open_walls(&mut self) {
-        if self.bars.is_empty() { return }
-        if self.walls.open.is_some() { return focus(self.walls.window) }
-        let b = self.here();
-        self.walls.show(b);
-        let pal = self.bars[b].palette;
-        self.arrive(self.walls.window, (walls::WIDTH / 2., walls::HEIGHT / 2.), 0.24, vec![rect(0., 0., walls::WIDTH, walls::HEIGHT)], pal, App::draw_walls);
-    }
-    fn close_walls(&mut self) {
-        if self.walls.open.is_none() { return }
-        self.leave(self.walls.window, (walls::WIDTH / 2., walls::HEIGHT / 2.), App::draw_walls);
-        self.walls.close();
-        self.arm_away();
-    }
-    fn draw_walls(&mut self) {
-        if self.busy(self.walls.window) { return }
-        let Some(b) = self.walls.open.and_then(|i| self.bars.get(i)) else { return };
-        let (s, area, pal) = (b.scale, b.area, b.palette);
-        self.canvas.motion.window = self.walls.window.0 as isize;
-        let (w, h) = ((walls::WIDTH * s) as i32, (walls::HEIGHT * s) as i32);
-        let (x, y) = ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2);
-        let p = &self.walls;
-        if let Err(e) = self.canvas.paint(p.window, RECT { left: x, top: y, right: x + w, bottom: y + h }, SHADE, s, |c| p.draw(c, pal)) { eprintln!("wallpapers: {e}"); }
-        self.animate();
-    }
-    fn use_walls(&mut self, hit: walls::Hit) {
-        if hit == walls::Hit::Close { return self.close_walls() }
-        if let Some(page) = self.walls.use_it(hit) { self.close_walls(); return search::run(&search::Action::Open(page)) }
-        self.draw_walls();
     }
     /// The bar whose colours and size it has. That screen may have lost its bar since.
     fn setup_bar(&self) -> Option<&Bar> { self.bars.get(self.setup.open?).or(self.bars.first()) }
@@ -3053,7 +3014,6 @@ impl App {
             search::Action::DeleteSpace(n) => { self.settings.spaces.retain(|s| s.name != *n); self.saved(); }
             search::Action::OpenSpace(n) => self.open_space(n),
             search::Action::Setup => self.open_setup(),
-            search::Action::Walls => self.open_walls(),
             search::Action::Choose(i) => self.choose(*i),
             search::Action::Awake(m) => self.keep_awake(*m),
             search::Action::Colour => unsafe { SetTimer(Some(self.control), TIMER_PICK, 350, None); },
@@ -3194,9 +3154,9 @@ fn pixels(area: RECT, s: f32, r: Rect) -> RECT {
     RECT { left: l, top: t, right: l + ((r.right - r.left) * s).round() as i32, bottom: t + ((r.bottom - r.top) * s).round() as i32 }
 }
 /// For screen readers. Nothing when the bar is in the middle of something.
-pub fn parts(h: HWND) -> Vec<access::Part> { with(|a| if h == a.setup.window { a.setup_parts() } else if h == a.walls.window { a.wall_parts() } else { a.stops(h).into_iter().map(|(_, name, r)| access::Part { name, at: a.on_desktop(h, r) }).collect() }).unwrap_or_default() }
-pub fn focused(h: HWND) -> Option<usize> { with(|a| if h == a.setup.window { a.setup.key } else if h == a.walls.window { a.walls.key } else { a.keyed.filter(|k| k.0 == h).map(|k| k.1) }).flatten() }
-pub fn use_part(h: HWND, n: usize, click: bool) { with(|a| { if h == a.setup.window { a.setup.key_to(&a.settings, n); if let (true, Some(p)) = (click, a.setup.parts(&a.settings).get(n)) { a.use_setup(p.0) } return a.draw_setup() } if h == a.walls.window { a.walls.key = Some(n); if let (true, Some(p)) = (click, a.walls.parts().get(n)) { return a.use_walls(p.0) } return a.draw_walls() } allow(); if !click { a.key_to(h, n) } else if let Some(s) = a.stops(h).get(n) { a.use_stop(h, s.0) } }); }
+pub fn parts(h: HWND) -> Vec<access::Part> { with(|a| if h == a.setup.window { a.setup_parts() } else { a.stops(h).into_iter().map(|(_, name, r)| access::Part { name, at: a.on_desktop(h, r) }).collect() }).unwrap_or_default() }
+pub fn focused(h: HWND) -> Option<usize> { with(|a| if h == a.setup.window { a.setup.key } else { a.keyed.filter(|k| k.0 == h).map(|k| k.1) }).flatten() }
+pub fn use_part(h: HWND, n: usize, click: bool) { with(|a| { if h == a.setup.window { a.setup.key_to(&a.settings, n); if let (true, Some(p)) = (click, a.setup.parts(&a.settings).get(n)) { a.use_setup(p.0) } return a.draw_setup() } allow(); if !click { a.key_to(h, n) } else if let Some(s) = a.stops(h).get(n) { a.use_stop(h, s.0) } }); }
 /// Windows only lets the program with the latest input change the front window, so send an empty one first.
 fn allow() { unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32); } }
 fn focus(h: HWND) { allow(); unsafe { let _ = SetForegroundWindow(h); } }
@@ -3362,7 +3322,6 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
         add(own, 38, words::t("Notes"));
         if let Some(o) = &*update::NEW.lock().unwrap() { let _ = AppendMenuW(own, MF_STRING, 59, &HSTRING::from(f("Update to Gumdrop {}", &[&o.version]))); }
         add(own, 18, words::t("Settings"));
-        add(own, 90, words::t("Wallpapers"));
         add(own, 2, words::t("Quit and bring back the Windows taskbar"));
         let _ = SetForegroundWindow(h); // without this the menu stays open when you click elsewhere
         let pick = meanwhile(|| TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, h, None));
@@ -3395,7 +3354,6 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| a.keep_icon(icons[n as usize - TRAY].0.clone())); }
             (2, _) => PostQuitMessage(0),
             (18, _) => { with(App::open_setup); }
-            (90, _) => { with(App::open_walls); }
             (38, _) => { with(App::open_notes); }
             (59, _) => { with(App::update); }
             (58, _) => { with(|a| a.place_home(at)); }
@@ -3549,7 +3507,6 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CLIPBOARDUPDATE => { SetTimer(Some(h), TIMER_CLIP, 80, None); }
         WM_POWERBROADCAST => a.draw_all(Kind::Clock),
         // Deleting many files says so for each of them.
-        MSG_WALLS => { a.walls.update(&a.canvas); if a.walls.open.is_some() { a.draw_walls(); } }
         MSG_SHOT => clip::collect(&mut a.history),
         MSG_USED => a.read_used(w.0 == 1),
         MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
@@ -3672,37 +3629,6 @@ unsafe extern "system" fn board_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         WM_MOUSELEAVE => { with(|a| { a.board.hover = board::Hit::None; a.draw_board(); }); }
         WM_LBUTTONUP | WM_RBUTTONUP => { with(|a| { let n = hit(a); a.use_board(n, m == WM_RBUTTONUP) }); }
         WM_ACTIVATE if w.0 & 0xFFFF == 0 => { with(App::close_board); }
-        _ => return DefWindowProcW(h, m, w, l),
-    }
-    LRESULT(0)
-}
-unsafe extern "system" fn walls_box(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let hit = |a: &App| a.walls.open.and_then(|i| a.bars.get(i)).map_or(walls::Hit::None, |b| { let (x, y) = local(l, b.scale, SHADE); a.walls.hit(x, y) });
-    match m {
-        WM_KEYDOWN => { with(|a| {
-            let back = GetKeyState(VK_SHIFT.0 as i32) < 0;
-            match VIRTUAL_KEY(w.0 as u16) {
-                VK_ESCAPE => return a.close_walls(),
-                VK_RETURN => { if let Some(h) = a.walls.enter() { return a.use_walls(h) } return a.draw_walls() }
-                VK_TAB => a.walls.step(if back { -1 } else { 1 }, 0),
-                VK_LEFT => a.walls.step(-1, 0),
-                VK_RIGHT => a.walls.step(1, 0),
-                VK_UP => a.walls.step(0, -1),
-                VK_DOWN => a.walls.step(0, 1),
-                VK_NEXT => a.walls.wheel(false),
-                VK_PRIOR => a.walls.wheel(true),
-                _ => return,
-            }
-            a.draw_walls();
-            if let Some(k) = a.walls.key { access::moved(h, k); }
-        }); }
-        WM_CHAR if !matches!(w.0, 9 | 13 | 27) => { with(|a| { a.walls.typed(w.0 as u16); a.draw_walls(); }); }
-        WM_MOUSEWHEEL => { with(|a| { a.walls.wheel((w.0 >> 16) as i16 > 0); a.walls.hover = walls::Hit::None; a.draw_walls(); }); }
-        WM_MOUSEMOVE => { tell_leave(h); with(|a| { let n = hit(a); if n != a.walls.hover { a.walls.hover = n; a.draw_walls(); } }); }
-        WM_MOUSELEAVE => { with(|a| { a.walls.hover = walls::Hit::None; a.draw_walls(); }); }
-        WM_LBUTTONUP => { with(|a| { let n = hit(a); a.use_walls(n) }); }
-        WM_ACTIVATE if w.0 & 0xFFFF == 0 => { with(App::close_walls); }
-        WM_GETOBJECT if l.0 as i32 == windows::Win32::UI::Accessibility::UiaRootObjectId => return access::answer(h, w, l),
         _ => return DefWindowProcW(h, m, w, l),
     }
     LRESULT(0)
@@ -3853,7 +3779,7 @@ fn main() -> Result<()> {
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(control), hInstance: inst.into(), lpszClassName: hub_class, ..Default::default() });
         let hub = CreateWindowExW(Default::default(), hub_class, None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: inst.into(), lpszClassName: w!("BarGhost"), ..Default::default() });
-        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box), (w!("BarSettings"), setup_box), (w!("BarWallpapers"), walls_box)] {
+        for (name, f) in [(w!("BarSearch"), search_box as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT), (w!("BarSwitcher"), switcher_box), (w!("BarPeek"), peek_box), (w!("BarEdge"), edge_box), (w!("BarPanel"), panel_box), (w!("BarBoard"), board_box), (w!("BarSettings"), setup_box)] {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(f), hInstance: inst.into(), hCursor: cursor, style: CS_DBLCLKS, lpszClassName: name, ..Default::default() });
         }
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(glass_box), hInstance: inst.into(), hCursor: LoadCursorW(None, IDC_CROSS)?, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), lpszClassName: w!("BarGlass"), ..Default::default() });
@@ -3866,7 +3792,6 @@ fn main() -> Result<()> {
         let quick = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarPanel"), &h("Quick controls"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let wide = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarBoard"), &h("Board"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let options = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarSettings"), &h("Gumdrop settings"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
-        let gallery = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("BarWallpapers"), &h("Wallpapers"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let ghost = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("BarGhost"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
         let mut settings = store::load();
         clock::follow(&settings);
@@ -3898,7 +3823,7 @@ fn main() -> Result<()> {
             small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, slide: None, seek: None, turning: false, player: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], called: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
-            setup: setup::Setup::new(options), walls: walls::Walls::new(gallery, hub, MSG_WALLS), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, picker: None, glass, loupe, worked: (0, Instant::now()), note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
+            setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, picker: None, glass, loupe, worked: (0, Instant::now()), note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
             shell_hook: RegisterWindowMessageW(w!("SHELLHOOK")), taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")) };
         app.canvas.look = app.settings.look.on(app.system);
         app.build()?;
