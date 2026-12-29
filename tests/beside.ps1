@@ -25,7 +25,7 @@ public class N {
   /// Every window of a program that shows, and where it is.
   public static string Look(int pid) { var s = new StringBuilder(); EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); RECT r; if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r)) s.Append(h).Append(' ').Append(r.L).Append(' ').Append(r.T).Append(' ').Append(r.R).Append(' ').Append(r.B).Append(';'); return true; }, IntPtr.Zero); return s.ToString(); }
   /// Without the shadow around it.
-  public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); string n = Class(h); int e = (int)Math.Round((n == "BarIsland" ? 6 : n == "BarPanel" || n == "BarBoard" || n == "BarSearch" || n == "BarList" || n == "BarSettings" ? 22 : 0) * GetDpiForWindow(h) / 96.0); r.L += e; r.T += e; r.R -= e; r.B -= e; return r; }
+  public static RECT Rect(IntPtr h) { RECT r; GetWindowRect(h, out r); string n = Class(h); int e = (int)Math.Round((n == "BarIsland" ? 6 : n == "BarPanel" || n == "BarBoard" || n == "BarSearch" || n == "BarList" || n == "BarSettings" || n == "BarWallpapers" ? 22 : 0) * GetDpiForWindow(h) / 96.0); r.L += e; r.T += e; r.R -= e; r.B -= e; return r; }
   public static int Edge(IntPtr h) { RECT r; GetWindowRect(h, out r); return Rect(h).L - r.L; }
   public static void Send(IntPtr h, uint m, int w, int x, int y) { PostMessageW(h, m, (IntPtr)w, (IntPtr)((y << 16) | (x & 0xFFFF))); }
 }

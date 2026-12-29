@@ -83,6 +83,12 @@ mod tests {
         let v = b.look();
         assert!(v.len() == 6 && v.iter().any(|a| a.cpu > 0.) && v.iter().all(|a| a.cpu <= 1.05 && a.memory > 0 && !a.name.is_empty()), "{v:?}");
         let me = processes().into_iter().find(|p| p.0 == std::process::id()).unwrap();
+        // The loop above kept one processor busy, or a little less when others wanted it too.
+        let mut s = SYSTEM_INFO::default();
+        unsafe { GetSystemInfo(&mut s); }
+
+        let part = v.iter().map(|a| a.cpu).fold(0., f32::max) * s.dwNumberOfProcessors as f32;
+        assert!(part > 0.5, "{part} {v:?}");
         assert!(me.2 > 1_000_000 && me.3 > 1 << 20, "{me:?}"); // a tenth of a second and a megabyte at least
     }
 }

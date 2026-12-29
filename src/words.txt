@@ -629,6 +629,7 @@ Very poor | 很差 | Molto scarsa | Très mauvaise
 Extremely poor | 极差 | Pessima | Extrêmement mauvaise
 Busiest apps | 最繁忙的应用 | App più attive | Applis les plus actives
 Processor and memory | 处理器和内存 | Processore e memoria | Processeur et mémoire
+{} MB of memory | {} MB 内存 | {} MB di memoria | {} Mo de mémoire
 {} GB of memory | {} GB 内存 | {} GB di memoria | {} Go de mémoire
 Headlines | 新闻 | Notizie | Actualités
 Show the headlines of this feed | 显示此订阅源的新闻 | Mostra le notizie di questo feed | Afficher les titres de ce flux

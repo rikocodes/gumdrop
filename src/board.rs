@@ -37,7 +37,7 @@ pub struct Data {
 /// The cards that also fit in the bar, by the name the settings use, with their sign.
 pub const BRIEF: [(&str, &str); 20] = [("processor", "\u{EEA1}"), ("graphics card", "\u{E950}"), ("memory", "\u{EEA0}"), ("disk", "\u{EDA2}"), ("network", "\u{E896}"), ("weather", ""), ("date", "\u{E787}"), ("world clock", "\u{E774}"), ("battery", "\u{EBA7}"), ("screen time", "\u{E916}"), ("AI limits", "\u{E99A}"),
     ("devices", "\u{E702}"), ("currencies", "\u{E8AB}"), ("next event", "\u{E8BF}"), ("to-dos", "\u{E73A}"), ("sun", "\u{E706}"),
-    ("air quality", "\u{EB42}"), ("busiest apps", "\u{E9D9}"), ("headlines", "\u{E900}"), ("breaks", crate::panel::CUP)];
+    ("air quality", "\u{EB42}"), ("busiest apps", "\u{E9D9}"), ("headlines", "\u{E736}"), ("breaks", crate::panel::CUP)];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static (&'static str, &'static str))> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
 /// Its name on the screen. The names above are for the settings file.
@@ -328,11 +328,11 @@ fn weather(city: &str) -> Result<Sky> {
     let o = JsonObject::Parse(&get(&format!("https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=2",
         store::number(p, "latitude"), store::number(p, "longitude")))?.into())?;
     let (now, day) = (o.GetNamedObject(h!("current"))?, o.GetNamedObject(h!("daily"))?);
-    let of = |k| store::list(&day, k).first().and_then(|v| v.GetNumber().ok()).unwrap_or_default().round();
+    let of = |k| store::list(&day, k).first().and_then(|v| v.GetNumber().ok()).unwrap_or_default().round() + 0.; // or it could say -0
     let (icon, words) = sky(store::number(&now, "weather_code") as u32, store::number(&now, "is_day") != 0.);
     let mut sun: Vec<(i64, bool)> = [("sunrise", true), ("sunset", false)].iter().flat_map(|(k, up)| store::list(&day, k).into_iter().filter_map(|v| Some((moment(&v.GetString().ok()?.to_string())?, *up)))).collect();
     sun.sort();
-    Ok(Sky { sun, hours: next_hours(&o).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round()), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
+    Ok(Sky { sun, hours: next_hours(&o).unwrap_or_default(), air: air(store::number(p, "latitude"), store::number(p, "longitude")).ok(), card: Card { title: store::text(p, "name"), text: format!("{icon} {}\u{B0}", store::number(&now, "temperature_2m").round() + 0.), note: f("{}, {}\u{B0} to {}\u{B0}", &[&words, &of("temperature_2m_min"), &of("temperature_2m_max")]) } })
 }
 /// The four hours that start after now, by the clock of that city.
 fn next_hours(o: &JsonObject) -> Result<Vec<Hour>> {
@@ -349,7 +349,7 @@ fn air(lat: f64, long: f64) -> Result<Air> {
 }
 /// The start of a text that may be too long for the bar.
 pub fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
-fn gigabytes(n: u64) -> String { f("{} GB of memory", &[&format!("{:.1}", gb(n))]) }
+fn gigabytes(n: u64) -> String { if gb(n) < 1. { f("{} MB of memory", &[&(n >> 20)]) } else { f("{} GB of memory", &[&format!("{:.1}", gb(n))]) } }
 /// The names the European Environment Agency gives its steps.
 pub const AIR: [&str; 6] = ["Good", "Fair", "Moderate", "Poor", "Very poor", "Extremely poor"];
 fn clean(index: f64) -> &'static str { AIR[(index / 20.).clamp(0., 5.) as usize] }

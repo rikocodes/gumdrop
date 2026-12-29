@@ -87,7 +87,8 @@ pub fn copy(t: &str) {
         let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, t.len() * 2) else { return };
         std::ptr::copy_nonoverlapping(t.as_ptr(), GlobalLock(m) as *mut u16, t.len());
         let _ = GlobalUnlock(m);
-        if OpenClipboard(None).is_ok() { let _ = EmptyClipboard(); let _ = SetClipboardData(TEXT_FORMAT, Some(HANDLE(m.0))); let _ = CloseClipboard(); }
+        // Another program may be reading it just now, which takes only a moment.
+        if (0..10).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(5)); false }) { let _ = EmptyClipboard(); let _ = SetClipboardData(TEXT_FORMAT, Some(HANDLE(m.0))); let _ = CloseClipboard(); }
     }
 }
 /// The outer error means another program is holding the clipboard.

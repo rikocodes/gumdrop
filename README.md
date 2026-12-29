@@ -41,7 +41,8 @@ It shows what is happening now. Rest on it and it opens.
 - The app you just closed. Click to open it again, without the work you did not save
 - The volume, Caps Lock and a laptop's brightness when they change, and Bluetooth devices that come or go. The volume keys show it here instead of in Windows' own box
 - Your week, your next event half an hour before it starts, and your to-dos when they are due
-- Files you drop on it, kept until you need them
+- Files, text and codes you drop on it, kept until you need them. A click copies a text
+- The weather of the next four hours, once you choose a city
 
 </td>
 </tr>
@@ -55,6 +56,7 @@ Click the clock for the rest of your day.
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
 - In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
+- Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), and a reminder to take a break
 - [Your own widgets](examples/widgets/README.md)
 
 </td>
@@ -69,10 +71,13 @@ Click the clock for the rest of your day.
 Press the Win key and type. Over a fullscreen game or video it brings the whole bar back too, until you are done.
 
 - Apps, files and settings
-- Sums, timers and the web
+- Sums, timers and the web, and units such as `10 km in miles`
 - To-dos with a time, such as `todo pay rent friday 9am`
 - Text and pictures you copied before, with `clip`
 - `keep awake` and `mute the microphone`
+- `colour picker` copies the colour of any point on the screen
+- `wallpapers` opens thousands of free pictures for your desktop, with who made each one, a surprise, and a way back to the old one
+- The microphone in the box starts the voice typing of Windows
 - Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
 - Type `?` to see every command
 
@@ -100,7 +105,7 @@ Open the quick controls and click the arrow beside the volume.
 | :-- | :-- |
 | **Apps** | Badges, progress and live previews. Hold a pinned app over another to make a folder, and right-click the folder to name it. Apps without room in the bar are behind a number, where a cross closes them. Right-click any app for recent files, a new window, to give it an icon of your own, or to close it. A browser with several profiles can have a button for each. The Recycle Bin can sit at the end, and takes the files you drop on it. The far corner shows the desktop. |
 | **Quick controls** | Sound with a volume mixer for each app, brightness, Wi-Fi, Bluetooth and tray icons. **Keep awake** stops the PC from sleeping, for an hour or until you turn it off. Airplane mode, night light, casting and accessibility open their page in Windows. |
-| **Bluetooth devices** | When earbuds connect, the pill shows a 3D pair that turns, with the battery. Move the mouse over it to turn it yourself. Other devices show their name and battery. |
+| **Bluetooth devices** | When earbuds connect, the pill shows a 3D pair that turns, with the battery. AirPods and some Beats show the left one, the right one and the case apart. Move the mouse over it to turn it yourself. Other devices show their name and battery. |
 | **Keyboard language** | Next to the clock when you have more than one. Click it to switch. |
 | **Accessibility** | Arrows, Enter and Escape work in the bar, and screen readers can read it. |
 | **Coding agents** | Claude Code and Codex can tell the pill when they finish or need you. |
@@ -153,7 +158,7 @@ The bar itself can change too:
 | Keys | What they do |
 | :-- | :-- |
 | <kbd>Win</kbd> | Search |
-| <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows |
+| <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows. <kbd>1</kbd> to <kbd>9</kbd> goes straight to one, and <kbd>Del</kbd> closes the chosen one |
 | <kbd>Win</kbd> + <kbd>1</kbd> to <kbd>0</kbd> | Open or switch to that app |
 | <kbd>Win</kbd> + <kbd>T</kbd> | Go to your apps |
 | <kbd>Win</kbd> + <kbd>B</kbd> | Go to the clock |
@@ -211,7 +216,9 @@ Settings are one readable file, `%APPDATA%\Gumdrop\settings.json`. Copied text s
 The bar goes online only for these:
 
 - The artist, title and length of the playing song go to [LRCLIB](https://lrclib.net) to find its lyrics.
-- The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather.
+- The city you choose goes to [Open-Meteo](https://open-meteo.com) for the weather and the air quality.
+- If you show headlines, they are fetched from the BBC, ANSA or franceinfo, by your language, or from the feed you typed.
+- While the wallpaper browser is open, the pictures and what you search there come from [Wikimedia Commons](https://commons.wikimedia.org). The voice typing of Windows sends what you say to Microsoft.
 - If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
 - GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.

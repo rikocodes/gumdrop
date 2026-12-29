@@ -3558,7 +3558,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         // Now, and not in the hook, because there the key has not changed anything yet.
         MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { t("Caps Lock is on") } else { t("Caps Lock is off") }.into(), "\u{E752}"),
         MSG_KEY if w.0 == keys::SOUND => match VIRTUAL_KEY(l.0 as u16) { VK_VOLUME_MUTE => a.use_panel(panel::Hit::Mute), k => a.louder(k == VK_VOLUME_UP) },
-        MSG_KEY if w.0 >= keys::PICK => a.shortcut(w.0, l.0 as usize),
+        MSG_KEY if (keys::PICK..=keys::MENU).contains(&w.0) => a.shortcut(w.0, l.0 as usize),
         MSG_KEY if w.0 == keys::LANGUAGE => a.arm_language(),
         MSG_KEY => a.switch(w.0, l.0 as u16),
         MSG_FOUND => if a.searching.is_some() { a.search.update(); a.draw_search(); },

@@ -210,9 +210,9 @@ impl Search {
             if c.eq_ignore_ascii_case("off") { v.push(row(t("Turn the weather off").into(), "", Action::Weather(String::new()), "\u{E753}")); }
             else { v.push(row(f("Show the weather for {}", &[&c]), t("Sends the city to Open-Meteo.com"), Action::Weather(c.into()), "\u{E753}")); }
         } else if let Some(l) = after(&q, "headlines").filter(|t| !t.is_empty()) {
-            v.push(if l.starts_with("https://") { row(t("Show the headlines of this feed").into(), l, Action::News(l.into()), "\u{E900}") }
-                else if l.eq_ignore_ascii_case("off") { row(t("Back to the usual headlines").into(), "", Action::News(String::new()), "\u{E900}") }
-                else { row(t("Paste the address of a news feed").into(), t("RSS or Atom, starting with https://"), Action::Nothing, "\u{E900}") });
+            v.push(if l.starts_with("https://") { row(t("Show the headlines of this feed").into(), l, Action::News(l.into()), "\u{E736}") }
+                else if l.eq_ignore_ascii_case("off") { row(t("Back to the usual headlines").into(), "", Action::News(String::new()), "\u{E736}") }
+                else { row(t("Paste the address of a news feed").into(), t("RSS or Atom, starting with https://"), Action::Nothing, "\u{E736}") });
         } else if let Some(m) = after(&q, "currency").or(after(&q, "currencies")) {
             v.push(match board::pair(m) {
                 Some((a, b)) => row(f("Show {} in {}", &[&a, &b]), t("Asks Frankfurter.dev for the daily rate"), Action::Money(format!("{a} {b}")), "\u{E8AB}"),
@@ -336,7 +336,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
-    ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E900}"),
+    ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E736}"),
     ("wallpapers", "Thousands of free pictures for your desktop", "wallpapers", "\u{E91B}"),
     ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
     ("10 km in miles", "Lengths, weights, volumes, speeds and temperatures", "", "\u{E8EF}"),

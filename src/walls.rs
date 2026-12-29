@@ -159,7 +159,7 @@ impl Walls {
                     c.fill(*r, 10., WHITE, 0.08 + over / 2.)?;
                     c.text("\u{E721}", rect(r.left + 10., r.top, 20., 34.), Font { size: 13., icons: true, ..TEXT }, pal.accent, 1.)?;
                     let at = rect(r.left + 36., r.top, r.right - r.left - 46., 34.);
-                    if self.query.is_empty() { c.text(t("Search pictures"), at, TEXT, WHITE, 0.5)?; }
+                    if self.query.is_empty() { c.text(t("Search pictures"), rect(at.left + 6., at.top, at.right - at.left - 6., 34.), TEXT, WHITE, 0.5)?; }
                     // The end is what you are typing, so that is what stays in sight.
                     let wide = c.width(&self.query, TEXT);
                     let room = at.right - at.left - 4.;
@@ -298,6 +298,7 @@ fn any() -> Result<Pic> {
 
 // ---- The desktop ----
 /// Where the picture on the desktop is, with who made it, and what hung there before.
+fn stamp() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) }
 fn folder() -> PathBuf { store::home().join("wallpapers") }
 fn hung() -> Option<Pic> {
     let t = std::fs::read_to_string(folder().join("now.txt")).ok()?;
@@ -310,7 +311,7 @@ fn hang(p: &Pic) -> Result<()> {
     let dir = folder();
     std::fs::create_dir_all(&dir)?;
     // Another name each time, or Windows would think it is the same picture.
-    let to = dir.join(format!("now-{}.{kind}", crate::calendar::now()));
+    let to = dir.join(format!("now-{}.{kind}", stamp()));
     std::fs::write(&to, b)?;
     unsafe {
         let d: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL)?;
@@ -338,7 +339,7 @@ unsafe fn remember(d: &IDesktopWallpaper, dir: &Path) -> Result<()> {
             let screen = said(d.GetMonitorDevicePathAt(i));
             let p = said(d.GetWallpaper(&HSTRING::from(screen.as_str())));
             if ours(&p) { if list.exists() { return Ok(()) } continue }
-            let copy = dir.join(format!("old-{}-{i}.{}", crate::calendar::now(), Path::new(&p).extension().map_or("jpg".into(), |e| e.to_string_lossy())));
+            let copy = dir.join(format!("old-{}-{i}.{}", stamp(), Path::new(&p).extension().map_or("jpg".into(), |e| e.to_string_lossy())));
             let kept = !p.is_empty() && std::fs::copy(&p, &copy).is_ok();
             lines.push(format!("{screen}\t{p}\t{}", if kept { copy.display().to_string() } else { String::new() }));
         }
@@ -392,6 +393,21 @@ mod tests {
         assert_eq!(p.big, ["https://t/thumb/a.jpg/3840px-a.jpg", "https://u/a.jpg", "https://t/thumb/a.jpg/1920px-a.jpg"]);
         assert_eq!(read(&page(1920, 1080, "image/jpeg")).unwrap().big, ["https://u/a.jpg"]);
         assert!(read(&page(1600, 900, "image/jpeg")).is_none() && read(&page(3000, 4000, "image/jpeg")).is_none() && read(&page(5000, 3000, "image/svg+xml")).is_none());
+    }
+    /// Saves pictures of it in every language: cargo test wall_pictures -- --ignored
+    #[test] #[ignore] fn wall_pictures() {
+        let (mut c, was) = (Canvas::new(1400, 1000).unwrap(), crate::words::lang());
+        c.hold = true;
+        let mut w = Walls::new(HWND::default(), HWND::default(), 0);
+        *w.state.lock().unwrap() = State { old: true, hung: Some(Pic { name: "A lake".into(), by: "Ann".into(), licence: "CC BY 4.0".into(), ..Default::default() }), pics: vec![Pic::default(); 12], ..Default::default() };
+        w.hover = Hit::Kind(3);
+        for l in 0..4 {
+            crate::words::set(l);
+            c.motion = Default::default();
+            c.paint(HWND::default(), RECT { left: 0, top: 0, right: (WIDTH * 1.5) as i32, bottom: (HEIGHT * 1.5) as i32 }, crate::SHADE, 1.5, |c| w.draw(c, Palette::default())).unwrap();
+            c.save(&format!("target\\snap\\walls-{l}.bmp"));
+        }
+        crate::words::set(was);
     }
     #[test] fn shuffles_all() { let v: Vec<String> = (0..50).map(|n| n.to_string()).collect(); let mut s = shuffle(v.clone()); assert_ne!(s, v); s.sort_by_key(|n| n.parse::<u32>().unwrap()); assert_eq!(s, v); }
     /// Asks the real library, and hangs nothing: cargo test wikimedia -- --ignored
