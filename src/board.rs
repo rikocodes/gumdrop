@@ -347,7 +347,9 @@ pub fn send(url: &str, head: Option<&str>, body: Option<&str>) -> Result<(u32, V
         let ask = open(WinHttpOpenRequest(server.0, if body.is_some() { w!("POST") } else { w!("GET") }, &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         if head.is_some() { WinHttpSetOption(Some(ask.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()))?; }
         let (head, size) = (head.map(|h| h.encode_utf16().collect::<Vec<u16>>()), body.map_or(0, |b| b.len() as u32));
-        WinHttpSendRequest(ask.0, head.as_deref(), body.map(|b| b.as_ptr() as _), size, size, 0)?;
+        let go = || WinHttpSendRequest(ask.0, head.as_deref(), body.map(|b| b.as_ptr() as _), size, size, 0);
+        // The first question about a name sometimes finds nothing, and the next one does. Nothing was sent then, so it is safe to try again.
+        if let Err(e) = go() { if e.code() != windows::core::HRESULT::from_win32(12007) { return Err(e) } std::thread::sleep(std::time::Duration::from_millis(500)); go()?; }
         WinHttpReceiveResponse(ask.0, std::ptr::null_mut())?;
         let (mut status, mut n) = (0u32, 4);
         WinHttpQueryHeaders(ask.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut status as *mut _ as _), &mut n, std::ptr::null_mut())?;

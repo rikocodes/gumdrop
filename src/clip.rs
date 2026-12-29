@@ -107,7 +107,8 @@ fn text() -> Option<String> {
         s
     }
 }
-pub fn paste() -> Option<String> { open(text).ok().flatten() }
+/// Another program may still have a look at what was just copied, so this tries for a moment.
+pub fn paste() -> Option<String> { (0..10).find_map(|n| { if n > 0 { std::thread::sleep(std::time::Duration::from_millis(20)); } open(text).ok() }).flatten() }
 /// Password managers mark their copies with these names.
 fn secret() -> bool {
     unsafe {

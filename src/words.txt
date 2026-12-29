@@ -945,3 +945,4 @@ stock AAPL | 股票 AAPL | azione AAPL | action AAPL
 Keeps the price of a share next to the clock | 在时钟旁显示股票价格 | Tiene il prezzo di un’azione accanto all’orologio | Garde le prix d’une action à côté de l’horloge
 youtube @YouTube | youtube @YouTube | youtube @YouTube | youtube @YouTube
 Keeps the subscribers of a channel next to the clock | 在时钟旁显示频道的订阅者数 | Tiene gli iscritti di un canale accanto all’orologio | Garde les abonnés d’une chaîne à côté de l’horloge
+Not every shop answered | 并非所有店铺都有回应 | Non tutti i negozi hanno risposto | Toutes les boutiques n’ont pas répondu

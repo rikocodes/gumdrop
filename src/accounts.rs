@@ -216,9 +216,9 @@ fn together(got: &[(&'static str, Answer<Report>)]) -> Report {
     for v in [&mut day, &mut week] { v.sort_by_key(|s| std::cmp::Reverse(s.1)); }
     let shops = got.iter().map(|(n, r)| match r { Ok(r) => Row { note: f("{} in 7 days", &[&several(&r.week)]), ..Row::new(t(board::label(n)), several(&r.today)) }, Err(e) => Row { note: said(*e).into(), ..Row::new(t(board::label(n)), "\u{2014}") } });
     let missing = SHOPS.iter().filter(|n| !got.iter().any(|g| g.0 == **n)).map(|n| Row { act: Some(Act::Run(Action::Bar(n))), ..Row::new(f("Add {}\u{2026}", &[&t(board::label(n))]), "") });
-    let some = !got.is_empty();
-    Report { text: if some { day.first().map_or("0".into(), money) } else { "\u{2014}".into() }, more: if some { t("Sales today, of all your shops").into() } else { t("Add a shop first").into() }, note: if some { String::new() } else { t("Each shop is a widget with a key of its own").into() },
-        rows: some.then(|| [Row::new(t("Today"), several(&day)), Row::new(t("Last 7 days"), several(&week))]).into_iter().flatten().chain(shops).chain(missing).collect(), today: day, week, ..Default::default() }
+    let (some, heard) = (!got.is_empty(), got.iter().filter(|g| g.1.is_ok()).count());
+    Report { text: if heard > 0 { day.first().map_or("0".into(), money) } else { "\u{2014}".into() }, more: if !some { t("Add a shop first") } else if heard < got.len() { t("Not every shop answered") } else { t("Sales today, of all your shops") }.into(), note: if some { String::new() } else { t("Each shop is a widget with a key of its own").into() },
+        rows: (heard > 0).then(|| [Row::new(t("Today"), several(&day)), Row::new(t("Last 7 days"), several(&week))]).into_iter().flatten().chain(shops).chain(missing).collect(), today: day, week, ..Default::default() }
 }
 
 // ---- Shares and visitors ----
@@ -394,6 +394,8 @@ mod tests {
         assert_eq!((none.text.as_str(), none.past.len(), row(&none.rows[0]).1), ("0", 0, "0"));
         let s = together(&[("stripe", Ok(takings(d, &c, false))), ("dodo payments", Ok(takings(d, &y, false))), ("polar", Err(Trouble::Refused))]);
         assert_eq!((s.text.as_str(), s.rows.len(), row(&s.rows[2]), row(&s.rows[4]).1), ("19.00 USD", 7, ("Stripe", "15.00 USD", "15.00 USD in 7 days"), "\u{2014}"));
+        let none = together(&[("polar", Err(Trouble::Refused))]);
+        assert_eq!((none.text.as_str(), none.more.as_str(), none.rows.len(), s.more.as_str()), ("\u{2014}", "Not every shop answered", 5, "Not every shop answered"));
         assert_eq!((together(&[]).text.as_str(), together(&[]).rows.len()), ("\u{2014}", 5));
     }
     #[test] fn reads_the_others() {
