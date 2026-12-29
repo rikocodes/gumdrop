@@ -12,7 +12,7 @@ const TICK: u32 = 1; const HOVER: u32 = 2;
 
 /// What a click on a line does. `Run` is anything the search can do too, and a countdown goes away with a right click.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { Open(String), Breaks(u32), Run(Action), Plan(u128), Output(String), Bright(f32), Mute, Pomodoro, Countdown(usize), Empty, Alerts, Key(&'static str), Forget(&'static str) }
+pub enum Act { Open(String), Breaks(u32), Run(Action), Plan(u128), Output(String), Bright(f32), Mute, Pomodoro, Countdown(usize), Habit(usize), Water(i32), Speed, Empty, Alerts, Key(&'static str), Forget(&'static str) }
 /// A line: what it is, how much, more about it below, and how full it is. A to-do has its place in the list, and whether it is done.
 /// A link has the width of the card for its name, on two lines if it needs them.
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -44,7 +44,7 @@ impl Details {
         let ([note, part, past, ..], small) = (self.tops(), Font { size: 12., ..TEXT });
         c.plate(rect(0., 0., WIDTH, self.height()), 24., crate::SHADE, pal)?;
         c.text(&self.title, rect(PAD, 12., ROOM, 20.), Font { bold: true, ..TEXT }, WHITE, 0.8)?;
-        if matches!(hover, board::Hit::Todo(_)) || matches!(hover, board::Hit::Line(i) if matches!(self.rows.get(i).map(|r| &r.act), Some(Some(Act::Countdown(_))))) { let s = t("Right-click removes"); let w = c.width(s, small); c.text(s, rect(WIDTH - PAD - w, 12., w + 4., 20.), small, WHITE, 0.6)?; }
+        if matches!(hover, board::Hit::Todo(_)) || matches!(hover, board::Hit::Line(i) if matches!(self.rows.get(i).map(|r| &r.act), Some(Some(Act::Countdown(_) | Act::Habit(_))))) { let s = t("Right-click removes"); let w = c.width(s, small); c.text(s, rect(WIDTH - PAD - w, 12., w + 4., 20.), small, WHITE, 0.6)?; }
         c.text(&self.big, rect(PAD, 34., ROOM, 32.), Font { size: 22., bold: true, ..TEXT }, WHITE, 1.)?;
         c.text(&self.note, rect(PAD, note, ROOM, 18.), small, WHITE, 0.65)?;
         let bar = |c: &mut Canvas, y: f32, k: f32| { c.fill(rect(PAD, y, ROOM, 5.), 2.5, WHITE, 0.15)?; c.fill(rect(PAD, y, (ROOM * k.clamp(0., 1.)).max(5.), 5.), 2.5, if k > 0.9 && !CALM.contains(&self.name.as_str()) { crate::AMBER } else { pal.accent }, 1.) };

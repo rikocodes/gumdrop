@@ -18,12 +18,22 @@ pub struct Outside { pub feels: f64, pub damp: f64, pub wind: f64, pub from: f64
 pub struct Link { name: String, wireless: bool, bars: Option<u8>, speed: u64, address: String }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Quake { size: f64, place: String, at: i64, link: String }
+/// A game: its name, the price or worth, more about it, and where to get it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer { name: String, price: String, more: String, link: String }
+/// `sure` when the minute is known, and not only the day.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch { at: i64, sure: bool, rocket: String, what: String }
+/// How fast this PC downloads, in bits a second.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum Speed { #[default] New, Busy, Lost, Known(f64) }
 /// None is what was not asked yet, and an empty list is no answer.
 #[derive(Clone, Default)]
 pub struct Facts {
     pub sky: Option<Outside>, drives: Vec<(String, u64, u64)>, plans: (Vec<(u128, String)>, u128), link: Option<Link>, address: Option<String>, pings: Vec<Option<u32>>, holidays: Option<Vec<(i64, String)>>,
     recent: Option<Vec<String>>, downloads: Option<Vec<String>>, notes: Vec<String>, hacker: Option<Vec<Headline>>, past: Option<Vec<Headline>>, quakes: Option<Vec<Quake>>,
     pub accounts: accounts::Reports, read: Option<Vec<Headline>>, up: Option<Vec<(&'static str, &'static str, Option<u8>)>>,
+    games: Option<Vec<Offer>>, deals: Option<Vec<Offer>>, launches: Option<Vec<Launch>>, speed: Speed,
     pub releases: Option<Vec<(String, String, String)>>, pub sites: Option<Vec<(String, Option<u32>)>>,
 }
 /// Puts an answer in its place. False when there was none, so it is asked again before long.
@@ -40,7 +50,7 @@ pub fn source(name: &str, s: &Settings, open: bool) -> Option<(String, Duration,
         "power plan" => ask!(live(MINUTE), plans(), |f: &mut Facts, v| { f.plans = v; true }),
         // What they say is put into words when it comes, so another language asks again.
         _ if accounts::known(name) => {
-            let (n, list) = (name.to_string(), match name { "stocks" => s.stocks.clone(), "youtube" => s.channels.clone(), _ => vec![] });
+            let (n, list) = (name.to_string(), match name { "stocks" => s.stocks.clone(), "youtube" => s.channels.clone(), "gmail" => s.mail.clone(), "football" => s.clubs.clone(), _ => vec![] });
             let id = format!("{name} {} {}", words::lang(), list.join(" "));
             let (_, every, get) = ask!(if name == "youtube" { hour } else { MINUTE * 5 }, (accounts::report(&n, &list), n), |f: &mut Facts, (v, n)| accounts::put(&mut f.accounts, n, v));
             (id, every, get)
@@ -61,6 +71,9 @@ pub fn source(name: &str, s: &Settings, open: bool) -> Option<(String, Duration,
             let (_, every, get) = ask!(hour * 24, past(m, d).unwrap_or_default(), |f: &mut Facts, v| list(&mut f.past, v));
             (format!("{name} {m} {d} {}", words::lang()), every, get)
         }
+        "free games" => ask!(hour * 3, given(), |f: &mut Facts, v: Result<Vec<Offer>>| list(&mut f.games, v.unwrap_or_default())),
+        "game deals" => ask!(hour * 12, deals(), |f: &mut Facts, v: Result<Vec<Offer>>| list(&mut f.deals, v.unwrap_or_default())),
+        "launches" => ask!(hour, launches(), |f: &mut Facts, v: Result<Vec<Launch>>| list(&mut f.launches, v.unwrap_or_default())),
         "releases" if !s.repos.is_empty() => { let all = s.repos.clone(); let (_, every, get) = ask!(hour, all.iter().filter_map(|n| release(n).ok()).collect(), |f: &mut Facts, v| list(&mut f.releases, v)); (format!("{name} {}", s.repos.join(" ")), every, get) }
         "websites" if !s.sites.is_empty() => { let all = s.sites.clone(); let (_, every, get) = ask!(MINUTE * 5, all.into_iter().map(|u| { let ms = answers(&u); (u, ms) }).collect(), |f: &mut Facts, v| { f.sites = Some(v); true }); (format!("{name} {}", s.sites.join(" ")), every, get) }
         _ => return None,
@@ -177,6 +190,52 @@ const SERVICES: [(&str, &str); 8] = [("GitHub", "www.githubstatus.com"), ("Cloud
 /// From 0, all is well, to 3, it is down. None without an answer.
 fn health(host: &str) -> Option<u8> { ill(&board::get(&format!("https://{host}/api/v2/status.json")).ok()?) }
 fn ill(t: &str) -> Option<u8> { Some(match store::text(&JsonObject::Parse(&t.into()).ok()?.GetNamedObject(h!("status")).ok()?, "indicator").as_str() { "none" => 0, "minor" | "maintenance" => 1, "major" => 2, "critical" => 3, _ => return None }) }
+/// Games for the PC that are given away, by GamerPower.
+fn given() -> Result<Vec<Offer>> { gifts(&board::get("https://www.gamerpower.com/api/giveaways?platform=pc&type=game")?) }
+fn gifts(page_text: &str) -> Result<Vec<Offer>> {
+    Ok(objects(&JsonArray::Parse(&page_text.into())?).iter().filter_map(|o| {
+        let name = store::text(o, "title");
+        let end = day(&store::text(o, "end_date")).map(|d| f("Ends: {}", &[&long_date(d)]));
+        Some(Offer { name: name.strip_suffix(" Giveaway").unwrap_or(&name).into(), price: t("For free").into(), more: end.unwrap_or_default(), link: page(store::text(o, "open_giveaway_url"))? })
+    }).take(LIST).collect())
+}
+/// The best deals on Steam among games that people like, by CheapShark. It asks that a click goes through its own page.
+fn deals() -> Result<Vec<Offer>> { cheap(&board::get(&format!("https://www.cheapshark.com/api/1.0/deals?storeID=1&onSale=1&steamRating=80&pageSize={LIST}"))?) }
+fn cheap(t: &str) -> Result<Vec<Offer>> {
+    Ok(objects(&JsonArray::Parse(&t.into())?).iter().map(|o| Offer { name: store::text(o, "title"), price: format!("{} USD", store::text(o, "salePrice")), more: f("{}% off, was {} USD", &[&store::text(o, "savings").parse::<f64>().unwrap_or(0.).floor(), &store::text(o, "normalPrice")]), link: format!("https://www.cheapshark.com/redirect?dealID={}", store::text(o, "dealID")) }).collect())
+}
+/// The next rockets, by The Space Devs. Without a key it answers fifteen times an hour.
+fn launches() -> Result<Vec<Launch>> { rockets(&board::get("https://ll.thespacedevs.com/2.3.0/launches/upcoming/?limit=12&mode=list")?, accounts::ahead()) }
+fn rockets(t: &str, ahead: i64) -> Result<Vec<Launch>> {
+    Ok(store::objects(&JsonObject::Parse(&t.into())?, "results").iter().filter_map(|o| {
+        let (name, how) = (store::text(o, "name"), o.GetNamedObject(h!("net_precision")).map_or(9., |p| store::number(&p, "id")));
+        let (rocket, what) = name.split_once(" | ").unwrap_or(("", &name));
+        // From 0, to the second, to 5, to the day. A month is no date to wait for.
+        (how <= 5.).then_some(())?;
+        Some(Launch { at: board::moment(&store::text(o, "net"))? + ahead, sure: how <= 1., rocket: rocket.into(), what: what.into() })
+    }).collect())
+}
+/// Downloads zeros from the servers of Cloudflare: a few first, and more at once when that was too quick to say anything.
+pub fn measure(tx: std::sync::mpsc::Sender<board::Cmd>) {
+    let tell = move |s: Speed| { let _ = tx.send(board::Cmd::Fact("speed test".into(), Box::new(move |f| { f.speed = s; true }))); };
+    tell(Speed::Busy);
+    std::thread::spawn(move || {
+        let load = |n: usize| { let at = Instant::now(); let got = board::fetch(&format!("https://speed.cloudflare.com/__down?bytes={n}")).ok()?.len(); (got == n).then(|| at.elapsed().as_secs_f64()) };
+        let run = || {
+            let greet = load(1000)?; // what it takes to connect
+            let rate = |bytes: usize, s: f64| bytes as f64 * 8. / (s - greet).max(0.01);
+            let few = rate(5_000_000, load(5_000_000)?);
+            if few < 4e7 { return Some(few) }
+            let at = Instant::now();
+            let all: Option<Vec<f64>> = std::thread::scope(|s| (0..4).map(|_| s.spawn(|| load(20_000_000))).collect::<Vec<_>>().into_iter().map(|h| h.join().ok()?).collect());
+            all?;
+            Some(rate(80_000_000, at.elapsed().as_secs_f64()))
+        };
+        tell(run().map_or(Speed::Lost, Speed::Known));
+    });
+}
+/// How long until a rocket goes.
+fn left(l: &Launch, now: i64) -> String { if l.sure && l.at - now < DAY { usage::long((l.at - now).max(0) as u64 * 60) } else { until(l.at.div_euclid(DAY), now) } }
 /// The newest release of a repository on GitHub: its name, the version and the page.
 fn release(repo: &str) -> Result<(String, String, String)> {
     let o = JsonObject::Parse(&board::get(&format!("https://api.github.com/repos/{repo}/releases/latest"))?.into())?;
@@ -239,6 +298,9 @@ impl Facts {
             "power plan" => match self.plans.0.iter().find(|p| p.0 == self.plans.1) { Some(p) => say(short(&p.1), t("Power plan")), None => wait() },
             _ if accounts::known(name) => accounts::brief(self.accounts.get(name)),
             "most read" => first(&self.read),
+            "free games" | "game deals" => match if name == "free games" { &self.games } else { &self.deals } { None => wait(), Some(v) => v.first().map_or_else(none, |o| say(board::short(&o.name, 28), o.price.clone())) },
+            "launches" => match &self.launches { None => wait(), Some(v) => v.iter().find(|l| l.at >= now).map_or_else(none, |l| say(left(l, now), l.what.clone())) },
+            "speed test" => match self.speed { Speed::New => say("", t("Click to measure")), Speed::Busy => say("\u{2026}", t("Measuring")), Speed::Lost => none(), Speed::Known(s) => say(fast(s as u64), t("Internet speed")) },
             "services" => match &self.up { None => wait(), Some(v) if v.iter().all(|s| s.2.is_none()) => none(), Some(v) => match v.iter().filter(|s| s.2.is_some_and(|h| h > 0)).max_by_key(|s| s.2) { Some(s) => Brief { part: Some(1.), ..say(s.0, t(HEALTH[s.2.unwrap_or(0) as usize])) }, None => say(t("All well"), t("Big services")) } },
             "connection" => match &self.link { None => wait(), Some(l) if l.name.is_empty() => say("\u{2014}", t("Not connected")), Some(l) => say(short(&l.name), if let Some(b) = l.bars { f("Signal {} of 5", &[&b]) } else { fast(l.speed) }) },
             "internet address" => match self.address.as_deref() { None => wait(), Some("") => none(), Some(a) => say(a, t("Internet address")) },
@@ -280,6 +342,13 @@ impl Facts {
             "power plan" => Details { big: String::new(), note: String::new(), rows: self.plans.0.iter().map(|p| Row { act: Some(Act::Plan(p.0)), ..Row::new(p.1.clone(), if p.0 == self.plans.1 { t("On") } else { "" }) }).collect(), ..d },
             _ if accounts::known(name) => accounts::details(name, d, self.accounts.get(name)),
             "most read" => Details { title: d.title.clone(), ..list(d, "", &self.read) }, // its name says who counted
+            "free games" | "game deals" => {
+                let (all, by, home) = if name == "free games" { (&self.games, "GamerPower", "https://www.gamerpower.com/") } else { (&self.deals, "CheapShark", "https://www.cheapshark.com/") };
+                let Some(v) = all.as_ref().filter(|v| !v.is_empty()) else { return d };
+                Details { big: String::new(), note: String::new(), rows: v.iter().map(|o| Row { note: o.more.clone(), act: run(Action::Open(o.link.clone())), ..Row::new(o.name.clone(), o.price.clone()) }).chain([Row { act: run(Action::Open(home.into())), ..Row::new(f("By {}", &[&by]), "\u{203A}") }]).collect(), ..d }
+            }
+            "launches" => match &self.launches { Some(v) if v.iter().any(|l| l.at >= now) => Details { big: String::new(), note: f("By {}", &[&"The Space Devs"]), rows: v.iter().filter(|l| l.at >= now).take(6).map(|l| Row { note: [if l.sure { crate::ask::when(l.at, false) } else { long_date(l.at.div_euclid(DAY)) }, l.rocket.clone()].join("  \u{2022}  "), ..Row::new(l.what.clone(), left(l, now)) }).collect(), ..d }, _ => d },
+            "speed test" => Details { note: match self.speed { Speed::Known(_) => t("Downloaded from Cloudflare").into(), Speed::Lost => t("No answer").into(), Speed::Busy => t("Measuring").into(), Speed::New => String::new() }, rows: vec![Row { note: t("It downloads up to 85 MB").into(), act: (self.speed != Speed::Busy).then_some(Act::Speed), ..Row::new(if self.speed == Speed::New { t("Measure") } else { t("Measure again") }, "") }], ..d },
             "services" => match &self.up { Some(v) => { let mut v = v.clone(); v.sort_by_key(|s| std::cmp::Reverse(s.2)); Details { big: String::new(), note: t("By their own status pages").into(), part: None, rows: v.iter().map(|s| Row { act: run(Action::Open(format!("https://{}", s.1))), ..Row::new(s.0, s.2.map_or(t("No answer"), |h| t(HEALTH[h as usize]))) }).collect(), ..d } } None => d },
             "connection" => match &self.link { Some(l) if !l.name.is_empty() => Details { big: l.name.clone(), note: if l.wireless { "Wi-Fi" } else { t("Cable") }.into(), rows: l.bars.map(|b| Row { part: Some((b as f32 / 5.).min(0.9)), ..Row::new(t("Signal"), f("{} of 5", &[&b])) }).into_iter().chain([Row::new(t("Speed"), fast(l.speed)), Row { act: run(Action::Copy(l.address.clone())), ..Row::new(t("Address in this network"), l.address.clone()) }]).collect(), ..d }, _ => d },
             "internet address" => match self.address.as_deref() { Some(a) if !a.is_empty() => Details { note: t("What websites see. Asked from ipify.org").into(), rows: vec![Row { act: run(Action::Copy(a.into())), ..Row::new(t("Copy"), "") }], ..d }, _ => d },
@@ -338,6 +407,15 @@ mod tests {
         assert_eq!([0., 44., 200., 350., 359.].map(wind), ["N", "NE", "S", "N", "N"]);
         assert_eq!([90, 1500].map(since), ["1h 30m", "1d 1h"]);
         assert_eq!([100_000_000, 2_500_000_000].map(fast), ["100 Mbit/s", "2.5 Gbit/s"]);
+    }
+    #[test] fn games_and_rockets() {
+        let g = gifts(r#"[{"title":"Portal (Epic Games) Giveaway","end_date":"2026-12-30 23:59:00","open_giveaway_url":"https://www.gamerpower.com/open/p"},{"title":"Bad","end_date":"N/A","open_giveaway_url":"http://x"},{"title":"Two","end_date":"N/A","open_giveaway_url":"https://y"}]"#).unwrap();
+        assert_eq!(g.iter().map(|o| (o.name.as_str(), o.more.is_empty())).collect::<Vec<_>>(), [("Portal (Epic Games)", false), ("Two", true)]);
+        let c = cheap(r#"[{"title":"Disco","salePrice":"3.99","normalPrice":"39.99","savings":"90.02","dealID":"a%3D"}]"#).unwrap();
+        assert_eq!((c[0].price.as_str(), c[0].more.as_str(), c[0].link.as_str()), ("3.99 USD", "90% off, was 39.99 USD", "https://www.cheapshark.com/redirect?dealID=a%3D"));
+        let r = rockets(r#"{"results":[{"name":"Falcon 9 | Starlink","net":"2026-12-30T01:28:00Z","net_precision":{"id":0}},{"name":"Vega","net":"2026-12-31T00:00:00Z","net_precision":{"id":7}},{"name":"Ariane 6","net":"2027-01-02T00:00:00Z","net_precision":{"id":5}}]}"#, 60).unwrap();
+        assert_eq!(r.iter().map(|l| (l.rocket.as_str(), l.what.as_str(), l.sure)).collect::<Vec<_>>(), [("Falcon 9", "Starlink", true), ("", "Ariane 6", false)]);
+        assert_eq!(left(&r[0], days(2026, 12, 29) * DAY + 23 * 60 + 28), usage::long(3 * 3600));
     }
     /// Asks this PC and every website: cargo test every_source -- --ignored --nocapture
     #[test] #[ignore] fn every_source() {

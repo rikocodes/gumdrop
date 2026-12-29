@@ -1,17 +1,20 @@
 //! Accounts of other services, with a key that everyone makes for themselves. Windows keeps it in its Credential Manager: it is never drawn, never in the settings file and only sent to the service it is for.
-use crate::{board::{self, Brief}, calendar::{self, civil, DAY}, details::{Act, Details, Row}, facts, github::count, search::Action, store, words::*};
+use crate::{board::{self, Brief}, calendar::{self, civil, DAY}, details::{Act, Details, Row}, facts, github::count, mail, search::Action, store, words::*};
 use std::collections::HashMap;
 use windows::{core::*, Data::Json::*, Win32::Security::Credentials::*};
 
 const LIST: usize = 7;
-/// How many shares, and how many channels, one can follow.
+/// How many shares, channels and clubs one can follow.
 pub const FOLLOWED: usize = 7;
 /// Pages that are read of a long list.
 const PAGES: u32 = 10;
 /// `starts` is how its keys start. The ones that start with nothing special are known by their length instead, from `long.0` to `long.1`. `page` is where to make one, `rights` the least it needs, and `home` what opens from the card.
 struct Service { name: &'static str, starts: &'static [&'static str], long: (usize, usize), page: &'static str, rights: &'static str, home: &'static str, ask: fn(&str, &[String]) -> Answer<Report> }
 /// Where a service has keys that may only read, no other is taken: a taskbar should not hold one that can move money or delete a database.
-const ALL: [Service; 12] = [
+const ALL: [Service; 15] = [
+    Service { name: "gmail", starts: &[], long: (16, 16), page: "https://myaccount.google.com/apppasswords", rights: "It needs 2-Step Verification at Google", home: "https://mail.google.com/", ask: gmail },
+    Service { name: "steam friends", starts: &[], long: (32, 32), page: "https://steamcommunity.com/dev/apikey", rights: "It asks for a domain, and localhost will do", home: "", ask: steam },
+    Service { name: "football", starts: &[], long: (32, 32), page: "https://www.football-data.org/client/register", rights: "A free account at football-data.org has one", home: "", ask: football },
     Service { name: "stripe", starts: &["rk_live_", "rk_test_"], long: (0, 0), page: "https://dashboard.stripe.com/apikeys", rights: "With Read for Balance and Charges", home: "https://dashboard.stripe.com/", ask: stripe },
     Service { name: "polar", starts: &["polar_oat_"], long: (0, 0), page: "https://polar.sh/dashboard", rights: "In Settings of Polar, with only orders:read", home: "https://polar.sh/dashboard", ask: polar },
     Service { name: "paddle", starts: &["pdl_live_apikey_", "pdl_sdbx_apikey_"], long: (0, 0), page: "https://vendors.paddle.com/authentication-v2", rights: "With only Read for Metrics", home: "https://vendors.paddle.com/", ask: paddle },
@@ -54,7 +57,7 @@ pub fn key(name: &str) -> Option<String> {
 }
 /// False when it is not a key for this service.
 pub fn keep(name: &str, typed: &str) -> bool {
-    let k = typed.trim();
+    let k = &if mail::password(typed) { typed.split_whitespace().collect() } else { typed.trim().to_string() };
     if !fits(name, k) { return false }
     let (mut at, mut b): (Vec<u16>, _) = (place(name).iter().copied().chain([0]).collect(), k.as_bytes().to_vec());
     let c = CREDENTIALW { Type: CRED_TYPE_GENERIC, TargetName: PWSTR(at.as_mut_ptr()), CredentialBlobSize: b.len() as u32, CredentialBlob: b.as_mut_ptr(), Persist: CRED_PERSIST_LOCAL_MACHINE, ..Default::default() };
@@ -67,10 +70,11 @@ fn plain(t: &str) -> bool { t.len() <= 300 && t.bytes().all(|c| c.is_ascii_alpha
 /// The service that a text is a key for, as far as its start tells. The history of copies leaves such a text out.
 pub fn whose(t: &str) -> Option<&'static str> {
     let t = t.trim();
+    if mail::password(t) { return Some("gmail") }
     if !plain(t) { return None }
     ALL.iter().find(|a| a.starts.iter().any(|s| t.strip_prefix(s).is_some_and(|k| k.len() >= 8))).map(|a| a.name)
 }
-fn fits(name: &str, k: &str) -> bool { match whose(k) { Some(w) => w == name, None => plain(k) && one(name).is_some_and(|s| s.starts.is_empty() && (s.long.0..=s.long.1).contains(&k.len())) } }
+fn fits(name: &str, k: &str) -> bool { match whose(k) { Some(w) => w == name, None => plain(k) && one(name).is_some_and(|s| s.starts.is_empty() && (s.long.0..=s.long.1).contains(&k.len()) && (s.long.1 > 40 || k.bytes().all(|c| c.is_ascii_alphanumeric()))) } }
 
 // ---- Asking ----
 
@@ -97,7 +101,7 @@ fn pages(mut page: impl FnMut(u32) -> Answer<(Vec<Sale>, bool)>) -> Answer<(Vec<
 }
 /// Minutes since 1970, in London and by the clock here.
 fn utc() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 / 60) }
-fn ahead() -> i64 { let d = calendar::now() - utc(); (d as f64 / 15.).round() as i64 * 15 } // the two are read one after the other
+pub fn ahead() -> i64 { let d = calendar::now() - utc(); (d as f64 / 15.).round() as i64 * 15 } // the two are read one after the other
 fn today() -> i64 { calendar::now().div_euclid(DAY) }
 /// When the seven days that a shop shows began.
 fn week_ago() -> i64 { (today() - 6) * DAY - ahead() }
@@ -278,6 +282,80 @@ fn channel(o: &JsonObject) -> Option<Channel> {
 // shortcut: handles in the letters of English only, encode the others when someone follows one
 pub fn handle(typed: &str) -> Option<String> { let s = typed.trim().trim_end_matches('/'); let s = s.rsplit_once("youtube.com/@").map_or(s, |s| s.1).trim_start_matches('@'); ((3..=30).contains(&s.len()) && plain(s)).then(|| s.to_string()) }
 
+// ---- Mail and games ----
+
+fn gmail(k: &str, all: &[String]) -> Answer<Report> {
+    let Some(a) = all.first() else { return Ok(follow(t("Type gmail and your address in search"), "gmail ")) };
+    Ok(post(mail::unread(a, k)?))
+}
+fn post((n, new): (usize, Vec<mail::Letter>)) -> Report {
+    Report { text: count(n as u64), more: t("Unread mail").into(), note: if n == 0 { t("Nothing new").into() } else { String::new() }, rows: new.into_iter().map(|l| Row { note: l.subject, act: Some(Act::Run(Action::Open(l.link))), ..Row::new(l.from, "") }).collect(), ..Default::default() }
+}
+
+/// The account that was last used in Steam on this PC.
+fn player() -> Option<String> {
+    use windows::Win32::System::Registry::*;
+    let (mut b, mut n) = ([0u16; 512], 1024);
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Valve\\Steam"), w!("SteamPath"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)).ok().ok()?; }
+    latest(&std::fs::read_to_string(format!("{}/config/loginusers.vdf", String::from_utf16_lossy(&b[..(n as usize / 2).max(1) - 1]))).ok()?)
+}
+fn latest(file: &str) -> Option<String> {
+    let (mut id, mut first) = (None, None);
+    for l in file.lines() {
+        let w: Vec<_> = l.split('"').skip(1).step_by(2).collect();
+        match w[..] { [n] if n.len() == 17 && n.bytes().all(|c| c.is_ascii_digit()) => { id = Some(n.to_string()); if first.is_none() { first = id.clone(); } } [k, "1"] if k.eq_ignore_ascii_case("mostrecent") => return id, _ => {} }
+    }
+    first
+}
+fn steam(k: &str, _: &[String]) -> Answer<Report> {
+    let who = if cfg!(test) { Some("76561197960435530".into()) } else { player() }; // a test asks about nobody here
+    let Some(id) = who else { return Ok(Report { text: "\u{2014}".into(), more: t("Sign in to Steam on this PC first").into(), note: t("Sign in to Steam on this PC first").into(), ..Default::default() }) };
+    let head = format!("x-webapi-key: {k}");
+    // Here 401 is a list that is private, and 403 a wrong key.
+    let (status, b) = board::send(&format!("https://api.steampowered.com/ISteamUser/GetFriendList/v1/?steamid={id}"), Some(&head), None).map_err(|_| Trouble::Offline)?;
+    match status { 200 => {} 401 => return Ok(Report { text: "\u{2014}".into(), more: t("Your list of friends is private").into(), note: t("Your list of friends is private").into(), ..Default::default() }), 403 => return Err(Trouble::Refused), _ => return Err(Trouble::Offline) }
+    let o = JsonObject::Parse(&String::from_utf8_lossy(&b).as_ref().into()).map_err(|_| Trouble::Offline)?;
+    let ids: Vec<_> = store::objects(&under(&o, "friendslist"), "friends").iter().map(|f| store::text(f, "steamid")).collect();
+    let mut v = vec![];
+    for part in ids.chunks(100) { v.extend(store::objects(&under(&object(read(&format!("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?steamids={}", part.join(",")), &head, None)?)?, "response"), "players")); }
+    Ok(friends(&v))
+}
+/// Those who play come first.
+fn friends(v: &[JsonObject]) -> Report {
+    let mut on: Vec<_> = v.iter().filter(|p| whole(p, "personastate") > 0).map(|p| (store::text(p, "gameextrainfo"), store::text(p, "personaname"), matches!(whole(p, "personastate"), 3 | 4))).collect();
+    on.sort_by_key(|p| (p.0.is_empty(), p.2, p.1.to_lowercase()));
+    Report { text: on.len().to_string(), more: match on.iter().filter(|p| !p.0.is_empty()).count() { 0 => t("Friends online").into(), n => f("Friends online, {} in a game", &[&n]) }, note: if on.is_empty() { t("Nobody is online").into() } else { String::new() },
+        rows: on.iter().take(LIST).map(|(game, n, away)| Row { note: game.clone(), ..Row::new(n.clone(), if !game.is_empty() { t("In a game") } else if *away { t("Away") } else { t("Online") }) }).chain([Row { act: Some(Act::Run(Action::Open("steam://open/friends".into()))), ..Row::new(f("Open {}", &[&"Steam"]), "\u{203A}") }]).collect(), ..Default::default() }
+}
+
+/// The big leagues, by football-data.org. A free key gets the scores a little late.
+fn football(k: &str, clubs: &[String]) -> Answer<Report> {
+    let now = utc().div_euclid(DAY);
+    let url = format!("https://api.football-data.org/v4/matches?dateFrom={}&dateTo={}", date(now - 1), date(now + if clubs.is_empty() { 1 } else { 8 }));
+    match call(&url, &format!("X-Auth-Token: {k}"), None)? { (200, o) => Ok(played(&store::objects(&object(o)?, "matches"), clubs, calendar::now(), ahead())), (400 | 403, _) => Err(Trouble::Refused), _ => Err(Trouble::Offline) }
+}
+/// What is on now comes first, then what comes next, then what is over. Without a club it is about today.
+fn played(all: &[JsonObject], clubs: &[String], now: i64, ahead: i64) -> Report {
+    let today = now.div_euclid(DAY);
+    let mut v: Vec<_> = all.iter().filter_map(|m| {
+        let at = board::moment(&store::text(m, "utcDate"))? + ahead;
+        let side = |k: &str| { let s = under(m, k); let n = store::text(&s, "shortName"); (if n.is_empty() { store::text(&s, "name") } else { n }, store::text(&s, "name")) };
+        let (home, away) = (side("homeTeam"), side("awayTeam"));
+        let state = match store::text(m, "status").as_str() { "IN_PLAY" | "PAUSED" | "LIVE" => 0, "SCHEDULED" | "TIMED" => 1, "FINISHED" | "AWARDED" => 2, _ => return None };
+        let ours = clubs.iter().any(|c| [&home.0, &home.1, &away.0, &away.1].iter().any(|n| n.to_lowercase().contains(&c.to_lowercase())));
+        if if clubs.is_empty() { state != 0 && at.div_euclid(DAY) != today } else { !ours } { return None }
+        let full = under(&under(m, "score"), "fullTime");
+        let score = if state == 1 { board::hour(at) } else { format!("{} \u{2013} {}", whole(&full, "home"), whole(&full, "away")) };
+        Some((state, if state == 2 { -at } else { at }, format!("{} \u{2013} {}", home.0, away.0), score, at, store::text(&under(m, "competition"), "name")))
+    }).collect();
+    v.sort_by_key(|m| (m.0, m.1));
+    let row = |m: &(i32, i64, String, String, i64, String)| Row { note: [match m.0 { 0 => t("Playing now").to_string(), 1 if m.4.div_euclid(DAY) == today => t("Today").into(), 1 => facts::long_date(m.4.div_euclid(DAY)), _ => t("Over").into() }, m.5.clone()].join("  \u{2022}  "), ..Row::new(m.2.clone(), m.3.clone()) };
+    let none = if clubs.is_empty() { t("No match today") } else { t("No match this week") };
+    Report { text: v.first().map_or("\u{2014}".into(), |m| m.3.clone()), more: v.first().map_or(none.into(), |m| m.2.clone()), note: if v.is_empty() { none } else { t("By football-data.org, a little late") }.into(), rows: v.iter().take(LIST - 1).map(row).chain([Row { act: Some(Act::Run(Action::Type("football "))), ..Row::new(t("Add or remove a club\u{2026}"), "") }]).collect(), ..Default::default() }
+}
+/// The name of a club, as far as it was typed.
+pub fn club(typed: &str) -> Option<String> { let s = typed.trim(); ((3..=40).contains(&s.chars().count()) && s.chars().all(|c| c.is_alphanumeric() || " .-'\u{2019}&".contains(c))).then(|| s.to_string()) }
+
 // ---- Work ----
 
 fn linear(k: &str, _: &[String]) -> Answer<Report> {
@@ -334,7 +412,7 @@ pub fn brief(a: Option<&Answer<Report>>) -> Brief { let (text, more) = match a {
 pub fn details(name: &str, d: Details, a: Option<&Answer<Report>>) -> Details {
     let mut d = match a {
         Some(Ok(r)) => Details { big: String::new(), note: r.note.clone(), past: r.past.clone(), under: r.under.clone(), rows: r.rows.clone(), ..d },
-        Some(Err(e)) if *e != Trouble::Offline => { let Some(s) = one(name) else { return d }; Details { big: String::new(), note: if *e == Trouble::NoKey { t("It needs a key that you make yourself") } else { t("The key was refused") }.into(), rows: vec![
+        Some(Err(e)) if *e != Trouble::Offline => { let Some(s) = one(name) else { return d }; Details { big: String::new(), note: if *e == Trouble::NoKey { if name == "gmail" { t("An app password opens your whole mailbox") } else { t("It needs a key that you make yourself") } } else { t("The key was refused") }.into(), rows: vec![
             Row { note: t(s.rights).into(), act: Some(Act::Run(Action::Open(s.page.into()))), ..Row::new(t("1. Make a key"), "\u{203A}") },
             Row { note: t("Windows keeps it safe, and it is never shown").into(), act: Some(Act::Key(s.name)), ..Row::new(t("2. Copy it, then click here"), "") }], ..d } }
         _ => d,
@@ -350,7 +428,7 @@ pub fn put(all: &mut Reports, name: String, new: Answer<Report>) -> bool {
 }
 
 #[cfg(test)]
-pub const RIGHTS: [&str; 12] = { let mut v = [""; 12]; let mut i = 0; while i < 12 { v[i] = ALL[i].rights; i += 1; } v };
+pub const RIGHTS: [&str; 15] = { let mut v = [""; 15]; let mut i = 0; while i < 15 { v[i] = ALL[i].rights; i += 1; } v };
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,11 +438,28 @@ mod tests {
     #[test] fn keys() {
         assert_eq!(["rk_live_51Habcdefgh", " rk_test_abcdefgh\r\n", "lin_api_abcdefgh12", "sk_live_abcdefghijk", "rk_live_", "rk_live_abc defghijk", "hello", "sbp_0123456789abcdef", "sbp_fc0123456789", "ghp_abcdefghijkl"].map(whose), [Some("stripe"), Some("stripe"), Some("linear"), None, None, None, None, None, Some("supabase"), Some("github inbox")]);
         assert!(!keep("stripe", "sk_live_abcdefghijk") && !keep("linear", "rk_live_51Habcdefgh") && !keep("supabase", "sbp_0123456789abcdef"));
+        assert!(!fits("stocks", "sk_live_awholesecretkey"), "a key of another service that is not known here");
         // Without a start of its own a key is known by its length, and never one of another service.
         let long = "a".repeat(43);
         assert_eq!([fits("stocks", "c0123456789abcdefghi"), fits("stocks", "hello"), fits("stocks", "rk_live_51Habcdefghijk"), fits("gumroad", &long), fits("stocks", &long), fits("stocks", "c0123456789\r\nabcdefghi"), fits("stripe", &long)], [true, false, false, true, false, false, false]);
         assert_eq!([" brk.b", "$aapl", "", "A B", "a/b?c", "..."].map(symbol), [Some("BRK.B".into()), Some("AAPL".into()), None, None, None, None]);
         assert_eq!(["@GoogleDevelopers", "https://www.youtube.com/@mkbhd/", "a b c", "x&key=1"].map(handle), [Some("GoogleDevelopers".into()), Some("mkbhd".into()), None, None]);
+    }
+    #[test] fn games() {
+        assert_eq!((whose("abcd efgh ijkl mnop"), fits("gmail", "abcdefghijklmnop"), fits("stocks", "abcdefghijklmnop")), (Some("gmail"), true, false));
+        let p = post((1200, vec![mail::Letter { from: "Ann".into(), subject: "Hi".into(), link: "https://mail.google.com/mail/#inbox/1".into() }]));
+        assert_eq!((p.text.as_str(), row(&p.rows[0])), (count(1200).as_str(), ("Ann", "", "Hi")));
+        let users = |b: &str| format!("\"users\"\n{{\n\t\"76561197960265729\"\n\t{{\n\t\t\"AccountName\"\t\t\"a\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t}}\n\t\"76561197960265730\"\n\t{{\n\t\t\"MostRecent\"\t\t\"{b}\"\n\t}}\n}}");
+        assert_eq!([users("1"), users("0"), String::new()].map(|u| latest(&u)), [Some("76561197960265730".into()), Some("76561197960265729".into()), None]);
+        let r = friends(&all(r#"[{"personaname":"Zed","personastate":1},{"personaname":"Off","personastate":0},{"personaname":"Ann","personastate":3},{"personaname":"Max","personastate":1,"gameextrainfo":"Portal"}]"#));
+        assert_eq!((r.text.as_str(), r.rows.iter().map(row).take(3).collect::<Vec<_>>()), ("3", vec![("Max", "In a game", "Portal"), ("Zed", "Online", ""), ("Ann", "Away", "")]));
+        let m = |at: &str, s: &str, h: &str, a: &str, n: &str| format!(r#"{{"utcDate":"{at}","status":"{s}","competition":{{"name":"Serie A"}},"homeTeam":{{"shortName":"{h}","name":"{h} FC"}},"awayTeam":{{"shortName":"{a}","name":"{a}"}},"score":{{"fullTime":{{"home":{n},"away":{n}}}}}}}"#);
+        let v = all(&format!("[{},{},{},{}]", m("2026-12-29T14:00:00Z", "FINISHED", "Roma", "Lazio", "1"), m("2026-12-29T19:45:00Z", "TIMED", "Juventus", "Milan", "null"), m("2026-12-29T17:00:00Z", "IN_PLAY", "Inter", "Napoli", "2"), m("2027-01-03T17:00:00Z", "TIMED", "Milan", "Roma", "null")));
+        let now = calendar::days(2026, 12, 29) * DAY + 18 * 60;
+        let names = |c: &[&str]| played(&v, &c.iter().map(|c| c.to_string()).collect::<Vec<_>>(), now, 60).rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&[])[..3], ["Inter \u{2013} Napoli", "Juventus \u{2013} Milan", "Roma \u{2013} Lazio"]);
+        assert_eq!(names(&["milan"])[..2], ["Juventus \u{2013} Milan", "Milan \u{2013} Roma"]);
+        assert_eq!((names(&["Ajax"]).len(), played(&v, &[], now, 60).text.as_str()), (1, "2 \u{2013} 2"));
     }
     #[test] fn coins() {
         assert_eq!([("usd", 1099), ("jpy", 1099), ("kwd", 1099), ("isk", 500), ("eur", -250)].map(|(c, n)| money(&(c.into(), n))), ["10.99 USD", "1099 JPY", "1.099 KWD", "5.00 ISK", "-2.50 EUR"]);
@@ -434,6 +529,11 @@ mod tests {
         let dodo = takings(d, &[sale(0, "usd", 1500), sale(2, "eur", 700)], false);
         take("polar", tested(polar.clone(), true));
         take("sales", together(&[("polar", Ok(polar)), ("dodo payments", Ok(dodo)), ("stripe", Err(Trouble::Refused))]));
+        take("gmail", post((3, vec![("Anna Rossi", "Dinner on Friday, and who brings the cake this time around?"), ("GitHub", "[someone/project] Run failed"), ("me@example.com", "")].into_iter().map(|(f, s)| mail::Letter { from: f.into(), subject: s.into(), link: "https://mail.google.com/".into() }).collect())));
+        take("steam friends", friends(&all(r#"[{"personaname":"Zed","personastate":1},{"personaname":"Ann","personastate":3},{"personaname":"Max","personastate":1,"gameextrainfo":"Baldur's Gate 3"}]"#)));
+        let now = calendar::now();
+        let game = |n: i64, s: &str, h: &str, a: &str, x: &str| format!(r#"{{"utcDate":"{}","status":"{s}","competition":{{"name":"Premier League"}},"homeTeam":{{"shortName":"{h}"}},"awayTeam":{{"shortName":"{a}"}},"score":{{"fullTime":{{"home":{x},"away":0}}}}}}"#, stamp(now + n));
+        take("football", played(&all(&format!("[{},{},{}]", game(-60, "IN_PLAY", "Brighton Hove", "Nottingham", "2"), game(3000, "TIMED", "Juventus", "Milan", "null"), game(-900, "FINISHED", "Leeds United", "Wolverhampton", "1"))), &["o".into(), "u".into()], now, 0));
         take("dub", clicks(&(1..8).map(|n| json(&format!(r#"{{"clicks":{},"leads":2,"sales":1,"saleAmount":4900}}"#, n * n * 7 % 90))).collect::<Vec<_>>()));
         take("supabase", projects(&all(r#"[{"ref":"abc","name":"Shop","status":"ACTIVE_HEALTHY"},{"ref":"def","name":"Blog","status":"ACTIVE_UNHEALTHY"},{"ref":"g","name":"Old","status":"INACTIVE"}]"#)));
         take("github inbox", threads(&all(r#"[{"reason":"review_requested","subject":{"title":"Fix the clock on the second screen when it wakes up","url":"https://api.github.com/repos/a/b/pulls/12"},"repository":{"full_name":"someone/project","html_url":"https://github.com/a/b"}},{"reason":"subscribed","subject":{"title":"v2.0","url":null},"repository":{"full_name":"someone/project","html_url":"https://github.com/a/b"}}]"#)));
@@ -442,9 +542,9 @@ mod tests {
     #[test] #[ignore] fn a_key_nobody_has() {
         std::env::set_var("GUMDROP_HOME", std::env::temp_dir());
         for s in &ALL {
-            let k = format!("{}{}", s.starts.last().unwrap_or(&""), "notarealkey".repeat(6).chars().take(s.long.0.max(24)).collect::<String>());
+            let k = format!("{}{}", s.starts.last().unwrap_or(&""), "notarealkey".repeat(6).chars().take(if s.long.0 > 0 { s.long.0 } else { 24 }).collect::<String>());
             assert!(keep(s.name, &format!(" {k} ")), "{}", s.name);
-            let got = (key(s.name), report(s.name, &["AAPL".into()]));
+            let got = (key(s.name), report(s.name, &[if s.name == "gmail" { "nobody@example.com" } else { "AAPL" }.into()]));
             forget(s.name);
             println!("{}: {:?}", s.name, got.1.as_ref().err());
             assert_eq!((got.0.as_deref(), got.1, report(s.name, &[])), (Some(k.as_str()), Err(Trouble::Refused), Err(Trouble::NoKey)), "{}", s.name);
