@@ -44,7 +44,13 @@ try {
     Pick "$l, look*"; Shot "look-$l" $set
   }
   # The Pill page, and a pill in each pattern.
-  Pick 'Pill, page*'; Pick 'Resonance, pill style*'; Shot 'page-pill' $set; Tap $set 27; Pump 800; $kept = Saved
+  Pick 'Pill, page*'; Pick 'Resonance, pill style*'; Shot 'page-pill' $set; Pick 'Channel, pill style*'; Pick 'Widgets, page*'; Shot 'page-widgets' $set; Tap $set 27; Pump 800; $kept = Saved
+  # A few widgets with their cards. The forecast needs the internet.
+  $names = 'forecast', 'habits', 'year progress', 'moon', 'pomodoro'; $were = $kept.bar; $kept.bar = $names
+  $kept | Add-Member -Force habits @(@{ name = 'Read'; last = [int]([datetime]::Now.Date - [datetime]'1970-01-01').TotalDays; run = 12 }, @{ name = 'Walk'; last = [int]([datetime]::Now.Date - [datetime]'1970-01-01').TotalDays - 1; run = 4 })
+  Stop-Bar; Settings $kept; Start-Bar; Pump 6000; $clock = Island 'Clock' $b; Shot 'bar-widgets' $clock
+  foreach ($i in 0..4) { @($A::FromHandle($clock).FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition))[$i].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Pump 2500; $card = [N]::Of($bar.Id, 'BarBoard', '')[0]; Leave $card; Shot "card-$($names[$i])" $card; Tap $card 27; Pump 700 }
+  $kept.bar = $were
   # Earbuds that connect. The second bar is told so.
   $pill = Island 'Now' $b; $kept.pill = $null; Stop-Bar; Settings $kept; if (-not $NoSong) { $player.Pause() }; Start-Bar; Pump 1500; $pill = Island 'Now' $b
   $m = [Text.Encoding]::UTF8.GetBytes([char]0xE7F6 + '|My earbuds|64'); $p = [Runtime.InteropServices.Marshal]::AllocHGlobal($m.Length); [Runtime.InteropServices.Marshal]::Copy($m, 0, $p, $m.Length); [Pw]::Tell(([N]::Of($bar.Id, 'BarBeside', '')[0]), 2, $m.Length, $p); Pump 2600; Shot 'earbuds' $pill
