@@ -77,6 +77,11 @@ fn mask() {
     let k = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(0xE8), dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } };
     unsafe { SendInput(&[k(false), k(true)], size_of::<INPUT>() as i32); }
 }
+/// Gives a key that was taken after all back to the window in front.
+pub fn pass(vk: VIRTUAL_KEY) {
+    let k = |up| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, dwExtraInfo: OURS, ..Default::default() } } };
+    unsafe { SendInput(&[k(false), k(true)], size_of::<INPUT>() as i32); }
+}
 fn held(k: VIRTUAL_KEY) -> bool { unsafe { GetAsyncKeyState(k.0 as i32) < 0 } }
 
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -106,6 +111,7 @@ fn key(vk: VIRTUAL_KEY, k: &KBDLLHOOKSTRUCT, down: bool) -> bool {
     if down && WIN_DOWN.load(SeqCst) && !SWITCHING.load(SeqCst) {
         if let Some((what, c)) = with_win(vk, held(VK_SHIFT), held(VK_CONTROL), held(VK_MENU)) { TAKEN.store(vk.0 as isize, SeqCst); mask(); send(what, c); return true }
     }
+    if down && !WIN_DOWN.load(SeqCst) && !SWITCHING.load(SeqCst) && !held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) && crate::peep::takes(vk) { TAKEN.store(vk.0 as isize, SeqCst); return true }
     if vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU {
         if !down && SWITCHING.swap(false, SeqCst) { send(COMMIT, 0); }
         return false

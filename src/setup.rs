@@ -140,7 +140,7 @@ impl Setup {
                     Row::Pick(Pick::Links, t("More"), words(&[t("What\u{2019}s new"), "GitHub"]), usize::MAX), Row::Pick(Pick::Help, t("Help"), words(&[t("Report a problem"), t("Licence")]), usize::MAX)]
             }
             _ => {
-                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(4, ""), choice(5, "")];
+                let mut v = vec![choice(8, t("Messages go to the list without a word")), choice(10, t("How long you use each app. It stays on this PC")), choice(12, t("In Explorer and on the desktop. The arrow keys go to the next file, Space or Esc closes it")), choice(4, ""), choice(5, "")];
                 if !s.silent.is_empty() { v.push(Row::Head(t("Silenced apps"))); }
                 v.extend(s.silent.iter().enumerate().map(|(i, a)| Row::Flip(Flip::Silent(i), silence(a), "", true)));
                 if !self.programs.is_empty() { v.push(Row::Head(t("Tray icons that stay in the bar"))); }

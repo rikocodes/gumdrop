@@ -351,6 +351,38 @@ Next to the clock | 在时钟旁边 | Accanto all’orologio | À côté de l’
 Name the folder after its apps | 用应用名称命名文件夹 | Chiama la cartella come le sue app | Nommer le dossier d’après ses applis
 Name the folder {} | 将文件夹命名为 {} | Chiama la cartella {} | Nommer le dossier {}
 Or type a name | 或输入名称 | Oppure scrivi un nome | Ou tapez un nom
+Look at a file with the Space key | 按空格键预览文件 | Guarda un file con la barra spaziatrice | Voir un fichier avec la barre d’espace
+In Explorer and on the desktop. The arrow keys go to the next file, Space or Esc closes it | 在资源管理器和桌面上。方向键切换到下一个文件，空格或 Esc 关闭 | In Esplora file e sul desktop. Le frecce passano al file seguente, Spazio o Esc chiude | Dans l’Explorateur et sur le bureau. Les flèches passent au fichier suivant, Espace ou Échap ferme
+1 item | 1 个项目 | 1 elemento | 1 élément
+{} items | {} 个项目 | {} elementi | {} éléments
+Only in the cloud | 仅在云端 | Solo nel cloud | Seulement dans le cloud
+From the internet, so it is not opened here | 来自互联网，因此不在此打开 | Viene da internet, quindi non si apre qui | Vient d’internet, donc pas ouvert ici
+record | 录屏 | registra | filmer
+Films the screen the mouse is on. A click on the pill stops it | 录制鼠标所在的屏幕。点击胶囊即可停止 | Filma lo schermo dove si trova il mouse. Un clic sulla pillola lo ferma | Filme l’écran où se trouve la souris. Un clic sur la pilule l’arrête
+Record this screen | 录制此屏幕 | Registra questo schermo | Filmer cet écran
+Record this screen and the microphone | 录制此屏幕和麦克风 | Registra questo schermo e il microfono | Filmer cet écran et le microphone
+With the sound of this PC, saved in your videos | 包含电脑声音，保存在“视频”中 | Con l’audio del PC, salvato nei tuoi video | Avec le son du PC, enregistré dans vos vidéos
+Stop the recording | 停止录制 | Ferma la registrazione | Arrêter l’enregistrement
+{}  •  Recording, click to stop | {}  •  正在录制，点击停止 | {}  •  Registrazione, clic per fermare | {}  •  Enregistrement, clic pour arrêter
+Recording saved  •  Click to open | 录制已保存  •  点击打开 | Registrazione salvata  •  Clic per aprire | Enregistrement prêt  •  Clic pour ouvrir
+The recording failed: {} | 录制失败：{} | La registrazione non è riuscita: {} | L’enregistrement a échoué : {}
+Replace profile {} | 替换配置 {} | Sostituisci il profilo {} | Remplacer le profil {}
+Save profile {} | 保存配置 {} | Salva il profilo {} | Enregistrer le profil {}
+Delete profile {} | 删除配置 {} | Elimina il profilo {} | Supprimer le profil {}
+Profile {} saved | 配置 {} 已保存 | Profilo {} salvato | Profil {} enregistré
+Switch to {} | 切换到 {} | Passa a {} | Passer à {}
+Profile | 配置 | Profilo | Profil
+Profiles | 配置 | Profili | Profils
+On now | 正在使用 | In uso | En cours
+Before | 之前 | Prima | Avant
+Save this one… | 保存当前配置… | Salva questo… | Enregistrer celui-ci…
+Save the bar as a profile | 将任务栏保存为配置 | Salva la barra come profilo | Enregistrer la barre comme profil
+Type a name after “save profile” | 在“保存配置”后输入名称 | Scrivi un nome dopo “salva profilo” | Tapez un nom après « enregistrer profil »
+Remembers the apps, the places and the look of the bar | 记住任务栏的应用、位置和外观 | Ricorda le app, le posizioni e l’aspetto della barra | Retient les applications, les places et l’apparence de la barre
+The bar stays as it is | 任务栏保持不变 | La barra resta com’è | La barre reste comme elle est
+That profile cannot be read | 无法读取该配置 | Quel profilo non si può leggere | Ce profil est illisible
+save profile work | 保存配置 工作 | salva profilo lavoro | enregistrer profil travail
+Remembers how the bar is set up. Later, “profile” switches to it | 记住任务栏的设置，之后用“配置”切换 | Ricorda com’è impostata la barra. Poi “profilo” la richiama | Retient les réglages de la barre. Ensuite, « profil » y revient
 Replace workspace {} | 替换工作区 {} | Sostituisci lo spazio {} | Remplacer l’espace {}
 Save workspace {} | 保存工作区 {} | Salva lo spazio {} | Enregistrer l’espace {}
 Remembers which windows are open, and where | 记住打开的窗口及其位置 | Ricorda quali finestre sono aperte, e dove | Retient les fenêtres ouvertes et leur place

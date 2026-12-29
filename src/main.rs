@@ -11,6 +11,7 @@ mod day;
 mod draw;
 mod accounts;
 mod facts;
+mod film;
 mod frost;
 mod image;
 mod access;
@@ -34,6 +35,7 @@ mod graphics;
 mod limits;
 mod pad;
 mod panel;
+mod peep;
 mod places;
 mod profiles;
 mod usage;
@@ -133,6 +135,7 @@ const MSG_PICTURE: u32 = WM_APP + 11;
 const MSG_REEL: u32 = WM_APP + 12;
 const MSG_UPDATE: u32 = WM_APP + 13;
 const MSG_QUIT: u32 = WM_APP + 14; // from setup, which knows this number
+const MSG_FILM: u32 = WM_APP + 19; // a recording is ready
 const MSG_BIN: u32 = WM_APP + 17; // something in the Recycle Bin changed
 const MSG_BINNED: u32 = WM_APP + 18; // and what is in it now
 const FOCUS: u64 = 25 * 60; // seconds
@@ -190,7 +193,7 @@ struct App {
     windows: Vec<shell::Window>, active: HWND, recent: Vec<HWND>, flashing: Vec<HWND>, icons: HashMap<String, Option<ID2D1Bitmap>>,
     media: media::Shared, send: std::sync::mpsc::Sender<Cmd>, track: Option<Track>, cover: Option<ID2D1Bitmap>, cover_colours: Option<image::Palette>,
     hover: (HWND, Hit), stale: Vec<isize>, open: Option<HWND>, moving: bool, last_frame: Instant, shell_hook: u32, taskbar_created: u32,
-    search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, pomodoro: Option<(u32, bool)>, up: bool, // pomodoro: the round, and whether this is the break after it
+    search: search::Search, searching: Option<usize>, switcher: switcher::Switcher, film: Option<film::Film>, timer: Option<Instant>, timer_length: f32, usage: Option<usage::Usage>, pomodoro: Option<(u32, bool)>, up: bool, // pomodoro: the round, and whether this is the break after it
     rang: bool, small: (i32, i32),
     language: (String, f32), panel: panel::Panel, status: status::Shared, control_status: std::sync::mpsc::Sender<status::Cmd>, tray: tray::Shared, kept: Vec<(tray::Icon, ID2D1Bitmap)>,
     inbox: notes::Inbox, notes: Vec<Note>, note: Option<usize>, told: Option<(String, &'static str)>, reopen: Option<String>, seen: HashMap<isize, Instant>, shut: Vec<(HWND, String)>, called: Option<usize>, /* the closed app that the pill offers, since when each window is there, the ones that just went away, and the bar that the Windows key brought over a fullscreen window */ card: Option<card::Card>, shown_device: usize, heard: Option<(String, i32, bool)>, drop_here: bool, binning: bool, busy: bool, day: day::Day, numbers: Vec<Number>, held: Option<(String, (f32, f32))>,
@@ -485,6 +488,7 @@ impl App {
             if let Some(c) = &n.code { return (c.clone(), Lead::Code) }
             return ([&n.title, &n.body].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("  \u{2022}  "), Lead::Sign(if n.sign.is_empty() { "\u{EA8F}" } else { n.sign }))
         }
+        if let (Some(f), false) = (&self.film, self.rang) { return (words::f("{}  \u{2022}  Recording, click to stop", &[&search::clock(Duration::from_secs(f.since.elapsed().as_secs()))]), Lead::Sign("\u{E7C8}")) }
         if self.rang {
             if !self.focus { return (t("Time\u{2019}s up").into(), Lead::Sign("\u{E916}")) }
             return (match self.held_back { 0 => t("Focus done").into(), 1 => t("Focus done  \u{2022}  1 message waited").into(), n => f("Focus done  \u{2022}  {} messages waited", &[&n]) }, Lead::Sign("\u{E708}"))
@@ -1418,7 +1422,7 @@ impl App {
         self.plan_peek();
     }
     /// True when the pill has nothing to say that opening it would hide.
-    fn quiet(&self) -> bool { self.note.is_none() && self.told.is_none() && !self.rang && !self.drop_here }
+    fn quiet(&self) -> bool { self.note.is_none() && self.told.is_none() && !self.rang && !self.drop_here && self.film.is_none() }
     /// The mouse over a device turns it.
     fn turn_card(&mut self, bar: usize, h: HWND, x: f32) { if h == self.bars[bar].islands[1] && self.carded(bar) { if let Some(c) = &mut self.card { c.mouse(Some(x)); } if !self.canvas.motion.on { self.draw(bar, Kind::Pill); } } }
     fn aim(&mut self, h: HWND, at: Option<(f32, f32)>) { self.canvas.light(h, at); }
@@ -1666,6 +1670,7 @@ impl App {
                     if let Some(app) = self.reopen.take() { std::thread::spawn(move || { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); } spaces::launch(&app, SW_SHOWNORMAL) }); self.hush(); }
                     return
                 }
+                if let (true, false, Some(f)) = (self.note.is_none(), self.rang, &self.film) { return f.stop() }
                 if let Some(n) = self.note.take() { self.open_note(n); } else { self.rang = false; self.focus = self.focus && self.timer.is_some(); }
                 self.say();
             }
@@ -2798,6 +2803,17 @@ impl App {
     /// Puts on settings from another time or PC. What Gumdrop remembers about this PC stays.
     fn wear(&mut self, new: store::Settings) {
         self.settings = store::Settings { saver: self.settings.saver, tried: std::mem::take(&mut self.settings.tried), brought: true, mended: true, silent: std::mem::take(&mut self.settings.silent), ..new };
+        self.start_over();
+        self.tell(t("Settings restored").into());
+    }
+    fn open_profile(&mut self, name: &str) {
+        if !self.settings.open_profile(name, t("Before")) { return self.tell(t("That profile cannot be read").into()) }
+        self.start_over();
+        self.tell_with(name.into(), "\u{E748}");
+    }
+    /// Everything as the settings say, after many of them changed at once.
+    fn start_over(&mut self) {
+        self.look_at_files();
         self.edge = self.settings.edge;
         self.icons.clear();
         self.saved();
@@ -2809,7 +2825,6 @@ impl App {
         self.read_numbers();
         self.read_bin();
         self.refresh();
-        self.tell(t("Settings restored").into());
     }
     /// Uses the language of the settings from now on.
     fn speak(&mut self) {
@@ -2917,7 +2932,8 @@ impl App {
     fn only_on(&mut self, screen: String) { self.settings.screen = screen; self.saved(); let _ = self.build(); }
     fn resize(&mut self, size: u32) { self.settings.size = size; self.saved(); self.icons.clear(); let _ = self.build(); } // icons are read again, so they stay sharp
     fn everywhere(&mut self) { self.settings.everywhere ^= true; self.saved(); self.refresh(); }
-    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 9 { self.icons.clear(); } if i == 10 { if let Some(mut u) = self.usage.take() { u.save(); } self.usage = self.settings.has("time").then(usage::Usage::new); self.read_numbers(); self.draw_all(Kind::Clock); } if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
+    fn look_at_files(&self) { if !self.beside { peep::turn(self.settings.has("preview")); } }
+    fn choose(&mut self, i: usize) { self.settings.toggle(CHOICES[i].0); self.saved(); clock::follow(&self.settings); self.arm_second(); if i == 9 { self.icons.clear(); } if i == 12 { self.look_at_files(); } if i == 10 { if let Some(mut u) = self.usage.take() { u.save(); } self.usage = self.settings.has("time").then(usage::Usage::new); self.read_numbers(); self.draw_all(Kind::Clock); } if matches!(i, 0 | 6) { let other = CHOICES[6 - i].0; if self.settings.has(CHOICES[i].0) && self.settings.has(other) { self.settings.toggle(other); self.saved(); } let _ = self.build(); } self.read_numbers(); self.read_bin(); self.draw_all(Kind::Clock); self.say(); self.refresh(); }
     /// Asks what is in the Recycle Bin. Off this thread, because it can be big.
     fn read_bin(&self) {
         if !self.settings.has("bin") && !self.settings.bar.iter().any(|b| b == "recycle bin") { return }
@@ -2967,14 +2983,32 @@ impl App {
     }
     /// A stopwatch is a timer that counts from its start instead of to its end.
     fn start_watch(&mut self) { self.start_timer(Duration::ZERO); (self.up, self.timer_length) = (true, 60.); self.arm_tick(); self.say(); }
+    fn record(&mut self, mic: bool) {
+        if self.film.is_some() || self.bars.is_empty() { return }
+        self.film = Some(film::Film::start(self.bars[self.here()].monitor, mic, self.control, MSG_FILM));
+        self.arm_tick();
+        self.say();
+    }
+    fn recorded(&mut self) {
+        self.film = None;
+        self.arm_tick();
+        match film::DONE.lock().unwrap().take() {
+            Some(Ok(p)) => { self.tell_with(t("Recording saved  \u{2022}  Click to open").into(), "\u{E714}"); self.reopen = Some(format!("|{}", p.display())); self.arm_note(8_000); }
+            Some(Err(e)) => { self.tell_with(f("The recording failed: {}", &[&e]), "\u{E783}"); self.arm_note(5_000); }
+            None => self.say(),
+        }
+    }
     /// Whole seconds left, rounded so a fresh ten minutes reads 10:00.
     fn left(&self, end: Instant) -> Duration { if self.up { return Duration::from_secs(end.elapsed().as_secs()) } Duration::from_secs_f32(end.saturating_duration_since(Instant::now()).as_secs_f32().round()) }
     /// Wakes each second while a countdown is on screen, else only when it ends.
     fn arm_tick(&self) {
         unsafe {
-            let Some(end) = self.timer else { let _ = KillTimer(Some(self.control), TIMER_TICK); return };
-            let ms = end.saturating_duration_since(Instant::now()).as_millis() as u32;
             let seen = self.bars.iter().any(|b| !b.covered);
+            let Some(end) = self.timer else {
+                match self.film.as_ref().filter(|_| seen) { Some(f) => { SetTimer(Some(self.control), TIMER_TICK, 1005 - f.since.elapsed().subsec_millis(), None); } None => { let _ = KillTimer(Some(self.control), TIMER_TICK); } }
+                return
+            };
+            let ms = end.saturating_duration_since(Instant::now()).as_millis() as u32;
             if self.up { if seen { SetTimer(Some(self.control), TIMER_TICK, 1005 - end.elapsed().subsec_millis(), None); } else { let _ = KillTimer(Some(self.control), TIMER_TICK); } return }
             SetTimer(Some(self.control), TIMER_TICK, if seen { (ms + 500) % 1000 + 1 } else { ms + 1 }.min(ms + 1), None);
         }
@@ -3009,8 +3043,10 @@ impl App {
         self.searching = Some(self.here());
         self.search.clips = self.clips();
         self.search.spaces = self.settings.spaces.iter().map(|s| s.name.clone()).collect();
+        (self.search.profiles, self.search.profile) = (self.settings.profiles.iter().map(|p| p.0.clone()).collect(), self.settings.profile.clone());
         self.search.bar = self.settings.bar.clone();
         self.search.quiet = self.settings.has("quiet");
+        self.search.filming = self.film.is_some();
         (self.search.awake, self.search.mic) = (self.panel.awake.is_some(), self.panel.status.mic);
         self.search.time = self.usage.as_ref().map(|u| ((0..7).map(|d| u.day(d)).collect(), u.apps().into_iter().map(|(a, s)| (self.app_name(&a), a, s)).collect()));
         self.search.pins = self.settings.apps.iter().take(12).cloned().collect();
@@ -3054,6 +3090,8 @@ impl App {
             search::Action::Focus(d) => self.start_focus(*d),
             search::Action::StopTimer => self.stop_timer(),
             search::Action::Watch => self.start_watch(),
+            search::Action::Film(mic) => self.record(*mic),
+            search::Action::StopFilm => if let Some(f) = &self.film { f.stop() },
             search::Action::Note(n) if n.is_empty() => self.open_notes(),
             search::Action::Note(n) => { pad::add(n); self.tell_with(t("Added to your notes").into(), "\u{E70B}"); }
             search::Action::Todo(t) => { self.settings.todos.push(t.clone()); self.saved(); }
@@ -3071,6 +3109,9 @@ impl App {
             }
             search::Action::DeleteSpace(n) => { self.settings.spaces.retain(|s| s.name != *n); self.saved(); }
             search::Action::OpenSpace(n) => self.open_space(n),
+            search::Action::SaveProfile(n) => { self.settings.save_profile(n); self.saved(); self.tell(f("Profile {} saved", &[n])); }
+            search::Action::DeleteProfile(n) => { self.settings.drop_profile(n); self.saved(); }
+            search::Action::OpenProfile(n) => self.open_profile(n),
             search::Action::Setup => self.open_setup(),
             search::Action::Choose(i) => self.choose(*i),
             search::Action::Awake(m) => self.keep_awake(*m),
@@ -3245,11 +3286,12 @@ enum Under { App(Item, Vec<HWND>), Folder(u32, Vec<String>), File(String), Start
 /// A name in a menu, not too long, and without a letter that Windows would take for a shortcut.
 fn label(s: &str) -> String { let t: String = s.chars().take(48).collect(); format!("{}{}", t.replace('&', "&&").replace('\t', " "), if t.len() < s.len() { "\u{2026}" } else { "" }) }
 /// Looks that are off until they are chosen, by the name they have in the settings file.
-const CHOICES: [(&str, &str); 12] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time"), ("rows", "Second row when the apps do not fit")];
+const CHOICES: [(&str, &str); 13] = [("hide", "Hide the bar until the mouse is at the edge"), ("group", "One icon for all windows of an app"), ("names", "Names next to the icons"), ("desktops", "Button for virtual desktops"), ("seconds", "Show seconds"), ("region", "Time and dates as in the Windows region settings"), ("maximised", "Hide the bar only while a window is maximised"), ("bin", "Recycle Bin"), ("quiet", "Do not disturb"), ("grow", "Icons grow under the mouse"), ("time", "Keep track of screen time"), ("rows", "Second row when the apps do not fit"), ("preview", "Look at a file with the Space key")];
 const LOOK: usize = 4; // in place of the window that an agent sends along, which is never this number
 const CHOICE: usize = 40;
 const PLACE: usize = 60; // the edges
 const FOLDER: usize = 2000; // what an app can share a folder with, or the apps in one
+const SETUP: usize = 5000; // the saved profiles of the bar
 const PROFILE: usize = 3000; // and up: the profiles of a browser
 const SILENT: usize = 1500; // the silenced apps
 const TRAY: usize = 1000; // the tray icons
@@ -3386,6 +3428,13 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             }
             let _ = AppendMenuW(own, MF_POPUP, place.0 as usize, &words::h("Position"));
         }
+        let (setups, worn) = with(|a| (a.settings.profiles.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), a.settings.profile.clone())).unwrap_or_default();
+        if let Ok(all) = CreatePopupMenu() {
+            for (i, n) in setups.iter().enumerate() { let _ = AppendMenuW(all, if *n == worn { MF_CHECKED } else { MF_STRING }, SETUP + i, &HSTRING::from(label(n))); }
+            if !setups.is_empty() { line(all); }
+            add(all, 57, words::t("Save this one\u{2026}"));
+            let _ = AppendMenuW(own, MF_POPUP, all.0 as usize, &words::h("Profiles"));
+        }
         choice(own, 8);
         let silent = with(|a| a.settings.silent.clone()).unwrap_or_default();
         if let (false, Ok(sub)) = (silent.is_empty(), CreatePopupMenu()) {
@@ -3423,6 +3472,8 @@ fn menu(h: HWND, hit: Hit, p: POINT) {
             (37, Under::App(i, _)) => { with(|a| a.wear_icon(&i.app, None)); }
             (n, _) if (BRIEFS..BRIEFS + board::BRIEF.len()).contains(&(n as usize)) => { with(|a| if let Some(b) = board::BRIEF.get(n as usize - BRIEFS) { a.toggle_number(b.0.into()) }); }
             (n, _) if (CHOICE..CHOICE + CHOICES.len()).contains(&(n as usize)) => { with(|a| a.choose(n as usize - CHOICE)); }
+            (n, _) if (SETUP..SETUP + setups.len()).contains(&(n as usize)) => { with(|a| a.open_profile(&setups[n as usize - SETUP])); }
+            (57, _) => { with(|a| { if a.searching.is_none() { a.toggle_search(); } if a.searching.is_some() { a.search.ask(&words::begin("save profile ")); a.draw_search(); } }); }
             (n, _) if (TRAY..TRAY + icons.len()).contains(&(n as usize)) => { with(|a| a.keep_icon(icons[n as usize - TRAY].0.clone())); }
             (2, _) => PostQuitMessage(0),
             (18, _) => { with(App::open_setup); }
@@ -3583,6 +3634,7 @@ unsafe extern "system" fn control(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         MSG_USED => a.read_used(w.0 == 1),
         MSG_BIN => { SetTimer(Some(h), TIMER_BIN, 400, None); }
         MSG_BINNED => if a.bin != (w.0 as i64, l.0 as i64) { a.bin = (w.0 as i64, l.0 as i64); a.draw_all(Kind::Apps); a.say(); },
+        MSG_FILM => a.recorded(),
         MSG_KEY if w.0 == keys::SEARCH => a.toggle_search(),
         // Now, and not in the hook, because there the key has not changed anything yet.
         MSG_KEY if w.0 == keys::CAPS => a.mention(if GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 { t("Caps Lock is on") } else { t("Caps Lock is off") }.into(), "\u{E752}"),
@@ -3892,7 +3944,7 @@ fn main() -> Result<()> {
         let canvas_size = canvas.size();
         let mut app = App { control: hub, canvas, bars: vec![], edge: if args.iter().any(|a| a == "--top") { Edge::Top } else { settings.edge }, alone: false, beside, desks: desks::read(), keyed: None, brink: None, calm: 0, peek: switcher::Switcher::peek(peek), peeking: None, windows: vec![], active: HWND::default(), recent: vec![], flashing: vec![],
             icons: HashMap::new(), media, send, track: None, cover: None, cover_colours: None, hover: (HWND::default(), Hit::None), stale: vec![], open: None, moving: false, last_frame: Instant::now(),
-            small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., usage: settings.has("time").then(usage::Usage::new), pomodoro: None, up: false, rang: false,
+            small: canvas_size, search: search::Search::new(search, hub, MSG_FOUND), searching: None, switcher: switcher::Switcher::new(switch), timer: None, timer_length: 1., film: None, usage: settings.has("time").then(usage::Usage::new), pomodoro: None, up: false, rang: false,
             pressed: (HWND::default(), Hit::None), drag: None, slide: None, seek: None, turning: false, player: None, gone: vec![], names: Default::default(), signs: HashMap::new(), badges: HashMap::new(), arriving: None, leaving: None, ghost,
             language: Default::default(), panel: panel::Panel::new(quick), status, control_status, tray: if beside { Default::default() } else { tray::start(hub, MSG_TRAY) }, kept: vec![], inbox, notes: vec![], note: None, told: None, reopen: None, seen: HashMap::new(), shut: vec![], called: None, card: None, shown_device: 0, heard: None, drop_here: false, binning: false, busy: false, day: Default::default(), numbers: vec![], held: None,
             setup: setup::Setup::new(options), system: look::system(), picture: None, worn: Default::default(), raw: None, picked: Default::default(), reel: vec![], turn: 0, shown: 0, wound: Default::default(), settings, board: board::Board::new(wide), feed, board_data, history: vec![], used: vec![], light: None, bin: (0, 0), opening: vec![], focus: false, held_back: 0, picker: None, glass, loupe, worked: (0, Instant::now()), note_until: None, melted: None, drift: 0., phase: 1.2, beat: 0., signal: None, meter: None, sound: [0.; 4], loudest: 0., began: Instant::now(),
@@ -3919,6 +3971,7 @@ fn main() -> Result<()> {
         listen::watch(move |first| { let _ = PostMessageW(Some(HWND(to as _)), MSG_USED, WPARAM(first as usize), LPARAM(0)); });
         with(|a| { a.read_bin(); a.update_alone(); let now = calendar::now(); a.unsilence(|s| s.until != 0 && s.until <= now); if let Some(p) = look { a.read_look(p.into()); } });
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+        with(|a| a.look_at_files());
         if !beside { keys::start(hub, MSG_KEY); SetTimer(Some(hub), TIMER_UPDATE, 60_000, None); } // not at once, so signing in stays quick
         let _ = windows::Win32::System::Power::RegisterPowerSettingNotification(HANDLE(hub.0), &windows::Win32::System::SystemServices::GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE);
 
