@@ -78,6 +78,7 @@ Press the Win key and type. Over a fullscreen game or video it brings the whole 
 - `colour picker` copies the colour of any point on the screen
 - The microphone in the box starts the voice typing of Windows
 - Quick notes with `note`, a screenshot with `screenshot`, and how long you used each app with `screen time`
+- Film the screen with `record`, with the sound of the PC and, if you choose it, the microphone. The pill shows the time and a click stops it. The MP4 goes to `Videos\Gumdrop`
 - Type `?` to see every command
 
 </td>
@@ -144,6 +145,8 @@ The bar itself can change too:
 
 - Put it at any edge of the screen, a different one on each screen if you like (open the settings on that screen), hide it until the mouse gets there or only while a window is maximised, or show it on one screen only
 - A second row when the apps do not fit in one. It is off until you turn it on, and goes away again when there is room
+- Profiles keep the apps, places and look of the bar under a name. Save one with `save profile work`, and switch with `profile` or in the right-click menu
+- Press Space on a file in Explorer or on the desktop to look at it: pictures, text, folders, and documents that Windows has a preview for. The arrow keys go to the next file. It is off until you turn it on
 - Drag any of its three islands along the edge. The others make room. Hold the apps by the four squares, and the pill or the clock anywhere
 - Leave out the apps, the pill or the clock: right-click the bar and choose **Show on this screen**. Each screen keeps its own set and places
 - Group the windows of an app, show names beside the icons, or let icons grow under the mouse

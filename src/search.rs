@@ -21,7 +21,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 #[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
-    Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), SaveSpace(String), OpenSpace(String), DeleteSpace(String), SaveProfile(String), OpenProfile(String), DeleteProfile(String), NameFolder(u32, String),
+    Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), Film(bool), StopFilm, SaveSpace(String), OpenSpace(String), DeleteSpace(String), SaveProfile(String), OpenProfile(String), DeleteProfile(String), NameFolder(u32, String),
     Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour, Dark(bool), Repo(String),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -40,7 +40,7 @@ type Files = Arc<Mutex<(String, Vec<String>)>>; // query, paths
 pub struct Search {
     pub window: HWND, pub query: String, pub found: Vec<Found>, pub at: usize,
     apps: Apps, recent: Recent, files: Files, ask_files: Sender<String>, hub: HWND, msg: u32, icons: HashMap<String, Option<ID2D1Bitmap>>,
-    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub profiles: Vec<String>, pub profile: String, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub awake: bool, pub mic: Option<bool>, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub over: bool, pub sure: bool, // over: the mouse is on the microphone, folder: the one that gets a name, sure: the next press really restarts or turns off
+    top: usize, pub clips: Vec<(clip::Copied, bool)>, pub spaces: Vec<String>, pub filming: bool, pub profiles: Vec<String>, pub profile: String, pub bar: Vec<String>, zones: Vec<String>, pub pins: Vec<Pin>, pub folder: u32, pub quiet: bool, pub awake: bool, pub mic: Option<bool>, pub time: Option<(Vec<u64>, Vec<(String, String, u64)>)>, pub over: bool, pub sure: bool, // over: the mouse is on the microphone, folder: the one that gets a name, sure: the next press really restarts or turns off
 }
 
 impl Search {
@@ -50,7 +50,7 @@ impl Search {
         let files: Files = Default::default();
         let (out, to) = (files.clone(), hub.0 as usize);
         std::thread::spawn(move || find_files(rx, &out, HWND(to as _), msg));
-        let s = Self { window, query: String::new(), profiles: vec![], profile: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, awake: false, mic: None, time: None, over: false, sure: false };
+        let s = Self { window, query: String::new(), filming: false, profiles: vec![], profile: String::new(), found: vec![], at: 0, apps: Default::default(), recent: Default::default(), files, ask_files, hub, msg, icons: HashMap::new(), top: 0, clips: vec![], spaces: vec![], bar: vec![], zones: vec![], pins: vec![], folder: 0, quiet: false, awake: false, mic: None, time: None, over: false, sure: false };
         s.load_apps();
         s
     }
@@ -136,6 +136,12 @@ impl Search {
         if let Some(d) = ask::timer(&typed) { self.found.push(if typed.starts_with("focus") { glyph(f("Focus for {}", &[&clock(d)]), t("Messages wait until it is over"), Action::Focus(d), "\u{E708}") } else { glyph(f("Start a timer for {}", &[&clock(d)]), t("Shows in the pill"), Action::Timer(d), "\u{E916}") }); }
         // Windows' own capture: an area, a window or a screen. What it copies lands in the clipboard history here too.
         if typed == "screenshot" { self.found.push(glyph(t("Take a screenshot").into(), t("Copied, and saved with your pictures"), Action::Open("ms-screenclip:".into()), "\u{E722}")); }
+        if typed == "record" || typed == "record screen" {
+            if self.filming { self.found.push(glyph(t("Stop the recording").into(), "", Action::StopFilm, "\u{E71A}")); } else {
+                self.found.push(glyph(t("Record this screen").into(), t("With the sound of this PC, saved in your videos"), Action::Film(false), "\u{E714}"));
+                self.found.push(glyph(t("Record this screen and the microphone").into(), t("With the sound of this PC, saved in your videos"), Action::Film(true), "\u{E720}"));
+            }
+        }
         if typed == "stopwatch" { self.found.push(glyph(t("Start the stopwatch").into(), t("Shows in the pill"), Action::Watch, "\u{E916}")); }
         if typed == "stopwatch" || typed == "stop timer" || q == "timer stop" || q == "cancel timer" { self.found.push(glyph(t("Stop the timer").into(), "", Action::StopTimer, "\u{E71A}")); }
 
@@ -348,7 +354,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("clip", "Text and pictures you copied before", "clip ", "\u{E8C8}"), ("save workspace work", "Remembers the open windows. Later, \u{201C}workspace\u{201D} opens them", "save workspace ", "\u{E74E}"),
     ("save profile work", "Remembers how the bar is set up. Later, \u{201C}profile\u{201D} switches to it", "save profile ", "\u{E748}"),
     ("Gym Fri 7am", "Adds an event. The pill tells you 30 minutes before", "", "\u{E787}"), ("bar processor", "Keeps a small number next to the clock", "bar ", "\u{E950}"),
-    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
+    ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("record", "Films the screen the mouse is on. A click on the pill stops it", "record", "\u{E714}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E736}"),
     ("github owner/name", "Keeps the stars of a public repository next to the clock", "github ", "\u{E734}"),
     ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
