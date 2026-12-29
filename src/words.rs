@@ -6,11 +6,12 @@ use windows::{core::HSTRING, Win32::Globalization::GetUserDefaultUILanguage};
 pub const LANGUAGES: [(&str, &str); 5] = [("", "Windows"), ("en", "English"), ("zh", "\u{4E2D}\u{6587}"), ("it", "Italiano"), ("fr", "Fran\u{E7}ais")];
 const TABLE: &str = include_str!("words.txt");
 /// What starts a command in the search, in English and then in each other language.
-const COMMANDS: [(&str, [&str; 3]); 32] = [
+const COMMANDS: [(&str, [&str; 3]); 35] = [
     ("record", ["\u{5F55}\u{5C4F}", "registra", "filmer"]),
     ("save profile", ["\u{4FDD}\u{5B58}\u{914D}\u{7F6E}", "salva profilo", "enregistrer profil"]), ("delete profile", ["\u{5220}\u{9664}\u{914D}\u{7F6E}", "elimina profilo", "supprimer profil"]), ("profile", ["\u{914D}\u{7F6E}", "profilo", "profil"]),
     ("headlines", ["\u{65B0}\u{95FB}", "notizie", "actualit\u{E9}s"]), ("colour picker", ["\u{53D6}\u{8272}\u{5668}", "contagocce", "pipette"]),
     ("countdown", ["\u{5012}\u{6570}", "conto alla rovescia", "compte \u{E0} rebours"]), ("website", ["\u{7F51}\u{7AD9}", "sito", "site"]), ("stock", ["\u{80A1}\u{7968}", "azione", "action"]), ("youtube", ["youtube", "youtube", "youtube"]),
+    ("gmail", ["gmail", "gmail", "gmail"]), ("football", ["\u{8DB3}\u{7403}", "calcio", "football"]), ("habit", ["\u{4E60}\u{60EF}", "abitudine", "habitude"]),
     ("currency", ["\u{8D27}\u{5E01}", "valuta", "devise"]),
     ("screen time", ["\u{5C4F}\u{5E55}\u{65F6}\u{95F4}", "tempo di utilizzo", "temps d\u{2019}\u{E9}cran"]),
     ("screenshot", ["\u{622A}\u{56FE}", "schermata", "capture"]),

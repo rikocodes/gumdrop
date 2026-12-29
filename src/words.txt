@@ -946,3 +946,65 @@ Keeps the price of a share next to the clock | 在时钟旁显示股票价格 | 
 youtube @YouTube | youtube @YouTube | youtube @YouTube | youtube @YouTube
 Keeps the subscribers of a channel next to the clock | 在时钟旁显示频道的订阅者数 | Tiene gli iscritti di un canale accanto all’orologio | Garde les abonnés d’une chaîne à côté de l’horloge
 Not every shop answered | 并非所有店铺都有回应 | Non tutti i negozi hanno risposto | Toutes les boutiques n’ont pas répondu
+Internet speed | 网速 | Velocità di Internet | Débit Internet
+Habits | 习惯 | Abitudini | Habitudes
+Water | 喝水 | Acqua | Eau
+Free games | 免费游戏 | Giochi gratis | Jeux gratuits
+Game deals | 游戏优惠 | Offerte sui giochi | Promos de jeux
+Rocket launches | 火箭发射 | Lanci di razzi | Lancements de fusées
+Steam friends | Steam 好友 | Amici di Steam | Amis Steam
+Football | 足球 | Calcio | Football
+It needs 2-Step Verification at Google | 需要在 Google 开启两步验证 | Serve la verifica in due passaggi di Google | Il faut la validation en deux étapes de Google
+It asks for a domain, and localhost will do | 它会要求填写域名，填 localhost 即可 | Chiede un dominio, basta localhost | Un domaine est demandé, localhost suffit
+A free account at football-data.org has one | football-data.org 的免费账号就有 | Un account gratuito di football-data.org ne ha una | Un compte gratuit football-data.org en a une
+An app password opens your whole mailbox | 应用专用密码可以打开你的整个邮箱 | Una password per le app apre tutta la posta | Ce mot de passe ouvre toute la boîte mail
+Type gmail and your address in search | 在搜索中输入 gmail 和你的地址 | Scrivi gmail e il tuo indirizzo nella ricerca | Tapez gmail et votre adresse dans la recherche
+Unread mail | 未读邮件 | Posta non letta | Mails non lus
+Sign in to Steam on this PC first | 请先在这台电脑上登录 Steam | Prima accedi a Steam su questo PC | Connectez-vous d’abord à Steam sur ce PC
+Your list of friends is private | 你的好友列表是私密的 | La tua lista di amici è privata | Votre liste d’amis est privée
+Friends online | 在线好友 | Amici online | Amis en ligne
+Friends online, {} in a game | 在线好友，{} 人在游戏中 | Amici online, {} in gioco | Amis en ligne, {} en jeu
+Nobody is online | 没有人在线 | Nessuno è online | Personne n’est en ligne
+In a game | 游戏中 | In gioco | En jeu
+Away | 离开 | Assente | Absent
+Online | 在线 | Online | En ligne
+Over | 已结束 | Finita | Terminé
+No match today | 今天没有比赛 | Nessuna partita oggi | Aucun match aujourd’hui
+No match this week | 本周没有比赛 | Nessuna partita questa settimana | Aucun match cette semaine
+By football-data.org, a little late | 来自 football-data.org，略有延迟 | Da football-data.org, con un po’ di ritardo | Par football-data.org, avec un peu de retard
+Add or remove a club… | 添加或移除球队… | Aggiungi o togli una squadra… | Ajouter ou retirer un club…
+{}% off, was {} USD | 便宜 {}%，原价 {} USD | {}% in meno, era {} USD | {} % de moins, au lieu de {} USD
+Click to measure | 点击测速 | Clicca per misurare | Cliquez pour mesurer
+Measuring | 正在测速 | Misurazione | Mesure en cours
+By {} | 来自 {} | Da {} | Par {}
+Downloaded from Cloudflare | 从 Cloudflare 下载 | Scaricato da Cloudflare | Téléchargé depuis Cloudflare
+It downloads up to 85 MB | 最多下载 85 MB | Scarica fino a 85 MB | Télécharge jusqu’à 85 Mo
+Measure | 测速 | Misura | Mesurer
+Measure again | 重新测速 | Misura di nuovo | Mesurer à nouveau
+Type habit and its name in search | 在搜索中输入 习惯 和它的名称 | Scrivi abitudine e il suo nome nella ricerca | Tapez habitude et son nom dans la recherche
+Habits done today | 今天完成的习惯 | Abitudini fatte oggi | Habitudes faites aujourd’hui
+Glasses of water today | 今天喝的水（杯） | Bicchieri d’acqua oggi | Verres d’eau aujourd’hui
+Days in a row: {} | 连续天数：{} | Giorni di fila: {} | Jours d’affilée : {}
+A click when it is done | 完成后点一下 | Un clic quando è fatta | Un clic quand c’est fait
+Add a habit… | 添加习惯… | Aggiungi un’abitudine… | Ajouter une habitude…
+One more glass | 再喝一杯 | Un bicchiere in più | Un verre de plus
+One less | 减少一杯 | Uno in meno | Un de moins
+Forget the address | 忘记这个地址 | Dimentica l’indirizzo | Oublier l’adresse
+Its unread mail next to the clock | 在时钟旁显示未读邮件 | La posta non letta accanto all’orologio | Ses mails non lus à côté de l’horloge
+Type your address | 输入你的地址 | Scrivi il tuo indirizzo | Tapez votre adresse
+Stop following every club | 停止关注所有球队 | Non seguire più nessuna squadra | Ne plus suivre aucun club
+Its matches next to the clock, with a free key of football-data.org | 在时钟旁显示它的比赛，需要 football-data.org 的免费密钥 | Le sue partite accanto all’orologio, con una chiave gratuita di football-data.org | Ses matchs à côté de l’horloge, avec une clé gratuite de football-data.org
+Type the name of a club | 输入球队名称 | Scrivi il nome di una squadra | Tapez le nom d’un club
+Forget every habit | 忘记所有习惯 | Dimentica tutte le abitudini | Oublier toutes les habitudes
+Keep up {}, or forget it | 坚持 {}，或忘记它 | Porta avanti {}, o dimenticala | Garder {}, ou l’oublier
+Counts the days in a row | 统计连续天数 | Conta i giorni di fila | Compte les jours d’affilée
+gmail name@gmail.com | gmail name@gmail.com | gmail name@gmail.com | gmail name@gmail.com
+Keeps your unread mail next to the clock | 在时钟旁显示未读邮件 | Tiene la posta non letta accanto all’orologio | Garde vos mails non lus à côté de l’horloge
+football Juventus | 足球 Juventus | calcio Juventus | football Juventus
+Keeps the matches of a club next to the clock | 在时钟旁显示球队的比赛 | Tiene le partite di una squadra accanto all’orologio | Garde les matchs d’un club à côté de l’horloge
+habit read | 习惯 阅读 | abitudine leggere | habitude lire
+Counts the days in a row that you did it | 统计你连续做到的天数 | Conta i giorni di fila in cui l’hai fatto | Compte les jours d’affilée où vous l’avez fait
+Gmail | Gmail | Gmail | Gmail
+For free | 免费 | Gratis | Gratuit
+Playing now | 正在进行 | In corso | En cours
+Ends: {} | 截止：{} | Scade: {} | Fin : {}

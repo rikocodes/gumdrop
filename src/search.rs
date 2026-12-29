@@ -22,7 +22,7 @@ const CHOSEN: u32 = 3; const CARET: u32 = 4; const NUDGE: u32 = 5; const RISE: u
 pub enum Action {
     Open(String), Copy(String), Shot(Arc<clip::Shot>), Timer(Duration), Focus(Duration), StopTimer, Watch, Note(String), Type(&'static str), Nothing,
     Todo(store::Todo), Weather(String), News(String), Money(String), Calendar(String), Clock(String), Film(bool), StopFilm, SaveSpace(String), OpenSpace(String), DeleteSpace(String), SaveProfile(String), OpenProfile(String), DeleteProfile(String), NameFolder(u32, String),
-    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour, Dark(bool), Repo(String), Countdown(Option<store::Typed>), Follow(&'static str, String),
+    Event(String, i64, bool), Bar(&'static str), Launch(String), Power(Power), Setup, Choose(usize), Awake(Option<i64>), Microphone, Colour, Dark(bool), Repo(String), Countdown(Option<store::Typed>), Follow(&'static str, String), Habit(String),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Power { Lock, Sleep, SignOut, Restart, Off }
@@ -235,6 +235,17 @@ impl Search {
             v.push(if u.eq_ignore_ascii_case("off") { row(t("Stop following every channel").into(), "", Action::Follow("youtube", String::new()), "\u{E714}") }
                 else if let Some(u) = crate::accounts::handle(u) { row(f("Follow {}, or stop following it", &[&format!("@{u}")]), t("Its subscribers next to the clock, with a key of your own"), Action::Follow("youtube", u), "\u{E714}") }
                 else { row(t("Type the name of a channel").into(), &f("Such as {}", &[&"@YouTube"]), Action::Nothing, "\u{E714}") });
+        } else if let Some(u) = after(&q, "gmail").filter(|t| !t.is_empty()) {
+            v.push(if u.eq_ignore_ascii_case("off") { row(t("Forget the address").into(), "", Action::Follow("gmail", String::new()), "\u{E715}") }
+                else if let Some(u) = crate::mail::address(u) { row(f("Follow {}, or stop following it", &[&u]), t("Its unread mail next to the clock"), Action::Follow("gmail", u), "\u{E715}") }
+                else { row(t("Type your address").into(), &f("Such as {}", &[&"name@gmail.com"]), Action::Nothing, "\u{E715}") });
+        } else if let Some(u) = after(&q, "football").filter(|t| !t.is_empty()) {
+            v.push(if u.eq_ignore_ascii_case("off") { row(t("Stop following every club").into(), "", Action::Follow("football", String::new()), "\u{E774}") }
+                else if let Some(u) = crate::accounts::club(u) { row(f("Follow {}, or stop following it", &[&u]), t("Its matches next to the clock, with a free key of football-data.org"), Action::Follow("football", u), "\u{E774}") }
+                else { row(t("Type the name of a club").into(), &f("Such as {}", &[&"Juventus"]), Action::Nothing, "\u{E774}") });
+        } else if let Some(u) = after(&q, "habit").filter(|t| !t.is_empty()) {
+            v.push(if u.eq_ignore_ascii_case("off") { row(t("Forget every habit").into(), "", Action::Habit(String::new()), "\u{E73E}") }
+                else { row(f("Keep up {}, or forget it", &[&u]), t("Counts the days in a row"), Action::Habit(u.chars().take(40).collect()), "\u{E73E}") });
         } else if let Some(u) = after(&q, "website").filter(|t| !t.is_empty()) {
             v.push(if u.eq_ignore_ascii_case("off") { row(t("Stop watching every website").into(), "", Action::Follow("websites", String::new()), "\u{E95E}") }
                 else if let Some(u) = crate::facts::site(u) { row(f("Watch {}, or stop watching it", &[&u]), t("Asks it every five minutes whether it still answers"), Action::Follow("websites", u), "\u{E95E}") }
@@ -373,7 +384,7 @@ pub const HELP: &[(&str, &str, &str, &str)] = &[
     ("todo pay rent friday 9am", "Adds a to-do to the board. The pill tells you when it is time", "todo ", "\u{E73A}"), ("timer 10 min", "Counts down in the pill", "timer ", "\u{E916}"), ("screenshot", "An area, a window or the whole screen", "screenshot", "\u{E722}"), ("record", "Films the screen the mouse is on. A click on the pill stops it", "record", "\u{E714}"), ("screen time", "How long you used each app today", "screen time", "\u{E916}"), ("stopwatch", "Counts up in the pill", "stopwatch", "\u{E916}"), ("note wifi code 1234", "Writes a line in your notes. Without a line it opens them", "note ", "\u{E70B}"), ("weather Rome", "Shows it on the board", "weather ", "\u{E753}"),
     ("headlines https://\u{2026}", "The news of any RSS or Atom feed next to the clock", "headlines ", "\u{E736}"),
     ("github owner/name", "Keeps the stars of a public repository next to the clock", "github ", "\u{E734}"),
-    ("countdown Rome 12 August", "Counts the days next to the clock", "countdown ", "\u{E823}"), ("website example.com", "Tells next to the clock whether it still answers", "website ", "\u{E95E}"), ("stock AAPL", "Keeps the price of a share next to the clock", "stock ", "\u{E9D2}"), ("youtube @YouTube", "Keeps the subscribers of a channel next to the clock", "youtube ", "\u{E714}"),
+    ("countdown Rome 12 August", "Counts the days next to the clock", "countdown ", "\u{E823}"), ("website example.com", "Tells next to the clock whether it still answers", "website ", "\u{E95E}"), ("stock AAPL", "Keeps the price of a share next to the clock", "stock ", "\u{E9D2}"), ("gmail name@gmail.com", "Keeps your unread mail next to the clock", "gmail ", "\u{E715}"), ("football Juventus", "Keeps the matches of a club next to the clock", "football ", "\u{E774}"), ("habit read", "Counts the days in a row that you did it", "habit ", "\u{E73E}"), ("youtube @YouTube", "Keeps the subscribers of a channel next to the clock", "youtube ", "\u{E714}"),
     ("colour picker", "Copies the colour of any point on the screen", "colour picker", "\u{EF3C}"),
     ("10 km in miles", "Lengths, weights, volumes, speeds and temperatures", "", "\u{E8EF}"),
     ("clock Tokyo", "Adds a clock to the board", "clock ", "\u{E917}"), ("currency EUR USD", "Keeps an exchange rate next to the clock", "currency ", "\u{E8AB}"), ("calendar https://\u{2026}", "Adds any calendar link to the board", "calendar ", "\u{E787}"),

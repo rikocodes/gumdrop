@@ -32,6 +32,7 @@ mod github;
 mod motion;
 mod notes;
 mod graphics;
+mod mail;
 mod limits;
 mod pad;
 mod panel;
@@ -2622,7 +2623,7 @@ impl App {
             Todo(i) if right => { self.settings.todos.remove(i); self.saved(); }
             Clock(i) if right => { self.settings.clocks.remove(i); self.saved(); }
             Event(i) if right => { self.settings.events.remove(i); self.saved(); }
-            Line(i) if right => { let Some(Some(details::Act::Countdown(n))) = self.board.one.as_ref().and_then(|d| d.rows.get(i)).map(|r| r.act.clone()) else { return }; self.settings.countdowns.remove(n); self.saved(); }
+            Line(i) if right => { let Some(Some(a)) = self.board.one.as_ref().and_then(|d| d.rows.get(i)).map(|r| r.act.clone()) else { return }; match a { details::Act::Countdown(n) => { self.settings.countdowns.remove(n); } details::Act::Habit(n) => { self.settings.habits.remove(n); } _ => return } self.saved(); }
             _ if right => return,
             Todo(i) => { self.settings.todos[i].done ^= true; self.saved(); }
             Keep(p) => { let Some(n) = self.board.name(p) else { return }; self.toggle_number(n) }
@@ -3126,6 +3127,7 @@ impl App {
             }
             search::Action::Countdown(c) => self.count_down(c.clone()),
             search::Action::Follow(n, u) => self.follow_one(n, u),
+            search::Action::Habit(n) => self.new_habit(n.clone()),
             // From a card, where the search is still closed.
             search::Action::Type(s) => { if self.searching.is_none() { self.toggle_search(); } self.search.ask(&words::begin(s)); self.draw_search(); }
             search::Action::Bar(n) => self.toggle_number(n.to_string()),

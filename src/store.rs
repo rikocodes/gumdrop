@@ -32,7 +32,9 @@ pub struct Settings {
     /// Apps pinned to the bar, cards kept in the bar, events typed in search, files dropped on the pill.
     pub apps: Vec<Pin>, pub bar: Vec<String>, pub events: Vec<Typed>, /// Days that are counted down to, and websites that are watched.
     pub countdowns: Vec<Typed>, pub sites: Vec<String>, /// Shares and channels to follow.
-    pub stocks: Vec<String>, pub channels: Vec<String>, pub stash: Vec<String>,
+    pub stocks: Vec<String>, pub channels: Vec<String>, /// The address at Gmail, none or one, and football clubs to follow.
+    pub mail: Vec<String>, pub clubs: Vec<String>, pub habits: Vec<Habit>, /// The day that glasses were last counted on, and how many.
+    pub water: (i64, u32), pub stash: Vec<String>,
     /// Where battery saver started before we turned it on. 0 when we did not.
     pub saver: u32,
     /// How big everything is drawn, in percent. 0 when never chosen.
@@ -71,6 +73,9 @@ pub struct Silent { pub app: String, pub name: String, pub until: i64, pub was: 
 /// Pins with the same `folder` share one place in the bar, where the first of them is. 0 is none.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Pin { pub app: String, pub name: String, pub folder: u32 }
+/// `last` is the day it was done last, and `run` how many days in a row that made.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Habit { pub name: String, pub last: i64, pub run: u32 }
 /// `at` is in minutes since 1970 on the local clock.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Typed { pub title: String, pub at: i64, pub all_day: bool }
@@ -274,6 +279,8 @@ fn parse(t: &str) -> Result<Settings> {
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         countdowns: objects(&o, "countdowns").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(), sites: strings(&o, "websites").iter().filter_map(|s| crate::facts::site(s)).take(crate::facts::SITES).collect(),
         stocks: strings(&o, "stocks").iter().filter_map(|s| crate::accounts::symbol(s)).take(crate::accounts::FOLLOWED).collect(), channels: strings(&o, "channels").iter().filter_map(|s| crate::accounts::handle(s)).take(crate::accounts::FOLLOWED).collect(),
+        mail: strings(&o, "gmail").iter().filter_map(|s| crate::mail::address(s)).take(1).collect(), clubs: strings(&o, "clubs").iter().filter_map(|s| crate::accounts::club(s)).take(crate::accounts::FOLLOWED).collect(),
+        habits: objects(&o, "habits").iter().map(|h| Habit { name: text(h, "name"), last: number(h, "last") as i64, run: number(h, "run") as u32 }).collect(), water: (number(&o, "waterDay") as i64, number(&o, "water") as u32),
         todos: objects(&o, "todos").iter().map(|t| Todo { text: text(t, "text"), done: t.GetNamedBoolean(h!("done")).unwrap_or(false), due: Typed::read(String::new(), &text(t, "due")).map(|d| (d.at, d.all_day)) }).collect(),
         profile: text(&o, "profile"), profiles: objects(&o, "profiles").iter().map(|p| (text(p, "name"), text(p, "setup"))).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
@@ -365,7 +372,8 @@ impl Settings {
         let layouts: Vec<_> = self.layouts.iter().map(|(s, l)| format!("\n    {{\"screen\": {}, {}}}", q(s), layout_json(l))).collect();
         let edges: Vec<_> = self.edges.iter().map(|(s, e)| format!("\n    {{\"screen\": {}, \"edge\": {}}}", q(s), q(e.name()))).collect();
         let profiles: Vec<_> = self.profiles.iter().map(|(n, s)| format!("\n    {{\"name\": {}, \"setup\": {}}}", q(n), q(s))).collect();
-        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k))) + &format!("\n  \"countdowns\": [{}],\n  \"websites\": [{}],\n  \"stocks\": [{}],\n  \"channels\": [{}],", dated(&self.countdowns).join(","), all(&self.sites), all(&self.stocks), all(&self.channels));
+        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k))) + &format!("\n  \"countdowns\": [{}],\n  \"websites\": [{}],\n  \"stocks\": [{}],\n  \"channels\": [{}],", dated(&self.countdowns).join(","), all(&self.sites), all(&self.stocks), all(&self.channels))
+            + &format!("\n  \"gmail\": [{}],\n  \"clubs\": [{}],\n  \"habits\": [{}],\n  \"waterDay\": {},\n  \"water\": {},", all(&self.mail), all(&self.clubs), self.habits.iter().map(|h| format!("\n    {{\"name\": {}, \"last\": {}, \"run\": {}}}", q(&h.name), h.last, h.run)).collect::<Vec<_>>().join(","), self.water.0, self.water.1);
         format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"silent\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  \"edges\": [{}],\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"news\": {},\n  \"breaks\": {},\n  \"repositories\": [{}],\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}],\n  \"profile\": {},\n  \"profiles\": [{}]\n}}\n",
             apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), silent.join(","), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), edges.join(","), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.news), self.breaks, all(&self.repos), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","), q(&self.profile), profiles.join(","))
     }
@@ -464,7 +472,7 @@ mod tests {
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], faces: vec![(r"|C:\b.exe".into(), "a b.png".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, mended: true, everywhere: true, tried: "0.9.0".into(), edge: Edge::Left, edges: vec![(r"\\.\DISPLAY2".into(), Edge::Top)], layout: Layout { places: [(1, 0), (0, 6_250), (2, places::END)], off: [false, false, true] }, layouts: vec![(r"\\.\DISPLAY2".into(), Layout { off: [true, false, true], ..Default::default() })], language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: crate::look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true, blur: false },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             silent: vec![Silent { app: r"a\b.exe".into(), name: "A \"b\"".into(), until: 29_000_000, was: (Some(1), Some("ms-winsoundevent:x".into())) }, Silent { app: "c!App".into(), name: "C".into(), ..Default::default() }],
-            events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }], countdowns: vec![Typed { title: "Rome".into(), at: days(2027, 8, 12) * DAY, all_day: true }], sites: vec!["https://example.com".into()], stocks: vec!["BRK.B".into()], channels: vec!["YouTube".into()] };
+            events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }], countdowns: vec![Typed { title: "Rome".into(), at: days(2027, 8, 12) * DAY, all_day: true }], sites: vec!["https://example.com".into()], stocks: vec!["BRK.B".into()], channels: vec!["YouTube".into()], mail: vec!["me@gmail.com".into()], clubs: vec!["Juventus".into()], habits: vec![Habit { name: "Read".into(), last: 20_000, run: 3 }], water: (20_000, 5) };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());
         assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));
