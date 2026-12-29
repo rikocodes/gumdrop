@@ -25,7 +25,8 @@ pub struct Card { pub title: String, pub text: String, pub note: String }
 pub type Hour = (i64, String, i32);
 /// How clean the air is on the European scale, and what is in it, in micrograms: fine dust, coarse dust, ozone and nitrogen dioxide.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Air { pub index: f64, pub parts: [f64; 4] }
+pub struct Air { pub index: f64, pub parts: [f64; 4], /* grains in a cubic metre, for each of `POLLEN`, and None where nobody counts them */ pub pollen: [Option<f64>; 6] }
+pub const POLLEN: [&str; 6] = ["Grass", "Birch", "Alder", "Olive", "Mugwort", "Ragweed"];
 /// All that is known about the weather in a city.
 #[derive(Clone, Default, Debug)]
 pub struct Sky { card: Card, sun: Vec<(i64, bool)>, hours: Vec<Hour>, air: Option<Air>, outside: Option<Outside> }
@@ -39,14 +40,14 @@ pub struct Data {
 pub type Kind = (&'static str, &'static str, &'static str, usize);
 pub const GROUPS: [&str; 7] = ["This PC", "Time and plans", "Weather", "The world", "Files and tools", "Switches", "Your accounts"];
 /// All of them. The first five need a look every few seconds, see `run`.
-pub const BRIEF: [Kind; 70] = [
+pub const BRIEF: [Kind; 92] = [
     ("processor", "Processor", "\u{EEA1}", 0), ("graphics card", "Graphics card", "\u{E950}", 0), ("memory", "Memory", "\u{EEA0}", 0), ("disk", "Disk", "\u{EDA2}", 0), ("network", "Network", "\u{E896}", 0), ("battery", "Battery", "\u{EBA7}", 0), ("devices", "Bluetooth battery", "\u{E702}", 0), ("busiest apps", "Busiest apps", "\u{E9D9}", 0), ("memory apps", "Apps by memory", "\u{E9D9}", 0), ("uptime", "Time since start", "\u{E72C}", 0), ("drives", "Drives", "\u{EDA2}", 0), ("connection", "Connection", "\u{E701}", 0), ("internet address", "Internet address", "\u{EC27}", 0), ("response time", "Response time", "\u{EC4A}", 0), ("power plan", "Power plan", "\u{E945}", 0),
     ("date", "Date", "\u{E787}", 1), ("world clock", "World clock", "\u{E774}", 1), ("next event", "Next event", "\u{E8BF}", 1), ("today", "Today\u{2019}s events", "\u{E8BF}", 1), ("week", "Week", "\u{E8C0}", 1), ("to-dos", "To-dos", "\u{E73A}", 1), ("timer", "Timer", "\u{E916}", 1), ("pomodoro", "Pomodoro", "\u{E7C1}", 1), ("countdown", "Countdown", "\u{E823}", 1), ("breaks", "Break reminder", crate::panel::CUP, 1), ("screen time", "Screen time", "\u{E916}", 1), ("day progress", "Day progress", "\u{EB05}", 1), ("month progress", "Month progress", "\u{EB05}", 1), ("year progress", "Year progress", "\u{EB05}", 1), ("holidays", "Holidays", "\u{E76E}", 1),
-    ("weather", "Weather", "", 2), ("forecast", "Forecast", "", 2), ("next hours", "Next hours", "", 2), ("weather details", "Weather details", "\u{E9CA}", 2), ("rain", "Chance of rain", "", 2), ("wind", "Wind", "", 2), ("uv", "UV index", "", 2), ("sun", "Sunrise and sunset", "\u{E706}", 2), ("air quality", "Air quality", "\u{EB42}", 2), ("moon", "Moon", "", 2),
-    ("currencies", "Currencies", "\u{E8AB}", 3), ("headlines", "Headlines", "\u{E736}", 3), ("hacker news", "Hacker News", "\u{E8F3}", 3), ("on this day", "On this day", "\u{E81C}", 3), ("earthquakes", "Earthquakes", "\u{E909}", 3), ("AI limits", "AI limits", "\u{E99A}", 3), ("github", "GitHub", "\u{E734}", 3), ("releases", "GitHub releases", "\u{E8EC}", 3), ("websites", "Websites", "\u{E95E}", 3),
-    ("notes", "Notes", "\u{E70B}", 4), ("clipboard", "Clipboard", "\u{E77F}", 4), ("recent files", "Recent files", "\u{E8A5}", 4), ("downloads", "Downloads", "\u{E896}", 4), ("recycle bin", "Recycle Bin", "\u{E74D}", 4), ("workspaces", "Workspaces", "\u{E737}", 4), ("screenshot", "Screenshot", "\u{E722}", 4), ("colour picker", "Colour picker", "\u{EF3C}", 4), ("on-screen keyboard", "On-screen keyboard", "\u{E765}", 4), ("show desktop", "Show desktop", "\u{E7F4}", 4), ("lock", "Lock", "\u{E72E}", 4),
-    ("volume", "Volume", "\u{E767}", 5), ("microphone", "Microphone", "\u{E720}", 5), ("brightness", "Screen brightness", "\u{E793}", 5), ("keep awake", "Keep awake", crate::panel::CUP, 5), ("do not disturb", "Do not disturb", "\u{EA8F}", 5), ("night light", "Night light", "\u{EC46}", 5), ("dark mode", "Dark mode", "\u{E708}", 5), ("notifications", "Notifications", "\u{EA8F}", 5),
-    ("stripe", "Stripe", "\u{E8C7}", 6), ("linear", "Linear", "\u{EADF}", 6),
+    ("weather", "Weather", "", 2), ("forecast", "Forecast", "", 2), ("next hours", "Next hours", "", 2), ("weather details", "Weather details", "\u{E9CA}", 2), ("rain", "Chance of rain", "", 2), ("wind", "Wind", "", 2), ("uv", "UV index", "", 2), ("sun", "Sunrise and sunset", "\u{E706}", 2), ("air quality", "Air quality", "\u{EB42}", 2), ("pollen", "Pollen", "\u{E8BE}", 2), ("moon", "Moon", "", 2),
+    ("currencies", "Currencies", "\u{E8AB}", 3), ("headlines", "Headlines", "\u{E736}", 3), ("hacker news", "Hacker News", "\u{E8F3}", 3), ("on this day", "On this day", "\u{E81C}", 3), ("most read", "Most read on Wikipedia", "\u{E82D}", 3), ("earthquakes", "Earthquakes", "\u{E909}", 3), ("AI limits", "AI limits", "\u{E99A}", 3), ("github", "GitHub", "\u{E734}", 3), ("releases", "GitHub releases", "\u{E8EC}", 3), ("websites", "Websites", "\u{E95E}", 3), ("services", "Big services", "\u{E753}", 3),
+    ("notes", "Notes", "\u{E70B}", 4), ("clipboard", "Clipboard", "\u{E77F}", 4), ("recent files", "Recent files", "\u{E8A5}", 4), ("downloads", "Downloads", "\u{E896}", 4), ("recycle bin", "Recycle Bin", "\u{E74D}", 4), ("workspaces", "Workspaces", "\u{E737}", 4), ("screenshot", "Screenshot", "\u{E722}", 4), ("colour picker", "Colour picker", "\u{EF3C}", 4), ("on-screen keyboard", "On-screen keyboard", "\u{E765}", 4), ("show desktop", "Show desktop", "\u{E7F4}", 4), ("task view", "Task view", "\u{E7C4}", 4), ("task manager", "Task Manager", "\u{E9D9}", 4), ("record", "Record the screen", "\u{E7C8}", 4), ("emoji", "Emoji", "\u{E899}", 4), ("voice typing", "Voice typing", "\u{F12E}", 4), ("lock", "Lock", "\u{E72E}", 4),
+    ("volume", "Volume", "\u{E767}", 5), ("wi-fi", "Wi-Fi", "\u{E701}", 5), ("bluetooth", "Bluetooth", "\u{E702}", 5), ("second screen", "Second screen", "\u{EBC6}", 5), ("microphone", "Microphone", "\u{E720}", 5), ("brightness", "Screen brightness", "\u{E793}", 5), ("keep awake", "Keep awake", crate::panel::CUP, 5), ("do not disturb", "Do not disturb", "\u{EA8F}", 5), ("night light", "Night light", "\u{EC46}", 5), ("dark mode", "Dark mode", "\u{E708}", 5), ("notifications", "Notifications", "\u{EA8F}", 5),
+    ("sales", "All sales", "\u{EAFC}", 6), ("stripe", "Stripe", "\u{E8C7}", 6), ("polar", "Polar", "\u{E774}", 6), ("paddle", "Paddle", "\u{E7BF}", 6), ("dodo payments", "Dodo Payments", "\u{E719}", 6), ("gumroad", "Gumroad", "\u{E8EC}", 6), ("stocks", "Stocks", "\u{E9D2}", 6), ("plausible", "Plausible", "\u{EB05}", 6), ("dub", "Dub", "\u{E71B}", 6), ("linear", "Linear", "\u{EADF}", 6), ("github inbox", "GitHub inbox", "\u{E715}", 6), ("supabase", "Supabase", "\u{EE94}", 6), ("youtube", "YouTube", "\u{E714}", 6),
 ];
 /// The ones that mean something on this PC.
 pub fn briefs() -> impl Iterator<Item = (usize, &'static Kind)> { let battery = crate::status::battery().is_some(); BRIEF.iter().enumerate().filter(move |b| battery || b.1.0 != "battery") }
@@ -55,7 +56,9 @@ pub fn label(name: &str) -> &'static str { BRIEF.iter().find(|b| b.0 == name).ma
 /// The sign in a list. In the bar the weather and the moon are small pictures instead.
 pub fn mark(k: &Kind) -> &'static str { match k.0 { "moon" => "\u{E708}", _ if k.2.is_empty() => "\u{E753}", _ => k.2 } }
 /// The ones that come with the weather of a city.
-pub const SKY: [&str; 9] = ["next hours", "weather", "sun", "air quality", "forecast", "weather details", "rain", "wind", "uv"];
+pub const SKY: [&str; 10] = ["pollen", "next hours", "weather", "sun", "air quality", "forecast", "weather details", "rain", "wind", "uv"];
+/// Whether a question is one for that reading. Some have more behind the name, such as the language.
+fn about(question: &str, name: &str) -> bool { question.strip_prefix(name).is_some_and(|r| r.is_empty() || r.starts_with(' ')) }
 /// Whether `typed` is the start of its name, in English or as shown.
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
@@ -100,6 +103,7 @@ impl Data {
                 match self.events.iter().filter(|e| !e.all_day && e.start > now).min_by_key(|e| e.start) { Some(e) => Brief { text: crate::ask::due(e.start, false, now).0, more: e.title.chars().take(40).collect(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Nothing planned").into(), ..Default::default() } }
             }
             "sun" => match self.sun.iter().find(|s| s.0 > calendar::now()) { Some((at, up)) => Brief { text: hour(*at), more: t(if *up { "Sunrise" } else { "Sunset" }).into(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Sunrise and sunset").into(), ..Default::default() } },
+            "pollen" => match self.air.as_ref().map(Air::worst) { Some(Some((n, v))) => Brief { text: format!("{v:.0}"), more: if v < 1. { t("No pollen in the air").into() } else { f("{}, grains in a cubic metre", &[&t(n)]) }, ..Default::default() }, a => Brief { text: "\u{2014}".into(), more: if a.is_some() { t("Only counted in Europe") } else { t("Pollen") }.into(), ..Default::default() } },
             "air quality" => match &self.air { Some(a) => Brief { text: format!("{:.0}", a.index), widest: "99", more: t(clean(a.index)).into(), ..Default::default() }, None => Brief { text: "\u{2014}".into(), more: t("Air quality").into(), ..Default::default() } },
             "busiest apps" => match self.busy.first() { Some(a) => Brief { text: format!("{} {:.0}%", short(&a.name, 12), a.cpu * 100.), more: gigabytes(a.memory), ..Default::default() }, None => Brief { text: "\u{2026}".into(), ..Default::default() } },
             "headlines" => match &self.news { Some((_, v)) if !v.is_empty() => Brief { text: short(&v[0].0, 28), ..Default::default() }, Some(_) => Brief { text: "\u{2014}".into(), more: t("No answer").into(), ..Default::default() }, None => Brief { text: "\u{2026}".into(), ..Default::default() } },
@@ -140,6 +144,7 @@ impl Data {
                 let rows: Vec<_> = self.events.iter().filter(|e| if e.all_day { e.start >= today } else { e.start > now }).take(6).map(|e| Row::new(e.title.clone(), crate::ask::due(e.start, e.all_day, now).0)).collect();
                 if rows.is_empty() { d } else { Details { big: String::new(), note: String::new(), rows, ..d } }
             }
+            "pollen" => match self.air.as_ref().filter(|a| a.worst().is_some()) { Some(a) => { let mut v: Vec<_> = POLLEN.iter().zip(a.pollen).filter_map(|(n, v)| Some((t(n), v?))).collect(); v.sort_by(|a, b| b.1.total_cmp(&a.1)); Details { title: format!("{}  \u{2022}  Open-Meteo", self.weather.title), big: String::new(), note: t("Grains in a cubic metre of air").into(), rows: v.into_iter().map(|(n, v)| Row::new(n, format!("{v:.0}"))).collect(), ..d } } None => d },
             "air quality" => match &self.air { Some(a) => Details { title: format!("{}  \u{2022}  Open-Meteo", self.weather.title), part: Some((a.index / 100.).min(1.) as f32), rows: ["Fine dust", "Coarse dust", "Ozone", "Nitrogen dioxide"].iter().zip(a.parts).map(|(n, v)| Row::new(t(n), format!("{v:.0} \u{B5}g/m\u{B3}"))).collect(), ..d }, None => d },
             "busiest apps" => Details { big: String::new(), note: t("Processor and memory").into(), rows: self.busy.iter().map(|a| Row { note: gigabytes(a.memory), part: Some(a.cpu), ..Row::new(a.name.clone(), format!("{:.0}%", a.cpu * 100.)) }).collect(), ..d },
             "memory apps" => { let mut all = self.busy.clone(); all.sort_by_key(|a| std::cmp::Reverse(a.memory)); let whole = self.memory.1.max(1) as f32; Details { big: String::new(), note: String::new(), rows: all.iter().take(5).map(|a| Row { part: Some(a.memory as f32 / whole), ..Row::new(a.name.clone(), format!("{:.1} GB", gb(a.memory))) }).collect(), ..d } }
@@ -211,6 +216,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
                 if (&s.news, &s.language) != (&set.news, &set.language) { last.remove("headlines"); out.lock().unwrap().news = None; }
                 if s.repos != set.repos { last.remove("github"); let mut d = out.lock().unwrap(); d.repos = None; d.facts.releases = None; }
                 if s.sites != set.sites { out.lock().unwrap().facts.sites = None; }
+                for (n, new) in [("stocks", s.stocks != set.stocks), ("youtube", s.channels != set.channels)] { if new { last.retain(|k, _| !about(k, n)); out.lock().unwrap().facts.accounts.remove(n); } }
                 if s.money != set.money { last.remove("currencies"); out.lock().unwrap().rate = None; }
                 if s.calendars != set.calendars { last.remove("calendars"); if s.calendars.is_empty() { texts.clear(); let mut d = out.lock().unwrap(); d.events.clear(); d.calendar_note.clear(); } }
                 if s.events != set.events { read_on = 0; }
@@ -221,7 +227,7 @@ fn run(rx: Receiver<Cmd>, tx: Sender<Cmd>, out: &Shared, mut set: Settings, chan
             Some(Cmd::Weather(s)) => { let mut d = out.lock().unwrap(); (d.weather, d.hours) = (s.card, s.hours); if !s.sun.is_empty() { d.sun = s.sun; } if s.air.is_some() { d.air = s.air; } if s.outside.is_some() { d.facts.sky = s.outside; } }
             // One without an answer is asked again in two minutes.
             Some(Cmd::Fact(k, put)) => if put(&mut out.lock().unwrap().facts) { failed.remove(&k); } else { failed.insert(k); },
-            Some(Cmd::Again(k)) => { last.remove(k); }
+            Some(Cmd::Again(k)) => last.retain(|n, _| !about(n, k) && !about(n, "sales")), // all sales use the keys of the shops
             Some(Cmd::News(f, v)) => { let mut d = out.lock().unwrap(); if !v.is_empty() || d.news.as_ref().is_none_or(|o| o.0 != f) { d.news = Some((f, v)); } }
             // One that does not answer keeps its last numbers, unless the list was changed since it was asked.
             Some(Cmd::Repos(v)) => if v.len() == set.repos.len() { let mut d = out.lock().unwrap(); let old = d.repos.take().unwrap_or_default(); d.repos = Some(v.into_iter().zip(&set.repos).filter_map(|(r, n)| r.or_else(|| old.iter().find(|o| o.name.eq_ignore_ascii_case(n)).cloned())).collect()); },
@@ -395,9 +401,10 @@ fn next_hours(o: &JsonObject, most: usize) -> Result<Vec<Hour>> {
 /// Also by Open-Meteo.com, from the European Copernicus service.
 // shortcut: the European scale everywhere, the American one when someone there asks for it
 fn air(lat: f64, long: f64) -> Result<Air> {
-    let o = JsonObject::Parse(&get(&format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={long}&current=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide&timezone=auto"))?.into())?.GetNamedObject(h!("current"))?;
-    Ok(Air { index: o.GetNamedNumber(h!("european_aqi"))?, parts: ["pm2_5", "pm10", "ozone", "nitrogen_dioxide"].map(|k| store::number(&o, k)) })
+    let o = JsonObject::Parse(&get(&format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat}&longitude={long}&current=european_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,grass_pollen,birch_pollen,alder_pollen,olive_pollen,mugwort_pollen,ragweed_pollen&timezone=auto"))?.into())?.GetNamedObject(h!("current"))?;
+    Ok(Air { index: o.GetNamedNumber(h!("european_aqi"))?, parts: ["pm2_5", "pm10", "ozone", "nitrogen_dioxide"].map(|k| store::number(&o, k)), pollen: ["grass", "birch", "alder", "olive", "mugwort", "ragweed"].map(|k| o.GetNamedNumber(&format!("{k}_pollen").into()).ok()) })
 }
+impl Air { fn worst(&self) -> Option<(&'static str, f64)> { POLLEN.iter().zip(self.pollen).filter_map(|(n, v)| Some((*n, v?))).max_by(|a, b| a.1.total_cmp(&b.1)) } }
 /// The start of a text that may be too long for the bar.
 pub fn short(s: &str, most: usize) -> String { if s.chars().count() <= most { s.into() } else { format!("{}\u{2026}", s.chars().take(most).collect::<String>().trim_end()) } }
 fn gigabytes(n: u64) -> String { if gb(n) < 1. { f("{} MB of memory", &[&(n >> 20)]) } else { f("{} GB of memory", &[&format!("{:.1}", gb(n))]) } }
@@ -405,7 +412,7 @@ fn gigabytes(n: u64) -> String { if gb(n) < 1. { f("{} MB of memory", &[&(n >> 2
 pub const AIR: [&str; 6] = ["Good", "Fair", "Moderate", "Poor", "Very poor", "Extremely poor"];
 fn clean(index: f64) -> &'static str { AIR[(index / 20.).clamp(0., 5.) as usize] }
 /// "2026-12-27T16:42" in minutes since 1970.
-fn moment(s: &str) -> Option<i64> { let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok(); Some(days(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY + n(11, 13)? * 60 + n(14, 16)?) }
+pub fn moment(s: &str) -> Option<i64> { let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok(); Some(days(n(0, 4)?, n(5, 7)?, n(8, 10)?) * DAY + n(11, 13)? * 60 + n(14, 16)?) }
 /// The currencies the European Central Bank gives a rate for.
 const MONEY: &str = "AUD BRL CAD CHF CNY CZK DKK EUR GBP HKD HUF IDR ILS INR ISK JPY KRW MXN MYR NOK NZD PHP PLN RON SEK SGD THB TRY USD ZAR";
 /// Two of them out of what was typed: "eur usd" or "EUR to USD".
@@ -739,7 +746,7 @@ mod tests {
         assert_eq!((d.details("network").past.len(), d.details("nothing").rows.len()), (POINTS, 0));
     }
     /// Asks the real service, so it only runs when wanted: cargo test -- --ignored
-    #[test] #[ignore] fn weather_answers() { let s = weather("Rome").unwrap(); assert!(s.card.text.contains('\u{B0}') && s.sun.len() == 4 && s.hours.len() == 4 && s.air.is_some(), "{s:?}"); println!("{s:?}"); assert!(exchange("EUR", "USD").is_ok_and(|r| r > 0.3 && r < 3.)); assert!(get("https://expired.badssl.com/").is_err()); }
+    #[test] #[ignore] fn weather_answers() { let s = weather("Rome").unwrap(); assert!(s.card.text.contains('\u{B0}') && s.sun.len() >= 4 && s.hours.len() == 4 && s.air.as_ref().is_some_and(|a| a.worst().is_some()), "{s:?}"); println!("{s:?}"); assert!(exchange("EUR", "USD").is_ok_and(|r| r > 0.3 && r < 3.)); assert!(get("https://expired.badssl.com/").is_err()); }
     #[test] fn months_and_hits() {
         let mut b = Board::new(HWND::default());
         b.day = days(2026, 1, 31);

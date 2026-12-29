@@ -3125,7 +3125,7 @@ impl App {
                 if all.is_empty() == self.settings.bar.iter().any(|b| b == "github") { self.toggle_number("github".into()) } else { self.saved() }
             }
             search::Action::Countdown(c) => self.count_down(c.clone()),
-            search::Action::Site(u) => self.watch_site(u),
+            search::Action::Follow(n, u) => self.follow_one(n, u),
             // From a card, where the search is still closed.
             search::Action::Type(s) => { if self.searching.is_none() { self.toggle_search(); } self.search.ask(&words::begin(s)); self.draw_search(); }
             search::Action::Bar(n) => self.toggle_number(n.to_string()),

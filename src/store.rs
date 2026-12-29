@@ -31,7 +31,8 @@ pub struct Settings {
     pub faces: Vec<(String, String)>,
     /// Apps pinned to the bar, cards kept in the bar, events typed in search, files dropped on the pill.
     pub apps: Vec<Pin>, pub bar: Vec<String>, pub events: Vec<Typed>, /// Days that are counted down to, and websites that are watched.
-    pub countdowns: Vec<Typed>, pub sites: Vec<String>, pub stash: Vec<String>,
+    pub countdowns: Vec<Typed>, pub sites: Vec<String>, /// Shares and channels to follow.
+    pub stocks: Vec<String>, pub channels: Vec<String>, pub stash: Vec<String>,
     /// Where battery saver started before we turned it on. 0 when we did not.
     pub saver: u32,
     /// How big everything is drawn, in percent. 0 when never chosen.
@@ -272,6 +273,7 @@ fn parse(t: &str) -> Result<Settings> {
         silent: objects(&o, "silent").iter().map(|s| Silent { app: text(s, "app"), name: text(s, "name"), until: number(s, "until") as i64, was: (s.GetNamedNumber(h!("banner")).ok().map(|n| n as u32), s.GetNamedString(h!("sound")).ok().map(|t| t.to_string())) }).collect(),
         events: objects(&o, "events").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(),
         countdowns: objects(&o, "countdowns").iter().filter_map(|e| Typed::read(text(e, "title"), &text(e, "at"))).collect(), sites: strings(&o, "websites").iter().filter_map(|s| crate::facts::site(s)).take(crate::facts::SITES).collect(),
+        stocks: strings(&o, "stocks").iter().filter_map(|s| crate::accounts::symbol(s)).take(crate::accounts::FOLLOWED).collect(), channels: strings(&o, "channels").iter().filter_map(|s| crate::accounts::handle(s)).take(crate::accounts::FOLLOWED).collect(),
         todos: objects(&o, "todos").iter().map(|t| Todo { text: text(t, "text"), done: t.GetNamedBoolean(h!("done")).unwrap_or(false), due: Typed::read(String::new(), &text(t, "due")).map(|d| (d.at, d.all_day)) }).collect(),
         profile: text(&o, "profile"), profiles: objects(&o, "profiles").iter().map(|p| (text(p, "name"), text(p, "setup"))).collect(),
         spaces: objects(&o, "workspaces").iter().map(|s| Space { name: text(s, "name"), windows: objects(s, "windows").iter().map(|w| {
@@ -280,7 +282,7 @@ fn parse(t: &str) -> Result<Settings> {
         }).collect() }).collect(),
     })
 }
-fn q(s: &str) -> String { JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into()) }
+pub fn q(s: &str) -> String { JsonValue::CreateStringValue(&s.into()).and_then(|v| v.Stringify()).map(|s| s.to_string()).unwrap_or_else(|_| "\"\"".into()) }
 fn skin_json(k: &Skin) -> String {
     format!("{{\"pattern\": \"{}\", \"much\": {}, \"size\": {}, \"speed\": {}, \"accent\": \"{}\", \"ground\": {:?}, \"arrive\": \"{}\", \"picture\": {}, \"show\": {}, \"fit\": \"{}\", \"blur\": {}, \"big\": {}, \"across\": {}, \"down\": {}}}",
         PATTERNS[k.pattern as usize].1, k.much, k.size, k.speed, k.accent.map_or(String::new(), |[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")), k.ground.map_or(vec![], |g| g.to_vec()), ARRIVALS[k.arrive as usize].1, q(&k.picture), k.show, FITS[k.fit as usize].1, k.blur, k.big, k.across, k.down)
@@ -363,7 +365,7 @@ impl Settings {
         let layouts: Vec<_> = self.layouts.iter().map(|(s, l)| format!("\n    {{\"screen\": {}, {}}}", q(s), layout_json(l))).collect();
         let edges: Vec<_> = self.edges.iter().map(|(s, e)| format!("\n    {{\"screen\": {}, \"edge\": {}}}", q(s), q(e.name()))).collect();
         let profiles: Vec<_> = self.profiles.iter().map(|(n, s)| format!("\n    {{\"name\": {}, \"setup\": {}}}", q(n), q(s))).collect();
-        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k))) + &format!("\n  \"countdowns\": [{}],\n  \"websites\": [{}],", dated(&self.countdowns).join(","), all(&self.sites));
+        let mine = self.mine.as_ref().map_or(String::new(), |k| format!("\n  \"mine\": {},", skin_json(k))) + &format!("\n  \"countdowns\": [{}],\n  \"websites\": [{}],\n  \"stocks\": [{}],\n  \"channels\": [{}],", dated(&self.countdowns).join(","), all(&self.sites), all(&self.stocks), all(&self.channels));
         format!("{{\n  \"apps\": [{}],\n  \"folders\": [{}],\n  \"icons\": [{}],\n  \"bar\": [{}],\n  \"events\": [{}],\n  \"stash\": [{}],\n  \"silent\": [{}],\n  \"saver\": {},\n  \"size\": {},\n  \"brought\": {},\n  \"mended\": {},\n  \"everywhere\": {},\n  \"tried\": {},\n  \"edge\": {},\n  \"edges\": [{}],\n  {},\n  \"layouts\": [{}],\n  \"language\": {},\n  \"screen\": {},\n  \"options\": [{}],\n  \"tray\": [{}],\n  \"look\": {},\n  \"pill\": {},{mine}\n  \"news\": {},\n  \"breaks\": {},\n  \"repositories\": [{}],\n  \"city\": {},\n  \"money\": {},\n  \"calendars\": [{}],\n  \"clocks\": [{}],\n  \"todos\": [{}],\n  \"pins\": [{}],\n  \"workspaces\": [{}],\n  \"profile\": {},\n  \"profiles\": [{}]\n}}\n",
             apps.join(","), folders.join(","), faces.join(","), all(&self.bar), events.join(","), all(&self.stash), silent.join(","), self.saver, self.size, self.brought, self.mended, self.everywhere, q(&self.tried), q(self.edge.name()), edges.join(","), layout_json(&self.layout), layouts.join(","), q(&self.language), q(&self.screen), all(&self.on), all(&self.tray), look_json(&self.look), skin_json(&self.skin), q(&self.news), self.breaks, all(&self.repos), q(&self.city), q(&self.money), all(&self.calendars), all(&self.clocks), todos.join(","), all(&self.pins), spaces.join(","), q(&self.profile), profiles.join(","))
     }
@@ -462,7 +464,7 @@ mod tests {
             apps: vec![Pin { app: r"id|C:\b.exe".into(), name: "B \"b\"".into(), folder: 2 }, Pin { app: "c|".into(), name: "C".into(), folder: 0 }], folders: vec![(2, "W \"x\"".into())], faces: vec![(r"|C:\b.exe".into(), "a b.png".into())], bar: vec!["memory".into()], stash: vec![r"C:\x y.pdf".into()], saver: 30, size: 115, brought: true, mended: true, everywhere: true, tried: "0.9.0".into(), edge: Edge::Left, edges: vec![(r"\\.\DISPLAY2".into(), Edge::Top)], layout: Layout { places: [(1, 0), (0, 6_250), (2, places::END)], off: [false, false, true] }, layouts: vec![(r"\\.\DISPLAY2".into(), Layout { off: [true, false, true], ..Default::default() })], language: "it".into(), screen: r"\\.\DISPLAY2".into(), on: vec!["group".into()], tray: vec!["a.exe".into()], look: Look { mode: crate::look::Mode::Light, accent: Accent::Own([1, 200, 255]), clear: 20, tint: 80, corners: 35, flat: true, blur: false },
             skin: Skin { size: 70, picture: "a \"b\".png".into(), fit: crate::skin::Fit::Right, blur: 30, big: 70, across: 0, down: 100, ..crate::skin::ready()[1].1.clone() }, mine: Some(Skin { speed: 0, ..crate::skin::ready()[2].1.clone() }),
             silent: vec![Silent { app: r"a\b.exe".into(), name: "A \"b\"".into(), until: 29_000_000, was: (Some(1), Some("ms-winsoundevent:x".into())) }, Silent { app: "c!App".into(), name: "C".into(), ..Default::default() }],
-            events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }], countdowns: vec![Typed { title: "Rome".into(), at: days(2027, 8, 12) * DAY, all_day: true }], sites: vec!["https://example.com".into()] };
+            events: vec![Typed { title: "Gym".into(), at: days(2027, 1, 1) * DAY + 7 * 60, all_day: false }, Typed { title: "Off".into(), at: days(2027, 1, 2) * DAY, all_day: true }], countdowns: vec![Typed { title: "Rome".into(), at: days(2027, 8, 12) * DAY, all_day: true }], sites: vec!["https://example.com".into()], stocks: vec!["BRK.B".into()], channels: vec!["YouTube".into()] };
         assert_eq!(parse(&s.json()).unwrap(), s);
         assert_eq!(parse("{}").unwrap(), Settings::default());
         assert_eq!((Settings::default().size(), s.size(), Settings { size: 9000, ..s.clone() }.size()), (100, 115, 200));

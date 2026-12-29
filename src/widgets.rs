@@ -37,7 +37,9 @@ impl App {
             "recycle bin" => say(self.bin.0.to_string(), self.binned()),
             "clipboard" => say(self.history.len().to_string(), t("Copied since the bar started")),
             "workspaces" => say(self.settings.spaces.len().to_string(), t("Workspaces")),
-            "screenshot" | "colour picker" | "on-screen keyboard" | "show desktop" | "lock" | "night light" => say("", t(board::label(name))),
+            "wi-fi" | "bluetooth" => { let (n, on) = if name == "wi-fi" { ("Wi-Fi", s.wifi) } else { ("Bluetooth", s.bluetooth) }; match on { Some(on) => say("", state(n, on)), None => say("\u{2014}", t("Not on this PC")) } }
+            "record" => match &self.film { Some(_) => Brief { sign: "\u{E71A}", ..say("", t("Stop the recording")) }, None => say("", t("Record the screen")) },
+            "screenshot" | "colour picker" | "on-screen keyboard" | "show desktop" | "lock" | "night light" | "task view" | "task manager" | "emoji" | "voice typing" | "second screen" => say("", t(board::label(name))),
             _ => return None,
         };
         if b.sign.is_empty() { b.sign = board::BRIEF.iter().find(|k| k.0 == name).map_or("", |k| k.2); }
@@ -92,6 +94,12 @@ impl App {
             "night light" => Action::Open("ms-settings:nightlight".into()), // Windows lets no app switch it
             "lock" => Action::Power(search::Power::Lock),
             "show desktop" => { shell::toggle_desktop(); return true }
+            "wi-fi" if self.panel.status.wifi.is_some() => { let _ = self.control_status.send(status::Cmd::Wifi); return true }
+            "bluetooth" if self.panel.status.bluetooth.is_some() => { let _ = self.control_status.send(status::Cmd::Bluetooth); return true }
+            "record" => if self.film.is_some() { Action::StopFilm } else { Action::Film(false) },
+            "task manager" => Action::Open("taskmgr.exe".into()),
+            // These are parts of Windows that only their keys open.
+            "task view" | "emoji" | "voice typing" | "second screen" => { self.close_board(); press(&[VK_LWIN, match name { "task view" => VK_TAB, "emoji" => VK_OEM_PERIOD, "voice typing" => VK_H, _ => VK_P }]); return true }
             _ => return false,
         };
         self.close_board();
@@ -115,7 +123,7 @@ impl App {
             Act::Bright(v) => if let Some(m) = screen { self.panel.status.brightness.insert(m, v); let _ = self.control_status.send(status::Cmd::Brightness(m, v)); },
             Act::Pomodoro => self.next_part(),
             Act::Countdown(_) => {} // only a right click does something
-            Act::Key(name) => if clip::paste().is_some_and(|k| accounts::keep(name, &k)) { let _ = self.feed.send(board::Cmd::Again(name)); } else { self.tell(t("What you copied is not such a key").into()); },
+            Act::Key(name) => if let Some(k) = clip::paste().filter(|k| accounts::keep(name, k)) { self.history.retain(|h| *h != clip::Copied::Text(k.clone())); let _ = self.feed.send(board::Cmd::Again(name)); } else { self.tell(t("What you copied is not such a key").into()); },
             Act::Forget(name) => { accounts::forget(name); let _ = self.feed.send(board::Cmd::Again(name)); }
             // Windows asks first. On a thread, because a full one takes a while.
             Act::Empty => { self.close_board(); empty_bin(); }
@@ -136,10 +144,12 @@ impl App {
         match c { None => all.clear(), Some(c) => { all.retain(|o| o.at.div_euclid(calendar::DAY) >= calendar::now().div_euclid(calendar::DAY)); if let Some(i) = all.iter().position(|o| *o == c) { all.remove(i); } else { all.push(c); } } }
         self.follow("countdown", self.settings.countdowns.is_empty());
     }
-    pub fn watch_site(&mut self, u: &str) {
-        let all = &mut self.settings.sites;
-        if u.is_empty() { all.clear() } else if let Some(i) = all.iter().position(|o| o == u) { all.remove(i); } else { all.truncate(facts::SITES - 1); all.insert(0, u.into()); }
-        self.follow("websites", self.settings.sites.is_empty());
+    /// Adds a website, a share or a channel to its reading, or takes it out when it is there. An empty one takes out all.
+    pub fn follow_one(&mut self, name: &str, u: &str) {
+        let (all, most) = match name { "websites" => (&mut self.settings.sites, facts::SITES), "stocks" => (&mut self.settings.stocks, accounts::FOLLOWED), _ => (&mut self.settings.channels, accounts::FOLLOWED) };
+        if u.is_empty() { all.clear() } else if let Some(i) = all.iter().position(|o| o.eq_ignore_ascii_case(u)) { all.remove(i); } else { all.truncate(most - 1); all.insert(0, u.into()); }
+        let none = all.is_empty();
+        self.follow(name, none);
     }
     /// A list is shown as soon as there is something in it, and gone with the last.
     fn follow(&mut self, name: &str, empty: bool) { if empty == self.settings.bar.iter().any(|b| b == name) { self.toggle_number(name.into()) } else { self.saved() } }

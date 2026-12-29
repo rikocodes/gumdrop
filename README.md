@@ -55,8 +55,9 @@ Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
-- 70 widgets for the bar, on the **Widgets** page of the settings: your PC, time and plans, weather, the world, files and tools, switches, and your accounts. Most open a card about that one thing with a click, and the rest do their work at once, such as dark mode or a screenshot
-- Stripe (what came in today and your balance) and Linear (the open issues for you) work with a key that you make yourself. Give it nothing but read access, copy it, and click the widget. Windows keeps it in its Credential Manager, and it goes to that service only
+- 92 widgets for the bar, on the **Widgets** page of the settings: your PC, time and plans, weather, the world, files and tools, switches, and your accounts. Most open a card about that one thing with a click, and the rest do their work at once, such as dark mode or a screenshot
+- Your accounts, each with a key that you make yourself: what came in at Stripe, Polar, Paddle, Dodo Payments and Gumroad, today and in the last seven days, and all of them added up; visitors from Plausible, clicks from Dub, open issues from Linear, what is unread on GitHub, whether your Supabase projects run, and subscribers on YouTube. Give a key nothing but read access, copy it, and click the widget. Windows keeps it in its Credential Manager, and it goes to that service only
+- Shares in the United States with a free key of [Finnhub](https://finnhub.io), whose free plan is for personal use: type `stock AAPL` in the search
 - Among them: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
 - Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), a reminder to take a break, the moon, and the stars of public GitHub repositories (`github owner/name`)
 - [Your own widgets](examples/widgets/README.md)
@@ -227,7 +228,7 @@ The bar goes online only for these:
 - The voice typing of Windows sends what you say to Microsoft.
 - If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
-- Widgets that you put in the bar ask the web too: holidays from [Nager.Date](https://date.nager.at), your internet address from [ipify](https://www.ipify.org), what happened on this day from Wikipedia, earthquakes from the [USGS](https://earthquake.usgs.gov), and stories from Hacker News. The response time goes to a server of Cloudflare, websites that you watch are asked every five minutes, and so are Stripe and Linear with your own key.
+- Widgets that you put in the bar ask the web too: holidays from [Nager.Date](https://date.nager.at), your internet address from [ipify](https://www.ipify.org), what happened on this day from Wikipedia, earthquakes from the [USGS](https://earthquake.usgs.gov), stories from Hacker News, what was read the most on Wikipedia, and how GitHub, Cloudflare, Discord, Claude, OpenAI, Vercel, npm and Supabase are doing, from their own status pages. The response time goes to a server of Cloudflare, websites that you watch are asked every five minutes, and so are your accounts with your own keys, YouTube once an hour.
 - GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.
 
 Web searches open in your browser, on Google.

@@ -836,11 +836,10 @@ Next hours | 未来几小时 | Prossime ore | Prochaines heures
 at {} | {} 时 | alle {} | à {}
 Click to add your key | 点击添加密钥 | Clicca per aggiungere la chiave | Cliquez pour ajouter votre clé
 The key was refused | 密钥被拒绝 | La chiave è stata rifiutata | La clé a été refusée
-{} payments today | 今日 {} 笔付款 | {} pagamenti oggi | {} paiements aujourd’hui
+Payments today: {} | 今日付款：{} | Pagamenti di oggi: {} | Paiements du jour : {}
 Balance | 余额 | Saldo | Solde
 On its way | 待入账 | In arrivo | En attente
 The key may not read this | 此密钥无权读取 | La chiave non può leggerlo | La clé ne peut pas lire ceci
-Open Stripe | 打开 Stripe | Apri Stripe | Ouvrir Stripe
 A test key, so none of this is real money | 这是测试密钥，并非真实资金 | Chiave di prova: non sono soldi veri | Clé de test : pas d’argent réel
 Open issues for you | 分配给你的未完成事项 | Issue aperte per te | Tickets ouverts pour vous
 No open issues | 没有未完成事项 | Nessuna issue aperta | Aucun ticket ouvert
@@ -854,3 +853,95 @@ With only Read allowed | 仅允许读取 (Read) | Con il solo permesso Read | Av
 Windows keeps it safe, and it is never shown | 由 Windows 安全保存，绝不显示 | La custodisce Windows, non si vede mai | Gardée par Windows, jamais affichée
 Forget the key | 删除密钥 | Dimentica la chiave | Oublier la clé
 What you copied is not such a key | 复制的内容不是此类密钥 | Quello che hai copiato non è una chiave adatta | Ce que vous avez copié n’est pas une telle clé
+After taxes and fees, in the days of UTC | 已扣税费，按 UTC 计日 | Tolte tasse e commissioni, nei giorni UTC | Hors taxes et frais, en jours UTC
+Last 7 days | 最近 7 天 | Ultimi 7 giorni | 7 derniers jours
+Sales today, of all your shops | 今日所有店铺的销售额 | Vendite di oggi di tutti i tuoi negozi | Ventes du jour de toutes vos boutiques
+Add a shop first | 请先添加店铺 | Aggiungi prima un negozio | Ajoutez d’abord une boutique
+Each shop is a widget with a key of its own | 每个店铺都是一个有自己密钥的小组件 | Ogni negozio è un widget con la sua chiave | Chaque boutique est un widget avec sa propre clé
+Type stock and a symbol in search | 在搜索中输入“股票”和代码 | Scrivi azione e un simbolo nella ricerca | Tapez action et un symbole dans la recherche
+Not among the shares of a free key | 免费密钥不包含此股票 | Non è tra le azioni di una chiave gratuita | Pas parmi les actions d’une clé gratuite
+By Finnhub, for your own use | 来自 Finnhub，仅供个人使用 | Da Finnhub, per uso personale | Par Finnhub, pour votre usage personnel
+Visitors today | 今日访客 | Visitatori di oggi | Visiteurs du jour
+No website there yet | 那里还没有网站 | Ancora nessun sito | Pas encore de site
+Clicks in 7 days | 7 天内的点击 | Clic in 7 giorni | Clics en 7 jours
+Clicks | 点击 | Clic | Clics
+Leads | 潜在客户 | Contatti | Prospects
+Sales | 销售 | Vendite | Ventes
+Type youtube and a channel in search | 在搜索中输入 youtube 和频道 | Scrivi youtube e un canale nella ricerca | Tapez youtube et une chaîne dans la recherche
+There is no such channel | 没有这个频道 | Questo canale non esiste | Cette chaîne n’existe pas
+Subscribers | 订阅者 | Iscritti | Abonnés
+Wants your review | 请你审查 | Vuole la tua revisione | Demande votre relecture
+Mentions you | 提到了你 | Ti menziona | Vous mentionne
+Given to you | 分配给你 | Assegnato a te | Vous est attribué
+Checks | 检查 | Controlli | Vérifications
+Security | 安全 | Sicurezza | Sécurité
+Unread on GitHub | GitHub 未读 | Da leggere su GitHub | Non lus sur GitHub
+Projects that run | 正在运行的项目 | Progetti attivi | Projets actifs
+No project there yet | 那里还没有项目 | Ancora nessun progetto | Pas encore de projet
+Payments: {} | 付款：{} | Pagamenti: {} | Paiements : {}
+{} in 7 days | 7 天内 {} | {} in 7 giorni | {} en 7 jours
+Add {}… | 添加 {}… | Aggiungi {}… | Ajouter {}…
+{} today | 今日 {} | {} oggi | {} aujourd’hui
+{} pages looked at | 浏览了 {} 个页面 | {} pagine viste | {} pages vues
+{} views, {} videos | {} 次观看，{} 个视频 | {} visualizzazioni, {} video | {} vues, {} vidéos
+Subscribers of {} | {} 的订阅者 | Iscritti di {} | Abonnés de {}
+{} of {} | {} / {} | {} di {} | {} sur {}
+No pollen in the air | 空气中没有花粉 | Niente polline nell’aria | Pas de pollen dans l’air
+Only counted in Europe | 仅在欧洲有数据 | Contato solo in Europa | Compté seulement en Europe
+Pollen | 花粉 | Polline | Pollen
+Grains in a cubic metre of air | 每立方米空气中的花粉粒数 | Granuli in un metro cubo d’aria | Grains par mètre cube d’air
+{}, grains in a cubic metre | {}，每立方米粒数 | {}, granuli per metro cubo | {}, grains par mètre cube
+Grass | 禾本科 | Graminacee | Graminées
+Birch | 桦树 | Betulla | Bouleau
+Alder | 桤木 | Ontano | Aulne
+Olive | 橄榄 | Olivo | Olivier
+Mugwort | 艾蒿 | Artemisia | Armoise
+Ragweed | 豚草 | Ambrosia | Ambroisie
+All well | 一切正常 | Tutto bene | Tout va bien
+Small trouble | 小故障 | Piccoli problemi | Petits soucis
+Big trouble | 严重故障 | Grossi problemi | Gros soucis
+Down | 已中断 | Fuori servizio | En panne
+Big services | 大型服务 | Grandi servizi | Grands services
+By their own status pages | 来自各自的状态页面 | Dalle loro pagine di stato | D’après leurs pages d’état
+Stop following every share | 停止关注所有股票 | Smetti di seguire ogni azione | Ne plus suivre aucune action
+Shares in the United States, with a free key of Finnhub | 美国股票，使用 Finnhub 的免费密钥 | Azioni degli Stati Uniti, con una chiave gratuita di Finnhub | Actions des États-Unis, avec une clé gratuite de Finnhub
+Type the symbol of a share | 输入股票代码 | Scrivi il simbolo di un’azione | Tapez le symbole d’une action
+Stop following every channel | 停止关注所有频道 | Smetti di seguire ogni canale | Ne plus suivre aucune chaîne
+Its subscribers next to the clock, with a key of your own | 在时钟旁显示订阅者数，使用你自己的密钥 | I suoi iscritti accanto all’orologio, con una tua chiave | Ses abonnés à côté de l’horloge, avec votre propre clé
+Type the name of a channel | 输入频道名称 | Scrivi il nome di un canale | Tapez le nom d’une chaîne
+Record the screen | 录制屏幕 | Registra lo schermo | Filmer l’écran
+Most read on Wikipedia | 维基百科最多阅读 | I più letti su Wikipedia | Les plus lus sur Wikipédia
+Task view | 任务视图 | Visualizzazione attività | Vue des tâches
+Task Manager | 任务管理器 | Gestione attività | Gestionnaire des tâches
+Emoji | 表情符号 | Emoji | Émojis
+Voice typing | 语音输入 | Digitazione vocale | Saisie vocale
+Second screen | 第二屏幕 | Secondo schermo | Deuxième écran
+All sales | 全部销售 | Tutte le vendite | Toutes les ventes
+Polar | Polar | Polar | Polar
+Paddle | Paddle | Paddle | Paddle
+Dodo Payments | Dodo Payments | Dodo Payments | Dodo Payments
+Gumroad | Gumroad | Gumroad | Gumroad
+Stocks | 股票 | Azioni | Actions
+Plausible | Plausible | Plausible | Plausible
+Dub | Dub | Dub | Dub
+GitHub inbox | GitHub 收件箱 | Posta di GitHub | Boîte GitHub
+Supabase | Supabase | Supabase | Supabase
+YouTube | YouTube | YouTube | YouTube
+In Settings of Polar, with only orders:read | 在 Polar 的 Settings 中，仅选 orders:read | Nelle Settings di Polar, con solo orders:read | Dans Settings de Polar, avec seulement orders:read
+With only Read for Metrics | 权限：仅 Metrics 只读 | Con solo Read per Metrics | Avec seulement Read pour Metrics
+With only Read for Payments | 权限：仅 Payments 只读 | Con solo Read per Payments | Avec seulement Read pour Payments
+Add an application, then take a Read only token | 添加应用，然后生成 Read only 令牌 | Aggiungi un’applicazione, poi un token Read only | Ajoutez une application, puis un jeton Read only
+A free account at Finnhub has one | Finnhub 免费账户即有 | Un account gratuito di Finnhub ne ha una | Un compte gratuit chez Finnhub en a une
+Of the kind Stats API | 类型为 Stats API | Del tipo Stats API | Du type Stats API
+With Read only | 权限：Read only | Con Read only | Avec Read only
+A classic one, with only notifications | classic 类型，仅选 notifications | Una classic, con solo notifications | Une classic, avec seulement notifications
+A scoped one, with Read only for Projects | scoped 类型，Projects 只读 | Una scoped, con Read only per Projects | Une scoped, avec Read only pour Projects
+An API key for only YouTube Data API v3 | 仅限 YouTube Data API v3 的 API 密钥 | Una chiave API solo per YouTube Data API v3 | Une clé API pour YouTube Data API v3 seulement
+Running | 运行中 | Attivo | En marche
+Paused | 已暂停 | In pausa | En pause
+In trouble | 有故障 | Con problemi | En difficulté
+Changing | 变更中 | In cambiamento | En changement
+stock AAPL | 股票 AAPL | azione AAPL | action AAPL
+Keeps the price of a share next to the clock | 在时钟旁显示股票价格 | Tiene il prezzo di un’azione accanto all’orologio | Garde le prix d’une action à côté de l’horloge
+youtube @YouTube | youtube @YouTube | youtube @YouTube | youtube @YouTube
+Keeps the subscribers of a channel next to the clock | 在时钟旁显示频道的订阅者数 | Tiene gli iscritti di un canale accanto all’orologio | Garde les abonnés d’une chaîne à côté de l’horloge

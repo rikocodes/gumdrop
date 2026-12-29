@@ -72,9 +72,10 @@ impl Details {
                 if k > 0.02 { c.moved(k, (b.left + 8., b.top + 8.), (0., 0.), 1., |c| { c.fill(b, 5., pal.accent, 1.)?; c.text("\u{E73E}", b, icons(10.), pal.back, 1.) })?; }
                 left += 26.;
             }
-            let w = c.width(&r.text, TEXT);
+            let strong = Font { bold: r.todo.is_none(), ..TEXT };
+            let w = c.width(&r.text, strong);
             c.text(&r.name, rect(left, at.top, WIDTH - PAD - left - w - 12., 28.), TEXT, WHITE, if r.todo.is_some_and(|t| t.1) { 0.45 } else { 0.9 })?;
-            c.text(&r.text, rect(WIDTH - PAD - w, at.top, w + 4., 28.), Font { bold: r.todo.is_none(), ..TEXT }, WHITE, 1.)?;
+            c.text(&r.text, rect(WIDTH - PAD - w, at.top, w + 4., 28.), strong, WHITE, 1.)?;
             c.text(&r.note, rect(PAD, at.top + 22., ROOM, 18.), small, WHITE, 0.6)?;
             if let Some(k) = r.part { bar(c, at.bottom - 9., k)?; }
         }

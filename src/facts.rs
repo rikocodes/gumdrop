@@ -1,4 +1,4 @@
-//! What the smaller readings know: about this PC, its files, the sky and the web. Each is asked only while it is in the bar, on a thread of its own, and none needs an account or a key.
+//! What the smaller readings know: about this PC, its files, the sky and the web. Each is asked only while it is in the bar, on a thread of its own, and only those in `accounts` need a key.
 use crate::{accounts, board::{self, Brief}, calendar::{self, civil, days, weekday, Event, DAY}, details::{Act, Details, Row}, news::Headline, search::{self, Action}, store::{self, Settings}, usage, words::{self, f, t}};
 use std::time::{Duration, Instant};
 use windows::{core::*, Data::Json::*, Networking::Connectivity::*, Win32::{Foundation::*, Globalization::GetUserDefaultGeoName, NetworkManagement::IpHelper::*, Storage::FileSystem::*, System::{Com::CoTaskMemFree, Power::*, SystemInformation::GetTickCount64}, UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT}}};
@@ -23,7 +23,7 @@ pub struct Quake { size: f64, place: String, at: i64, link: String }
 pub struct Facts {
     pub sky: Option<Outside>, drives: Vec<(String, u64, u64)>, plans: (Vec<(u128, String)>, u128), link: Option<Link>, address: Option<String>, pings: Vec<Option<u32>>, holidays: Option<Vec<(i64, String)>>,
     recent: Option<Vec<String>>, downloads: Option<Vec<String>>, notes: Vec<String>, hacker: Option<Vec<Headline>>, past: Option<Vec<Headline>>, quakes: Option<Vec<Quake>>,
-    stripe: Option<std::result::Result<accounts::Stripe, accounts::Trouble>>, linear: Option<std::result::Result<accounts::Linear, accounts::Trouble>>,
+    pub accounts: accounts::Reports, read: Option<Vec<Headline>>, up: Option<Vec<(&'static str, &'static str, Option<u8>)>>,
     pub releases: Option<Vec<(String, String, String)>>, pub sites: Option<Vec<(String, Option<u32>)>>,
 }
 /// Puts an answer in its place. False when there was none, so it is asked again before long.
@@ -38,8 +38,15 @@ pub fn source(name: &str, s: &Settings, open: bool) -> Option<(String, Duration,
     Some(match name {
         "drives" => ask!(live(MINUTE), drives(), |f: &mut Facts, v| { f.drives = v; true }),
         "power plan" => ask!(live(MINUTE), plans(), |f: &mut Facts, v| { f.plans = v; true }),
-        "stripe" => ask!(MINUTE * 5, accounts::stripe(), |f: &mut Facts, v| accounts::put(&mut f.stripe, v)),
-        "linear" => ask!(MINUTE * 5, accounts::linear(), |f: &mut Facts, v| accounts::put(&mut f.linear, v)),
+        // What they say is put into words when it comes, so another language asks again.
+        _ if accounts::known(name) => {
+            let (n, list) = (name.to_string(), match name { "stocks" => s.stocks.clone(), "youtube" => s.channels.clone(), _ => vec![] });
+            let id = format!("{name} {} {}", words::lang(), list.join(" "));
+            let (_, every, get) = ask!(if name == "youtube" { hour } else { MINUTE * 5 }, (accounts::report(&n, &list), n), |f: &mut Facts, (v, n)| accounts::put(&mut f.accounts, n, v));
+            (id, every, get)
+        }
+        "most read" => { let (_, every, get) = ask!(hour * 6, most_read().unwrap_or_default(), |f: &mut Facts, v| list(&mut f.read, v)); (format!("{name} {}", words::lang()), every, get) }
+        "services" => ask!(MINUTE * 10, SERVICES.map(|(n, host)| (n, host, health(host))).to_vec(), |f: &mut Facts, v: Vec<(&'static str, &'static str, Option<u8>)>| { let ok = v.iter().any(|s| s.2.is_some()); f.up = Some(v); ok }),
         "connection" => ask!(live(MINUTE), link().ok(), |f: &mut Facts, v| { f.link = Some(Option::unwrap_or_default(v)); true }),
         "internet address" => ask!(MINUTE * 30, address(), |f: &mut Facts, v: Option<String>| { let ok = v.is_some(); f.address = Some(v.unwrap_or_default()); ok }),
         "response time" => ask!(live(MINUTE), ping(), |f: &mut Facts, v| { f.pings.push(v); if f.pings.len() > 40 { f.pings.remove(0); } true }),
@@ -153,6 +160,23 @@ fn years(t: &str, kind: &str) -> Result<Vec<Headline>> {
         Some((format!("{}  {}", store::number(o, "year"), store::text(o, "text")), link))
     }).take(LIST).collect())
 }
+/// What was read the most on Wikipedia in your language, yesterday or the day before when that is not counted yet.
+fn most_read() -> Result<Vec<Headline>> {
+    let today = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 / 86_400);
+    let ask = |day: i64| { let (y, m, d) = civil(day); popular(&board::get(&format!("https://api.wikimedia.org/feed/v1/wikipedia/{}/featured/{y}/{m:02}/{d:02}", ["en", "zh", "it", "fr"][words::lang()]))?) };
+    match ask(today - 1) { Ok(v) if !v.is_empty() => Ok(v), _ => ask(today - 2) }
+}
+fn popular(t: &str) -> Result<Vec<Headline>> {
+    Ok(store::objects(&JsonObject::Parse(&t.into())?.GetNamedObject(h!("mostread"))?, "articles").iter().filter_map(|a| {
+        let link = page(a.GetNamedObject(h!("content_urls")).ok()?.GetNamedObject(h!("desktop")).ok()?.GetNamedString(h!("page")).ok()?.to_string())?;
+        Some((store::text(&a.GetNamedObject(h!("titles")).ok()?, "normalized"), link))
+    }).take(LIST).collect())
+}
+/// Services that many depend on, and where each says how it is doing.
+const SERVICES: [(&str, &str); 8] = [("GitHub", "www.githubstatus.com"), ("Cloudflare", "www.cloudflarestatus.com"), ("Discord", "discordstatus.com"), ("Claude", "status.claude.com"), ("OpenAI", "status.openai.com"), ("Vercel", "www.vercel-status.com"), ("npm", "status.npmjs.org"), ("Supabase", "status.supabase.com")];
+/// From 0, all is well, to 3, it is down. None without an answer.
+fn health(host: &str) -> Option<u8> { ill(&board::get(&format!("https://{host}/api/v2/status.json")).ok()?) }
+fn ill(t: &str) -> Option<u8> { Some(match store::text(&JsonObject::Parse(&t.into()).ok()?.GetNamedObject(h!("status")).ok()?, "indicator").as_str() { "none" => 0, "minor" | "maintenance" => 1, "major" => 2, "critical" => 3, _ => return None }) }
 /// The newest release of a repository on GitHub: its name, the version and the page.
 fn release(repo: &str) -> Result<(String, String, String)> {
     let o = JsonObject::Parse(&board::get(&format!("https://api.github.com/repos/{repo}/releases/latest"))?.into())?;
@@ -171,6 +195,7 @@ fn host(url: &str) -> &str { url.trim_start_matches("https://").trim_start_match
 // ---- What they say ----
 
 pub const WINDS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+pub const HEALTH: [&str; 4] = ["All well", "Small trouble", "Big trouble", "Down"];
 pub const SUN: [&str; 5] = ["Low", "Moderate", "High", "Very high", "Extreme"];
 /// The steps of the World Health Organization.
 fn burning(uv: f64) -> &'static str { SUN[[3., 6., 8., 11.].iter().filter(|s| uv.round() >= **s).count()] }
@@ -212,7 +237,9 @@ impl Facts {
             "uptime" => say(since(unsafe { GetTickCount64() } / 60_000), t("since Windows started")),
             "drives" => match self.drives.iter().max_by(|a, b| (a.1 as f64 / a.2 as f64).total_cmp(&(b.1 as f64 / b.2 as f64))) { None => wait(), Some((n, used, all)) => { let k = *used as f32 / *all as f32; Brief { part: Some(k), ..say(format!("{n} {:.0}%", k * 100.), f("{} GB free", &[&format!("{:.0}", board::gb(all - used))])) } } },
             "power plan" => match self.plans.0.iter().find(|p| p.0 == self.plans.1) { Some(p) => say(short(&p.1), t("Power plan")), None => wait() },
-            "stripe" | "linear" => accounts::brief(name, &self.stripe, &self.linear),
+            _ if accounts::known(name) => accounts::brief(self.accounts.get(name)),
+            "most read" => first(&self.read),
+            "services" => match &self.up { None => wait(), Some(v) if v.iter().all(|s| s.2.is_none()) => none(), Some(v) => match v.iter().filter(|s| s.2.is_some_and(|h| h > 0)).max_by_key(|s| s.2) { Some(s) => Brief { part: Some(1.), ..say(s.0, t(HEALTH[s.2.unwrap_or(0) as usize])) }, None => say(t("All well"), t("Big services")) } },
             "connection" => match &self.link { None => wait(), Some(l) if l.name.is_empty() => say("\u{2014}", t("Not connected")), Some(l) => say(short(&l.name), if let Some(b) = l.bars { f("Signal {} of 5", &[&b]) } else { fast(l.speed) }) },
             "internet address" => match self.address.as_deref() { None => wait(), Some("") => none(), Some(a) => say(a, t("Internet address")) },
             "response time" => match self.pings.last() { None => wait(), Some(None) => none(), Some(Some(ms)) => Brief { widest: "999 ms", ..say(format!("{ms} ms"), t("Response time")) } },
@@ -251,7 +278,9 @@ impl Facts {
             "uptime" => { let up = (unsafe { GetTickCount64() } / 60_000) as i64; Details { note: f("Since {}", &[&crate::ask::when(now - up, false)]), rows: vec![Row { note: t("Only a restart starts Windows afresh").into(), ..Row::new(t("Good to know"), "") }], ..d } }
             "drives" => Details { big: String::new(), note: String::new(), part: None, rows: self.drives.iter().map(|(n, used, all)| Row { act: run(Action::Open(format!("{n}\\"))), note: f("{} of {} GB", &[&format!("{:.0}", board::gb(*used)), &format!("{:.0}", board::gb(*all))]), part: Some(*used as f32 / *all as f32), ..Row::new(n.clone(), f("{} GB free", &[&format!("{:.0}", board::gb(all - used))])) }).collect(), ..d },
             "power plan" => Details { big: String::new(), note: String::new(), rows: self.plans.0.iter().map(|p| Row { act: Some(Act::Plan(p.0)), ..Row::new(p.1.clone(), if p.0 == self.plans.1 { t("On") } else { "" }) }).collect(), ..d },
-            "stripe" | "linear" => accounts::details(name, d, &self.stripe, &self.linear),
+            _ if accounts::known(name) => accounts::details(name, d, self.accounts.get(name)),
+            "most read" => list(d, "Wikipedia", &self.read),
+            "services" => match &self.up { Some(v) => { let mut v = v.clone(); v.sort_by_key(|s| std::cmp::Reverse(s.2)); Details { big: String::new(), note: t("By their own status pages").into(), part: None, rows: v.iter().map(|s| Row { act: run(Action::Open(format!("https://{}", s.1))), ..Row::new(s.0, s.2.map_or(t("No answer"), |h| t(HEALTH[h as usize]))) }).collect(), ..d } } None => d },
             "connection" => match &self.link { Some(l) if !l.name.is_empty() => Details { big: l.name.clone(), note: if l.wireless { "Wi-Fi" } else { t("Cable") }.into(), rows: l.bars.map(|b| Row { part: Some((b as f32 / 5.).min(0.9)), ..Row::new(t("Signal"), f("{} of 5", &[&b])) }).into_iter().chain([Row::new(t("Speed"), fast(l.speed)), Row { act: run(Action::Copy(l.address.clone())), ..Row::new(t("Address in this network"), l.address.clone()) }]).collect(), ..d }, _ => d },
             "internet address" => match self.address.as_deref() { Some(a) if !a.is_empty() => Details { note: t("What websites see. Asked from ipify.org").into(), rows: vec![Row { act: run(Action::Copy(a.into())), ..Row::new(t("Copy"), "") }], ..d }, _ => d },
             "response time" => {
