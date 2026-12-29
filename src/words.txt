@@ -755,7 +755,7 @@ Choose a place… | 选择地点… | Scegli un luogo… | Choisir un lieu…
 {} and {} more | {} 等另外 {} 项 | {} e altri {} | {} et {} de plus
 Since {} | 自 {} 起 | Da {} | Depuis {}
 Good to know | 提示 | Da sapere | Bon à savoir
-Only a restart starts Windows afresh. Turning it off often does not | 只有重启才会重新启动 Windows，关机通常不会 | Solo il riavvio riparte da zero, spegnere spesso no | Seul un redémarrage repart de zéro, pas l’arrêt
+Only a restart starts Windows afresh | 只有重启才会重新启动 Windows | Solo un riavvio riparte da zero | Seul un redémarrage repart de zéro
 Cable | 有线 | Cavo | Câble
 Speed | 速度 | Velocità | Vitesse
 Address in this network | 局域网地址 | Indirizzo in questa rete | Adresse dans ce réseau

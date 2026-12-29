@@ -964,7 +964,7 @@ impl App {
                         let (long, b) = (c.motion.at(SPREAD, n.id).max(0.), &n.show);
                         let (there, over) = ((long / HEIGHT).min(1.), c.motion.to(MORE, n.id, (hit == Hit::Number(i)) as u8 as f32, TOUCH));
                         let (k, top) = (press(c, n.id, pressed == Hit::Number(i)), y);
-                        let tint = if b.part.or(b.past.last().copied()).is_some_and(|p| p > 0.9) { AMBER } else { pal.accent };
+                        let tint = if !b.calm && b.part.or(b.past.last().copied()).is_some_and(|p| p > 0.9) { AMBER } else { pal.accent };
                         c.moved(1., (0., 0.), (0., 0.), there, |c| c.plate(rect(0., top, HEIGHT, long), (HEIGHT / 2.).min(long / 2.), LIP, pal))?;
                         c.moved(k * there, (MID, top + long / 2.), (0., 0.), there * there, |c| {
                             c.fill(rect(4., top + 4., HEIGHT - 8., HEIGHT - 8.), HEIGHT / 2. - 4., WHITE, 0.08 * over)?;
@@ -1001,7 +1001,7 @@ impl App {
                         c.moved(1., (0., 0.), (0., 0.), there, |c| c.plate(rect(left, 0., wide, HEIGHT), HEIGHT / 2., LIP, pal))?;
                         c.moved(k, (left + wide / 2., MID), (0., 0.), there * there, |c| c.clip(rect(left + 2., 0., (wide - 4.).max(0.), HEIGHT), |c| {
                             c.fill(rect(left + 4., 4., wide - 8., HEIGHT - 8.), HEIGHT / 2. - 4., WHITE, 0.08 * over)?;
-                            let full = b.part.or(b.past.last().copied()).is_some_and(|p| p > 0.9);
+                            let full = !b.calm && b.part.or(b.past.last().copied()).is_some_and(|p| p > 0.9);
                             let tint = if full { AMBER } else { pal.accent };
                             let at = left + 14.;
                             // They grow with the island. Later changes are one frame, because a glide every few seconds would cost more than everything else.

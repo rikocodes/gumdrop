@@ -59,7 +59,7 @@ pub const SKY: [&str; 8] = ["weather", "sun", "air quality", "forecast", "weathe
 pub fn called(name: &str, typed: &str) -> bool { let q = words::fold(typed); name.to_lowercase().starts_with(&q) || words::fold(t(label(name))).starts_with(&q) }
 /// One of them, ready to draw: the widest text it gets, so the bar does not wobble, more to say under the mouse, and a part or a past to show.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Brief { pub sign: &'static str, pub text: String, pub widest: &'static str, pub more: String, pub part: Option<f32>, pub past: Vec<f32> }
+pub struct Brief { pub calm: bool, /* a full ring is nothing to look out for */ pub sign: &'static str, pub text: String, pub widest: &'static str, pub more: String, pub part: Option<f32>, pub past: Vec<f32> }
 pub const PAST: usize = 10;
 impl Data {
     pub fn events(&self) -> &[Event] { &self.events }

@@ -25,6 +25,8 @@ impl Row {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Details { pub name: String, pub title: String, pub big: String, pub note: String, pub part: Option<f32>, pub past: Vec<f32>, pub under: Vec<String>, pub rows: Vec<Row> }
 
+/// Where a full bar is nothing to look out for.
+const CALM: [&str; 6] = ["day progress", "month progress", "year progress", "volume", "brightness", "pomodoro"];
 impl Details {
     /// Where the note, the bar, the graph and the first row start, and the end of it all.
     fn tops(&self) -> [f32; 5] {
@@ -45,7 +47,7 @@ impl Details {
         if matches!(hover, board::Hit::Todo(_)) || matches!(hover, board::Hit::Line(i) if matches!(self.rows.get(i).map(|r| &r.act), Some(Some(Act::Countdown(_))))) { let s = t("Right-click removes"); let w = c.width(s, small); c.text(s, rect(WIDTH - PAD - w, 12., w + 4., 20.), small, WHITE, 0.6)?; }
         c.text(&self.big, rect(PAD, 34., ROOM, 32.), Font { size: 22., bold: true, ..TEXT }, WHITE, 1.)?;
         c.text(&self.note, rect(PAD, note, ROOM, 18.), small, WHITE, 0.65)?;
-        let bar = |c: &mut Canvas, y: f32, k: f32| { c.fill(rect(PAD, y, ROOM, 5.), 2.5, WHITE, 0.15)?; c.fill(rect(PAD, y, (ROOM * k.clamp(0., 1.)).max(5.), 5.), 2.5, if k > 0.9 { crate::AMBER } else { pal.accent }, 1.) };
+        let bar = |c: &mut Canvas, y: f32, k: f32| { c.fill(rect(PAD, y, ROOM, 5.), 2.5, WHITE, 0.15)?; c.fill(rect(PAD, y, (ROOM * k.clamp(0., 1.)).max(5.), 5.), 2.5, if k > 0.9 && !CALM.contains(&self.name.as_str()) { crate::AMBER } else { pal.accent }, 1.) };
         if let Some(k) = self.part { bar(c, part + 3., k)?; }
         let step = ROOM / self.past.len().max(1) as f32;
         for (i, v) in self.past.iter().enumerate() {

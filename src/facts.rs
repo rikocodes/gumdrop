@@ -184,7 +184,7 @@ fn over(now: i64) -> [f32; 4] {
 pub fn until(day: i64, now: i64) -> String { match day - now.div_euclid(DAY) { 0 => t("Today").into(), 1 => t("Tomorrow").into(), n => f("{} days", &[&n]) } }
 /// The ones that have not passed, the nearest first.
 pub fn coming(s: &[store::Typed], now: i64) -> Vec<&store::Typed> { let mut v: Vec<_> = s.iter().filter(|c| c.at.div_euclid(DAY) >= now.div_euclid(DAY)).collect(); v.sort_by_key(|c| c.at); v }
-fn long_date(day: i64) -> String { crate::ask::when(day * DAY, true) }
+pub fn long_date(day: i64) -> String { let (_, m, d) = civil(day); words::full_date(crate::calendar::weekday(day) as usize, d, m as usize - 1, true, false) }
 fn since(minutes: u64) -> String { match minutes / 1440 { 0 => usage::long(minutes * 60), d => f("{}d {}h", &[&d, &(minutes / 60 % 24)]) } }
 fn fast(bits: u64) -> String { if bits >= 1_000_000_000 { format!("{} Gbit/s", (bits as f64 / 1e8).round() / 10.) } else { format!("{} Mbit/s", bits / 1_000_000) } }
 fn file(p: &str) -> &str { p.rsplit('\\').next().unwrap_or(p) }
@@ -202,7 +202,7 @@ impl Facts {
                 let [d, _, m, y] = over(now);
                 let (k, what) = match name { "day progress" => (d, t("of the day is over")), "month progress" => (m, t("of the month is over")), _ => (y, t("of the year is over")) };
                 // A ring that is almost full turns amber, and there is nothing wrong with an evening.
-                Brief { widest: "99%", part: Some(k.min(0.9)), ..say(gone(k), what) }
+                Brief { widest: "99%", part: Some(k), calm: true, ..say(gone(k), what) }
             }
             "week" => say(f("Week {}", &[&calendar::week(today)]), f("Day {} of the year", &[&(today - days(civil(today).0, 1, 1) + 1)])),
             "today" => match events.iter().filter(|e| !e.all_day && e.end > now && e.start.div_euclid(DAY) <= today).min_by_key(|e| e.start) { Some(e) => say(short(&e.title), if e.start <= now { f("until {}", &[&board::hour(e.end)]) } else { board::hour(e.start) }), None => say("\u{2014}", t("Nothing more today")) },
@@ -239,11 +239,11 @@ impl Facts {
         let hint = |d: Details, what: &str, start: &'static str| Details { rows: vec![Row { act: run(Action::Type(start)), ..Row::new(what, "") }], ..d };
         let today = now.div_euclid(DAY);
         match name {
-            "day progress" | "month progress" | "year progress" => Details { part: None, rows: ["Day", "Week", "Month", "Year"].iter().zip(over(now)).map(|(n, k)| Row { part: Some(k.min(0.9)), ..Row::new(t(n), gone(k)) }).collect(), ..d },
+            "day progress" | "month progress" | "year progress" => Details { part: None, rows: ["Day", "Week", "Month", "Year"].iter().zip(over(now)).map(|(n, k)| Row { part: Some(k), ..Row::new(t(n), gone(k)) }).collect(), ..d },
             "week" => Details { rows: (0..7).map(|i| { let day = today - weekday(today) + i; let mut on = events.iter().filter(|e| e.start < (day + 1) * DAY && e.end > day * DAY); let first = on.next(); let (_, m, n) = civil(day);
                 Row { note: first.map_or(String::new(), |e| match on.count() { 0 => e.title.clone(), n => f("{} and {} more", &[&e.title, &n]) }), ..Row::new(words::full_date(i as usize, n, m as usize - 1, false, true), if day == today { t("Today") } else { "" }) } }).collect(), ..d },
             "today" => { let rows: Vec<_> = events.iter().filter(|e| e.start < (today + 1) * DAY && e.end > today * DAY).take(8).map(|e| Row { note: if e.all_day { String::new() } else { format!("{} \u{2013} {}", board::hour(e.start), board::hour(e.end)) }, ..Row::new(e.title.clone(), if e.all_day { t("All day") } else if e.start <= now && e.end > now { t("Now") } else { "" }) }).collect(); if rows.is_empty() { d } else { Details { big: String::new(), note: long_date(today), rows, ..d } } }
-            "uptime" => { let up = (unsafe { GetTickCount64() } / 60_000) as i64; Details { note: f("Since {}", &[&crate::ask::when(now - up, false)]), rows: vec![Row { note: t("Only a restart starts Windows afresh. Turning it off often does not").into(), ..Row::new(t("Good to know"), "") }], ..d } }
+            "uptime" => { let up = (unsafe { GetTickCount64() } / 60_000) as i64; Details { note: f("Since {}", &[&crate::ask::when(now - up, false)]), rows: vec![Row { note: t("Only a restart starts Windows afresh").into(), ..Row::new(t("Good to know"), "") }], ..d } }
             "drives" => Details { big: String::new(), note: String::new(), part: None, rows: self.drives.iter().map(|(n, used, all)| Row { act: run(Action::Open(format!("{n}\\"))), note: f("{} of {} GB", &[&format!("{:.0}", board::gb(*used)), &format!("{:.0}", board::gb(*all))]), part: Some(*used as f32 / *all as f32), ..Row::new(n.clone(), f("{} GB free", &[&format!("{:.0}", board::gb(all - used))])) }).collect(), ..d },
             "power plan" => Details { big: String::new(), note: String::new(), rows: self.plans.0.iter().map(|p| Row { act: Some(Act::Plan(p.0)), ..Row::new(p.1.clone(), if p.0 == self.plans.1 { t("On") } else { "" }) }).collect(), ..d },
             "connection" => match &self.link { Some(l) if !l.name.is_empty() => Details { big: l.name.clone(), note: if l.wireless { "Wi-Fi" } else { t("Cable") }.into(), rows: l.bars.map(|b| Row { part: Some((b as f32 / 5.).min(0.9)), ..Row::new(t("Signal"), f("{} of 5", &[&b])) }).into_iter().chain([Row::new(t("Speed"), fast(l.speed)), Row { act: run(Action::Copy(l.address.clone())), ..Row::new(t("Address in this network"), l.address.clone()) }]).collect(), ..d }, _ => d },

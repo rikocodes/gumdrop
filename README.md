@@ -55,7 +55,8 @@ Click the clock for the rest of your day.
 
 - Calendar, weather and world clocks
 - Processor, memory, disk and network. In the bar also the graphics card with its temperature, your screen time, and how much of your Claude and Codex plans is used
-- In the bar as well: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
+- 66 widgets for the bar, on the **Widgets** page of the settings: your PC, time and plans, weather, the world, files and tools, and switches. Most open a card about that one thing with a click, and the rest do their work at once, such as dark mode or a screenshot
+- Among them: the battery of your Bluetooth devices, an exchange rate (type `currency EUR USD` in search), your next event, open to-dos, and sunrise or sunset. Click one for all there is to know about it, such as when each limit of your plans starts over
 - Also there: the air quality of your city, the apps that use the most processor and memory, headlines from the news or any feed (`headlines https://…`), a reminder to take a break, the moon, and the stars of public GitHub repositories (`github owner/name`)
 - [Your own widgets](examples/widgets/README.md)
 
@@ -222,6 +223,7 @@ The bar goes online only for these:
 - The voice typing of Windows sends what you say to Microsoft.
 - If you show an exchange rate, the two currencies go to [Frankfurter](https://frankfurter.dev).
 - Calendar links and widget addresses that you add are fetched.
+- Widgets that you put in the bar ask the web too: holidays from [Nager.Date](https://date.nager.at), your internet address from [ipify](https://www.ipify.org), what happened on this day from Wikipedia, earthquakes from the [USGS](https://earthquake.usgs.gov), and stories from Hacker News. The response time goes to a server of Cloudflare, and websites that you watch are asked every five minutes.
 - GitHub is asked for the newest version when Gumdrop starts and every six hours. You can turn this off.
 
 Web searches open in your browser, on Google.
